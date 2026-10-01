@@ -292,6 +292,13 @@ int controlParse(unsigned char* curPtr, unsigned char* endPtr, RsslRmtesWorkingS
 	do
 	{
 		iIter++;
+
+		if (iIter >= endPtr)
+		{
+			*retCode = ESC_ERROR;
+			return 0;
+		}
+
 		length++;
 		
 		newState = NORMAL;
@@ -544,6 +551,13 @@ int controlParse(unsigned char* curPtr, unsigned char* endPtr, RsslRmtesWorkingS
 				while (*iIter >= '0' && *iIter <= '9')
 				{
 					++iIter;
+
+					if (iIter == endPtr)
+					{
+						*retCode = ESC_ERROR;
+						return 0;
+					}
+
 					++length;
 				}
 
@@ -571,7 +585,7 @@ int controlParse(unsigned char* curPtr, unsigned char* endPtr, RsslRmtesWorkingS
 		}
 		state = newState;
 		
-	} while(iIter <= endPtr && newState != NORMAL);
+	} while(newState != NORMAL);
 	
 	*retCode = ESC_SUCCESS;
 	return length;
@@ -704,7 +718,7 @@ RSSL_API RsslRet rsslRMTESToUTF8(RsslRmtesCacheBuffer *pRmtesBuffer, RsslBuffer 
 					if(tmpGL->_stride == 2)
 					{
 						tempChar = inIter;
-						if(inIter < endInput)
+						if((inIter + 1) < endInput)
 						{
 							inIter++;
 							if(isGLChar(*inIter, tmpGL) )
@@ -781,7 +795,7 @@ RSSL_API RsslRet rsslRMTESToUTF8(RsslRmtesCacheBuffer *pRmtesBuffer, RsslBuffer 
 					if((*curWorkingSet.GR)->_stride == 2)
 					{
 						tempChar = inIter;
-						if(inIter < endInput)
+						if((inIter + 1) < endInput)
 						{
 							inIter++;
 							if(isGRChar(*inIter, (*curWorkingSet.GR)) )
@@ -1282,9 +1296,9 @@ RSSL_API RsslRet rsslRMTESApplyToCache(RsslBuffer *inBuffer, RsslRmtesCacheBuffe
 				else if(inBuffer->data[inBufPos] == 0x25)
 				{
 					inBufPos++;
-					if(inBuffer->data[inBufPos] == 0x30)
+                    if(inBufPos < inBuffer->length && inBuffer->data[inBufPos] == 0x30)
 					{
-						if(cacheBufPos + 3 >= cacheBuf->allocatedLength)
+                        if(cacheBufPos >= cacheBuf->allocatedLength || (cacheBuf->allocatedLength - cacheBufPos) <= 3)
 						{
 						/* Error: Out of space */
 							return RSSL_RET_BUFFER_TOO_SMALL;
@@ -1304,7 +1318,7 @@ RSSL_API RsslRet rsslRMTESApplyToCache(RsslBuffer *inBuffer, RsslRmtesCacheBuffe
 				{
 					/* normal escape code, print ESC character to buffer and continue */
 					state = NORMAL;
-					if(cacheBufPos + 2 >= cacheBuf->allocatedLength)
+                    if(cacheBufPos >= cacheBuf->allocatedLength || (cacheBuf->allocatedLength - cacheBufPos) <= 2)
 					{
 						return RSSL_RET_BUFFER_TOO_SMALL;
 					}
@@ -1352,7 +1366,7 @@ RSSL_API RsslRet rsslRMTESApplyToCache(RsslBuffer *inBuffer, RsslRmtesCacheBuffe
 					{
 						escFirst = RSSL_TRUE;
 					}
-					if(cacheBuf->allocatedLength < cacheBufPos+numCount)
+                    if(numCount > cacheBuf->allocatedLength || cacheBufPos > cacheBuf->allocatedLength - numCount)
 						return RSSL_RET_BUFFER_TOO_SMALL;
 					for(i = 0; i < numCount; i++)
 					{

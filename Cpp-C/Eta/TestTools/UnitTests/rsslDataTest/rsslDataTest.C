@@ -12714,6 +12714,194 @@ TEST(overflowTest, overflowTest)
 	overflowTest();
 }
 
+/* Copies the input into an exactly-sized heap block so that any read past the end is detectable by memory checkers. */
+static RsslRet rmtesToUtf8ExactInput(const unsigned char* input, RsslUInt32 inputLen)
+{
+	RsslRmtesCacheBuffer cacheBuffer;
+	RsslBuffer outBuffer;
+	char outData[100];
+	RsslRet ret;
+
+	cacheBuffer.data = (char*)malloc(inputLen);
+	memcpy(cacheBuffer.data, input, inputLen);
+	cacheBuffer.length = inputLen;
+	cacheBuffer.allocatedLength = inputLen;
+
+	outBuffer.data = outData;
+	outBuffer.length = sizeof(outData);
+
+	ret = rsslRMTESToUTF8(&cacheBuffer, &outBuffer);
+
+	free(cacheBuffer.data);
+	return ret;
+}
+
+/* Two-byte (stride 2) GL character whose second byte is missing at the end of the input. */
+TEST(rmtesBoundsTest, truncatedStride2GLCharacter)
+{
+	/* ESC $ ( G : Chinese1 into G0 (GL), followed by a lone GL byte */
+	const unsigned char truncated[] = { 0x1B, 0x24, 0x28, 0x47, 0x30 };
+
+	ASSERT_EQ(RSSL_RET_FAILURE, rmtesToUtf8ExactInput(truncated, sizeof(truncated)));
+}
+
+/* Two-byte (stride 2) GR character whose second byte is missing at the end of the input. */
+TEST(rmtesBoundsTest, truncatedStride2GRCharacter)
+{
+	/* ESC $ ) G : Chinese1 into G1 (GR), followed by a lone GR byte */
+	const unsigned char truncated[] = { 0x1B, 0x24, 0x29, 0x47, 0xB0 };
+
+	ASSERT_EQ(RSSL_RET_FAILURE, rmtesToUtf8ExactInput(truncated, sizeof(truncated)));
+}
+
+/* Repeat count near UINT_MAX must not wrap the bounds check in rsslRMTESApplyToCache. */
+TEST(rmtesBoundsTest, repeatCountArithmeticOverflow)
+{
+	RsslBuffer inBuffer;
+	RsslRmtesCacheBuffer cacheBuffer;
+	char cacheData[100];
+	/* 'a' ESC [ 4294967295 b */
+	const char input[] = { 'a', 0x1B, '[', '4', '2', '9', '4', '9', '6', '7', '2', '9', '5', 'b' };
+
+	inBuffer.data = (char*)input;
+	inBuffer.length = sizeof(input);
+
+	cacheBuffer.data = cacheData;
+	cacheBuffer.length = 0;
+	cacheBuffer.allocatedLength = sizeof(cacheData);
+
+	ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, rsslRMTESApplyToCache(&inBuffer, &cacheBuffer));
+
+	/* Count larger than the whole cache */
+	const char input2[] = { 'a', 0x1B, '[', '1', '0', '1', 'b' };
+	inBuffer.data = (char*)input2;
+	inBuffer.length = sizeof(input2);
+	cacheBuffer.length = 0;
+	ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, rsslRMTESApplyToCache(&inBuffer, &cacheBuffer));
+
+	/* Repeat that exactly fills the cache is still accepted: 1 char + 99 repeats */
+	const char input3[] = { 'a', 0x1B, '[', '9', '9', 'b' };
+	inBuffer.data = (char*)input3;
+	inBuffer.length = sizeof(input3);
+	cacheBuffer.length = 0;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslRMTESApplyToCache(&inBuffer, &cacheBuffer));
+	ASSERT_EQ(100u, cacheBuffer.length);
+}
+
+/* ESC % at the very end of the input must not read past the input buffer. */
+TEST(rmtesBoundsTest, escPercentAtEndOfInput)
+{
+	RsslBuffer inBuffer;
+	RsslRmtesCacheBuffer cacheBuffer;
+	char cacheData[100];
+	const char input[] = { 'a', 0x1B, 0x25 };
+
+	inBuffer.data = (char*)malloc(sizeof(input));
+	ASSERT_TRUE(inBuffer.data != NULL);
+	memcpy(inBuffer.data, input, sizeof(input));
+	inBuffer.length = sizeof(input);
+
+	cacheBuffer.data = cacheData;
+	cacheBuffer.length = 0;
+	cacheBuffer.allocatedLength = sizeof(cacheData);
+
+	ASSERT_EQ(RSSL_RET_FAILURE, rsslRMTESApplyToCache(&inBuffer, &cacheBuffer));
+
+	free(inBuffer.data);
+}
+
+/* A truncated escape sequence must make the full conversion fail rather than read out of bounds. */
+TEST(rmtesBoundsTest, truncatedEscapeFailsConversion)
+{
+	const unsigned char truncated[] = { 'a', 'b', 0x1B, 0x24 };
+
+	ASSERT_EQ(RSSL_RET_FAILURE, rmtesToUtf8ExactInput(truncated, sizeof(truncated)));
+}
+
+/* An escape sequence cut off at the end of the input must also fail once in UTF-8 mode (after ESC % 0). */
+TEST(rmtesBoundsTest, truncatedEscapeInUtf8ModeFailsConversion)
+{
+	const unsigned char escOnly[] = { 0x1B, 0x25, 0x30, 'A', 0x1B };
+	const unsigned char escLBrktDigits[] = { 0x1B, 0x25, 0x30, 'A', 0x1B, 0x5B, '1', '0' };
+
+	ASSERT_EQ(RSSL_RET_FAILURE, rmtesToUtf8ExactInput(escOnly, sizeof(escOnly)));
+	ASSERT_EQ(RSSL_RET_FAILURE, rmtesToUtf8ExactInput(escLBrktDigits, sizeof(escLBrktDigits)));
+}
+
+/* Cache-space checks for escape sequences keep their original limits. */
+TEST(rmtesBoundsTest, escapeCopyCacheSpaceLimits)
+{
+	RsslBuffer inBuffer;
+	RsslRmtesCacheBuffer cacheBuffer;
+	char cacheData[100];
+	const char escNormal[] = { 0x1B, 0x28 };
+	const char escUtf[] = { 0x1B, 0x25, 0x30 };
+
+	cacheBuffer.data = cacheData;
+
+	/* Normal escape: needs more than 2 bytes of allocated space */
+	inBuffer.data = (char*)escNormal;
+	inBuffer.length = sizeof(escNormal);
+	cacheBuffer.length = 0;
+	cacheBuffer.allocatedLength = 2;
+	ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, rsslRMTESApplyToCache(&inBuffer, &cacheBuffer));
+	cacheBuffer.allocatedLength = 3;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslRMTESApplyToCache(&inBuffer, &cacheBuffer));
+
+	/* ESC % 0: needs more than 3 bytes of allocated space */
+	inBuffer.data = (char*)escUtf;
+	inBuffer.length = sizeof(escUtf);
+	cacheBuffer.length = 0;
+	cacheBuffer.allocatedLength = 3;
+	ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, rsslRMTESApplyToCache(&inBuffer, &cacheBuffer));
+	cacheBuffer.allocatedLength = 4;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslRMTESApplyToCache(&inBuffer, &cacheBuffer));
+}
+
+/* Runs controlParse over an exactly-sized heap copy so any read past endPtr is detectable by memory checkers. */
+static int controlParseExactInput(const unsigned char* input, int inputLen, ESCReturnCode* pRetCode)
+{
+	RsslRmtesWorkingSet workingSet;
+	unsigned char* data = (unsigned char*)malloc(inputLen);
+	int ret;
+
+	memcpy(data, input, inputLen);
+	initWorkingSet(&workingSet);
+	*pRetCode = ESC_SUCCESS;
+
+	ret = controlParse(data, data + inputLen, &workingSet, pRetCode);
+
+	free(data);
+	return ret;
+}
+
+/* Sequences that end exactly at endPtr are complete and must still parse. */
+TEST(rmtesBoundsTest, completeSequencesAtEndOfInput)
+{
+	ESCReturnCode retCode;
+
+	const unsigned char chinese1G0[] = { 0x1B, 0x24, 0x28, 0x47 };
+	EXPECT_EQ(4, controlParseExactInput(chinese1G0, sizeof(chinese1G0), &retCode));
+	EXPECT_EQ(ESC_SUCCESS, retCode);
+
+	const unsigned char utf[] = { 0x1B, 0x25, 0x30 };
+	EXPECT_EQ(3, controlParseExactInput(utf, sizeof(utf), &retCode));
+	EXPECT_EQ(UTF_ENC, retCode);
+
+	const unsigned char kanjiG0[] = { 0x1B, 0x26, 0x40, 0x1B, 0x24, 0x42 };
+	EXPECT_EQ(6, controlParseExactInput(kanjiG0, sizeof(kanjiG0), &retCode));
+	EXPECT_EQ(ESC_SUCCESS, retCode);
+
+	const unsigned char cursorMove[] = { 0x1B, 0x5B, '3', 0x60 };
+	EXPECT_EQ(4, controlParseExactInput(cursorMove, sizeof(cursorMove), &retCode));
+	EXPECT_EQ(RHPA_CMD, retCode);
+
+	const unsigned char repeat[] = { 0x1B, 0x5B, '1', '0', 0x62 };
+	EXPECT_EQ(5, controlParseExactInput(repeat, sizeof(repeat), &retCode));
+	EXPECT_EQ(RREP_CMD, retCode);
+}
+
+
 TEST(hashFuncsTest, PolyHashEqual)
 {
 	for (int i = 0; i < sizeof(precalculatedHashValues) / sizeof(precalculatedHashValues[0]); ++i)
