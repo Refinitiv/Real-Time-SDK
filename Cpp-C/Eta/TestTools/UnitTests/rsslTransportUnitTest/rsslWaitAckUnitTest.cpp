@@ -295,6 +295,63 @@ static int buildValidConnAck(unsigned char* buf, int bufLen,
     return TOTAL;
 }
 
+/* Write a u64 in big-endian order at buf. */
+static void waitAckPutU64(unsigned char* buf, RsslUInt64 value)
+{
+    for (int i = 0; i < 8; ++i)
+        buf[i] = static_cast<unsigned char>((value >> (56 - 8 * i)) & 0xFF);
+}
+
+/* -------------------------------------------------------------------------
+ * Build a valid RIPC v14 CONNACK frame carrying a key exchange.
+ *
+ * Layout:
+ *   [0..18]  same as buildValidConnAck
+ *   [19]     RIPC_KEY_EXCHANGE (0x08)
+ *   [20]     encryption type   = TR_SL_1 (1)
+ *   [21]     encryption length = 24 (P + G + server public key)
+ *   [22..29] P                 (u64 big-endian)
+ *   [30..37] G                 (u64 big-endian)
+ *   [38..45] server public key (u64 big-endian)
+ *   [46]     component version length = 0
+ *
+ * Returns the number of bytes written (47), or 0 if bufLen is too small.
+ * ------------------------------------------------------------------------- */
+static int buildValidConnAckKeyExchange(unsigned char* buf, int bufLen,
+                                        RsslUInt64 P         = 0x00000000FFFFFFFBULL,
+                                        RsslUInt64 G         = 5ULL,
+                                        RsslUInt64 serverKey = 0x0000000012345678ULL,
+                                        RsslUInt32 ripcVersion = RIPC_VERSION_14,
+                                        RsslUInt16 compType    = RSSL_COMP_NONE)
+{
+    const int ENC_LEN = 24;
+    const int TOTAL   = 22 + ENC_LEN + 1;
+    if (bufLen < TOTAL)
+        return 0;
+
+    if (buildValidConnAck(buf, bufLen, ripcVersion, compType) <= 0)
+        return 0;
+
+    /* [0..1] declared length */
+    buf[0] = 0x00;
+    buf[1] = static_cast<unsigned char>(TOTAL);
+
+    /* Key exchange header */
+    buf[19] = static_cast<unsigned char>(RIPC_KEY_EXCHANGE);
+    buf[20] = 1;                                      /* TR_SL_1          */
+    buf[21] = static_cast<unsigned char>(ENC_LEN);    /* encryption length */
+
+    /* Key exchange payload */
+    waitAckPutU64(buf + 22, P);
+    waitAckPutU64(buf + 30, G);
+    waitAckPutU64(buf + 38, serverKey);
+
+    /* Component version length */
+    buf[46] = 0;
+
+    return TOTAL;
+}
+
 /* -------------------------------------------------------------------------
  * Fake-server thread infrastructure
  * ------------------------------------------------------------------------- */
@@ -692,7 +749,7 @@ TEST_F(RsslWaitAckInvalidResponseTests, AllFFGarbage_ClientRejectsConnection)
     RsslError rsslError;
     bool reached = driveClientToTerminal(pClientChnl, &rsslError);
     EXPECT_FALSE(reached) << "Client should NOT reach ACTIVE with all-0xFF garbage";
-    EXPECT_TRUE(strstr(rsslError.text, "Error: 1006 This connection has received a negative acknowledgement response from the server with text: ") != NULL);
+    EXPECT_TRUE(strstr(rsslError.text, "Error: 1006 This connection has received a negative acknowledgement response from the server.") != NULL);
     EXPECT_EQ(RSSL_CH_STATE_CLOSED, pClientChnl->state);
 }
 
@@ -1062,7 +1119,7 @@ TEST_F(RsslWaitAckInvalidResponseTests, ConnNak_OversizedNakTextLen_NoHeapOverru
     bool reached = driveClientToTerminal(pClientChnl, &rsslError);
     EXPECT_FALSE(reached)
         << "Client should NOT reach ACTIVE with CONNNAK nakTextLen = 0xFFFF";
-    EXPECT_TRUE(strstr(rsslError.text, "Error: 1006 This connection has received a negative acknowledgement response from the server with text: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") != NULL);
+    EXPECT_TRUE(strstr(rsslError.text, "Error: 1006 This connection has received a negative acknowledgement response from the server.") != NULL);
     EXPECT_EQ(RSSL_CH_STATE_CLOSED, pClientChnl->state);
 }
 
@@ -1382,7 +1439,7 @@ TEST_F(RsslWaitAckInvalidResponseTests, ConnNak_NakTextLenAtErrorTextEdge_NoOffB
     bool reached = driveClientToTerminal(pClientChnl, &rsslError);
     EXPECT_FALSE(reached)
         << "Client should NOT reach ACTIVE with CONNNAK nakTextLen=MAX_RSSL_ERROR_TEXT-1";
-    EXPECT_TRUE(strstr(rsslError.text, "Error: 1006 This connection has received a negative acknowledgement response from the server with text: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX") != NULL);
+    EXPECT_TRUE(strstr(rsslError.text, "Error: 1006 This connection has received a negative acknowledgement response from the server.") != NULL);
     EXPECT_EQ(RSSL_CH_STATE_CLOSED, pClientChnl->state);
 }
 
@@ -1448,4 +1505,38 @@ TEST_F(RsslWaitAckInvalidResponseTests, ConnNak_NakTextLenOne_NoUnderrun)
         << "Client should NOT reach ACTIVE with CONNNAK nakTextLen=1";
     EXPECT_TRUE(strstr(rsslError.text, "Error: 1006 This connection has received a negative acknowledgement response from the server with text: E") != NULL);
     EXPECT_EQ(RSSL_CH_STATE_CLOSED, pClientChnl->state);
+}
+
+/* =========================================================================
+ * Test 36 – CONNACK with key exchange byte = 0x01 (server → client)
+ *
+ * buf[19] normally carries RIPC_KEY_EXCHANGE (0x08).  Setting it to 0x01
+ * means the RIPC_KEY_EXCHANGE bit is set, so ipcWaitAck must
+ * parse the encryption type / key length fields as key-exchange data.
+ * The connection fails on the client side as enc length is invalid
+ * and must settle in a terminal state (ACTIVE or CLOSED).                 */
+TEST_F(RsslWaitAckInvalidResponseTests, ConnAck_KeyExchangeOne_WithInvalidKeyLength)
+{
+    fakeArg.port = 15842;
+
+    int len = buildValidConnAckKeyExchange(fakeArg.response, sizeof(fakeArg.response));
+    ASSERT_GT(len, 0);
+
+    fakeArg.response[19] = 0x01;  /* key exchange = 1 (not RIPC_KEY_EXCHANGE) */
+    fakeArg.response[21] = 10;    /* invalid key enc length (expected 24)     */
+
+    fakeArg.responseLen   = len;
+    fakeArg.closeAfterSend = false;
+
+    ASSERT_TRUE(startFakeServer()) << "Fake server failed to start on port 15842";
+    ASSERT_TRUE(connectClient())   << "rsslConnect failed";
+
+    RsslError rsslError;
+    memset(&rsslError, 0, sizeof(rsslError));
+    bool reached = driveClientToTerminal(pClientChnl, &rsslError);
+
+    EXPECT_EQ(RSSL_CH_STATE_CLOSED, pClientChnl->state)
+        << "Unexpected state with key exchange = 1: " << pClientChnl->state;
+
+    EXPECT_TRUE(strstr(rsslError.text, "Error: 1002 Invalid IPC Mount Ack. Unexpected key exchange length (10).") != NULL);
 }

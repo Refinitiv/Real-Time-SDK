@@ -1124,8 +1124,9 @@ TEST_F(IpcWaitClientKeyMalformedFrameTests, KeyLen4_SettlesCleanlyWithoutCrash)
 
     RsslError rsslError;
     bool active = ckDriveServerToTerminal(pServerChnl, &rsslError);
-    EXPECT_TRUE(active);
-    EXPECT_TRUE(pServerChnl->state == RSSL_CH_STATE_ACTIVE)
+    EXPECT_FALSE(active);
+    EXPECT_TRUE(strstr(rsslError.text, "Error: 1002 Unexpected client key message length(4).") != NULL);
+    EXPECT_TRUE(pServerChnl->state == RSSL_CH_STATE_CLOSED)
         << "Server must settle with keyLen=4, actual state: "
         << pServerChnl->state;
 }
@@ -1157,10 +1158,12 @@ TEST_F(IpcWaitClientKeyMalformedFrameTests, KeyLen255_NoCrashOrBufferOverrun)
 
     RsslError rsslError;
     bool active = ckDriveServerToTerminal(pServerChnl, &rsslError);
-    EXPECT_TRUE(active);
-    EXPECT_TRUE(pServerChnl->state == RSSL_CH_STATE_ACTIVE)
-        << "Server must settle with keyLen=255 and no payload, actual state: "
+    EXPECT_FALSE(active);
+    EXPECT_TRUE(pServerChnl->state == RSSL_CH_STATE_CLOSED)
+        << "Server must closes the channel with keyLen=255 and no payload, actual state: "
         << pServerChnl->state;
+    EXPECT_TRUE(strstr(rsslError.text, "Error: 1007 Truncated client key message length(255).") != NULL)
+        << "Unexpected error text: " << rsslError.text;
 }
 
 /* -------------------------------------------------------------------------
@@ -1206,10 +1209,12 @@ TEST_F(IpcWaitClientKeyMalformedFrameTests, AllFFKeyFrame_NoCrash)
 
     RsslError rsslError;
     bool active = ckDriveServerToTerminal(pServerChnl, &rsslError);
-    EXPECT_TRUE(active);
-    EXPECT_TRUE(pServerChnl->state == RSSL_CH_STATE_ACTIVE)
+    EXPECT_FALSE(active);
+    EXPECT_TRUE(pServerChnl->state == RSSL_CH_STATE_CLOSED)
         << "Server must settle with all-0xFF key frame, actual state: "
         << pServerChnl->state;
+    EXPECT_TRUE(strstr(rsslError.text, "Error: 1007 Truncated client key message length(255).") != NULL)
+        << "Unexpected error text: " << rsslError.text;
 }
 
 /* -------------------------------------------------------------------------
@@ -1239,10 +1244,12 @@ TEST_F(IpcWaitClientKeyMalformedFrameTests, KeyLen8WithTruncatedPayload_NoCrash)
 
     RsslError rsslError;
     bool active = ckDriveServerToTerminal(pServerChnl, &rsslError);
-    EXPECT_TRUE(active);
-    EXPECT_TRUE(pServerChnl->state == RSSL_CH_STATE_ACTIVE)
+    EXPECT_FALSE(active);
+    EXPECT_TRUE(pServerChnl->state == RSSL_CH_STATE_CLOSED)
         << "Server must settle with truncated keyLen=8 payload, actual state: "
         << pServerChnl->state;
+    EXPECT_TRUE(strstr(rsslError.text, "Error: 1007 Truncated client key message length(8).") != NULL)
+        << "Unexpected error text: " << rsslError.text;
 }
 
 /* -------------------------------------------------------------------------
@@ -1607,3 +1614,45 @@ TEST_F(IpcWaitClientKeyMalformedFrameTests, ZeroBytesRead_ServerStaysInitializin
     EXPECT_EQ(RSSL_RET_SUCCESS, rsslCloseChannel(pServerChnl, &err));
     EXPECT_EQ(RSSL_CH_STATE_INACTIVE, pServerChnl->state);
 }
+
+/* -------------------------------------------------------------------------
+ * Test B23 – Invalid encryption key length from client (keyLen = 16) with
+ * the full 16-byte payload present.
+ *
+ * The TR_SL_1 Diffie-Hellman key is always 8 bytes (u64).  The frame is
+ * complete (not truncated), so the only defect is the key length itself.
+ * ipcWaitClientKey must not read the key as a u64 from a 16-byte field
+ * and must not crash; the server channel must not reach ACTIVE.
+ * ------------------------------------------------------------------------- */
+TEST_F(IpcWaitClientKeyMalformedFrameTests, InvalidEncKeyLength16_ServerRejectsConnection)
+{
+    ASSERT_TRUE(setupServerAndFakeClient("15972"))
+        << "Setup failed";
+
+    const RsslUInt8 KEY_LEN = 16;
+    unsigned char keyFrame[4 + KEY_LEN];
+    memset(keyFrame, 0, sizeof(keyFrame));
+    keyFrame[0] = 0x00;
+    keyFrame[1] = static_cast<unsigned char>(sizeof(keyFrame));  /* 20 bytes */
+    keyFrame[2] = static_cast<unsigned char>(RIPC_KEY_EXCHANGE);
+    keyFrame[3] = KEY_LEN;                                       /* invalid  */
+    for (int i = 0; i < KEY_LEN; ++i)
+        keyFrame[4 + i] = static_cast<unsigned char>(0x10 + i);
+
+    ASSERT_TRUE(ckSendAll(rawClient, keyFrame, sizeof(keyFrame)));
+
+    RsslError rsslError;
+    memset(&rsslError, 0, sizeof(rsslError));
+    bool active = ckDriveServerToTerminal(pServerChnl, &rsslError);
+    EXPECT_FALSE(active)
+        << "Server should NOT reach ACTIVE with invalid encryption key length 16";
+    EXPECT_EQ(RSSL_CH_STATE_CLOSED, pServerChnl->state)
+        << "Server must close the channel on invalid key length, actual state: "
+        << pServerChnl->state;
+    EXPECT_EQ(RSSL_RET_FAILURE, rsslError.rsslErrorId);
+    EXPECT_TRUE(strstr(rsslError.text, "Error: 1002 Unexpected client key message length(16)") != NULL)
+        << "Unexpected error text: " << rsslError.text;
+}
+
+
+

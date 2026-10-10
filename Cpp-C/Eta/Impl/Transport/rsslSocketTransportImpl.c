@@ -5679,9 +5679,10 @@ static ripcSessInit ipcRejectSession(RsslSocketChannel *rsslSocketChannel, RsslU
 		and client side isnt adding null terminator.  This will fix it for
 		clients and servers */
 
-		/* since the text isnt changing, no need to do strlen */
-		/*strlen(error->text); */
-		textLength = 20;
+		/* error->text is not guaranteed to be initialized by the callers (e.g. ipcFinishSess() on mountNak),
+		 * so populate it explicitly before placing it on the wire. Length includes the null terminator. */
+		snprintf(error->text, MAX_RSSL_ERROR_TEXT, "%s", "Connection refused.");
+		textLength = (RsslUInt16)(strlen(error->text) + 1);
 
 		newIpcMsgLength = headerLength + textLength;
 
@@ -5714,6 +5715,14 @@ static ripcSessInit ipcRejectSession(RsslSocketChannel *rsslSocketChannel, RsslU
 	}
 
 	cMsg = (*(rsslSocketChannel->protocolFuncs->getGlobalBuffer))( ipcMsgLength);
+
+	if (cMsg == NULL)
+	{
+		_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+		snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error: 1001 Unable to allocate a simple message.\n", __FILE__, __LINE__);
+		return(RIPC_CONN_ERROR);
+	}
+
 	MemCopyByInt(cMsg->buffer, conMsg, ipcMsgLength);
 	cMsg->length = ipcMsgLength;
 	/* Set/populate the prefix protocol header if one exists */
@@ -5989,6 +5998,14 @@ static ripcSessInit ipcFinishSess(RsslSocketChannel *rsslSocketChannel, ripcSess
 	/* End of ack */
 
 	cMsg = (*(rsslSocketChannel->protocolFuncs->getGlobalBuffer))( ipcMsgLength);
+
+	if (cMsg == NULL)
+	{
+		_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+		snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error: 1001 Unable to allocate a simple message.\n", __FILE__, __LINE__);
+		return(RIPC_CONN_ERROR);
+	}
+
 	MemCopyByInt(cMsg->buffer, conMsg, ipcMsgLength);
 	cMsg->length = ipcMsgLength;
 	/* Set/populate the prefix protocol header if one exists */
@@ -6132,6 +6149,13 @@ static ripcSessInit ipcSendClientKey(RsslSocketChannel *rsslSocketChannel, ripcS
 		}
 
 		ckeyMsg = (*(rsslSocketChannel->protocolFuncs->getGlobalBuffer))( len);
+
+		if (ckeyMsg == NULL)
+		{
+			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error: 1001 Unable to allocate a simple message.\n", __FILE__, __LINE__);
+			return(RIPC_CONN_ERROR);
+		}
 
 		MemCopyByInt(ckeyMsg->buffer, ripcHead, len);
 		ckeyMsg->length = len;
@@ -6296,12 +6320,35 @@ static ripcSessInit ipcWaitClientKey(RsslSocketChannel *rsslSocketChannel, ripcS
 
 	if (keyLen > 0)
 	{
+		if ((size_t)rsslSocketChannel->inputBufCursor + keyLen > rsslSocketChannel->inputBuffer->length)
+		{
+			_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+				"<%s:%d> Error: 1007 Truncated client key message length(%u).\n",
+				__FILE__, __LINE__, keyLen);
+
+			return(RIPC_CONN_ERROR);
+		}
+
 		/* The client can do the same encryption as us */
 		if (rsslSocketChannel->encryptionType == TR_SL_1 && rsslSocketChannel->P != 0)
 		{
-			rsslSocketChannel->inputBufCursor += rwfGet64(rsslSocketChannel->send_key, (hdrStart + rsslSocketChannel->inputBufCursor));
-			/* Now calculate servers shared secret */
-			rsslSocketChannel->shared_key = modPowFast(rsslSocketChannel->send_key, rsslSocketChannel->random_key, rsslSocketChannel->P);
+			if (keyLen == 8)
+			{
+				rsslSocketChannel->inputBufCursor += rwfGet64(rsslSocketChannel->send_key, (hdrStart + rsslSocketChannel->inputBufCursor));
+
+				/* Now calculate servers shared secret */
+				rsslSocketChannel->shared_key = modPowFast(rsslSocketChannel->send_key, rsslSocketChannel->random_key, rsslSocketChannel->P);
+			}
+			else
+			{
+				_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+				snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+					"<%s:%d> Error: 1002 Unexpected client key message length(%u).\n",
+					__FILE__, __LINE__, keyLen);
+
+				return(RIPC_CONN_ERROR);
+			}
 		}
 		else
 		{
@@ -6664,6 +6711,13 @@ ripcSessInit ipcConnecting(RsslSocketChannel *rsslSocketChannel, ripcSessInProg 
 			/* Need to get a buffer to write the message from this abstracted function 
 			 * in case the message needs a protocol header prefix */
 			cMsg = (*(rsslSocketChannel->protocolFuncs->getGlobalBuffer))( headerSize);
+
+			if (cMsg == NULL)
+			{
+				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+				snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error: 1001 Unable to allocate a simple message.\n", __FILE__, __LINE__);
+				return(RIPC_CONN_ERROR);
+			}
 
 			MemCopyByInt(cMsg->buffer, ripcHead, headerSize);
 			cMsg->length = headerSize;
@@ -7264,20 +7318,34 @@ ripcSessInit ipcWaitAck(RsslSocketChannel *rsslSocketChannel, ripcSessInProg *in
 		if (msgLen > IPC_100_OTHER_HEADER_SIZE)
 		{
 			RsslUInt16 nakTextLen = 0;
+			int availableBytes;
 			_move_u16_swap(&nakTextLen, (buf + 6 + idOffset));
 			/* error text is present */
-			if (nakTextLen > 0)
+
+			availableBytes = cc - (8 + idOffset);
+			if (nakTextLen > 0 && nakTextLen <= availableBytes && nakTextLen <= (int)msgLen - IPC_100_OTHER_HEADER_SIZE)
 			{
-				memset(error->text, 0, MAX_RSSL_ERROR_TEXT);
+				int remainingTextSize = 0;
+				int copyLen = 0;
+
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 				int currentTextCursor = snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 					"<%s:%d> Error: 1006 This connection has received a negative acknowledgement response from the server with text: ",
 					__FILE__, __LINE__);
 
-				int remainingTextSize = MAX_RSSL_ERROR_TEXT - currentTextCursor - 1; // include null character at the end
+				/* snprintf returns the would-be length; clamp to what was actually written */
+				if (currentTextCursor < 0)
+					currentTextCursor = 0;
+				else if (currentTextCursor > MAX_RSSL_ERROR_TEXT - 1)
+					currentTextCursor = MAX_RSSL_ERROR_TEXT - 1;
 
-				/* text is actually there */
-				MemCopyByInt(error->text + currentTextCursor, buf + (8 + idOffset), (nakTextLen < remainingTextSize) ? nakTextLen : remainingTextSize);
+				remainingTextSize = (MAX_RSSL_ERROR_TEXT - 1) - currentTextCursor; /* reserve '\0' */
+
+				copyLen = (nakTextLen < remainingTextSize) ? nakTextLen : remainingTextSize;
+				if (copyLen > 0)
+					MemCopyByInt(error->text + currentTextCursor, buf + (8 + idOffset), copyLen);
+
+				error->text[currentTextCursor + copyLen] = '\0';
 
 				return(RIPC_CONN_REFUSED);
 			}
@@ -7435,15 +7503,41 @@ ripcSessInit ipcWaitAck(RsslSocketChannel *rsslSocketChannel, ripcSessInProg *in
 					return(RIPC_CONN_ERROR);
 				}
 
+				if (encLen != 24)
+				{
+					_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+						"<%s:%d> Error: 1002 Invalid IPC Mount Ack. Unexpected key exchange length (%u).\n",
+						__FILE__, __LINE__, encLen);
+
+					return(RIPC_CONN_ERROR);
+				}
+
 				tempIter += rwfGet64(rsslSocketChannel->P, (buf + tempIter));
 				tempIter += rwfGet64(rsslSocketChannel->G, (buf + tempIter));
 				tempIter += rwfGet64(rsslSocketChannel->send_key, (buf + tempIter));
-				rsslSocketChannel->encryptionType = TR_SL_1;
+
+				if (rsslSocketChannel->P == 0 && rsslSocketChannel->G == 0 && rsslSocketChannel->send_key == 0)
+				{
+					/* Server signalled no usable key (P == 0); client will reply with a 0 length key */
+					rsslSocketChannel->encryptionType = 0;
+				}
+				else
+					rsslSocketChannel->encryptionType = TR_SL_1;
 			}
 			else
 			{
 				/* zero out everything and skip the length */
 				/* we do not know how to handle other types in this connection version */
+				if (tempIter + encLen > cc)
+				{
+					_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+						"<%s:%d> Error: 1002 Invalid IPC Mount Ack. Key exchange length (%u) exceeds message.\n",
+						__FILE__, __LINE__, encLen);
+
+					return(RIPC_CONN_ERROR);
+				}
 				tempIter += encLen;
 				rsslSocketChannel->encryptionType = 0;  /* cant do it */
 			}

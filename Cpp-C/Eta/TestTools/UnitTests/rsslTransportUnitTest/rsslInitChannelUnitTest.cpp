@@ -1466,6 +1466,99 @@ static bool rawSendAll(RawSocket s, const unsigned char* buf, int len)
     return true;
 }
 
+/* Receive up to maxLen bytes from the raw socket, waiting at most timeoutMs
+ * for data.  Stops on EOF, error, or timeout.  Returns the number of bytes
+ * received.                                                                */
+static int rawRecvWithTimeout(RawSocket s, unsigned char* buf, int maxLen, int timeoutMs = 2000)
+{
+#if defined(_WIN32)
+    DWORD tv = static_cast<DWORD>(timeoutMs);
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+#else
+    struct timeval tv;
+    tv.tv_sec  = timeoutMs / 1000;
+    tv.tv_usec = (timeoutMs % 1000) * 1000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+
+    int total = 0;
+    while (total < maxLen)
+    {
+#if defined(_WIN32)
+        int n = recv(s, reinterpret_cast<char*>(buf + total), maxLen - total, 0);
+#else
+        int n = static_cast<int>(recv(s, buf + total, maxLen - total, 0));
+#endif
+        if (n <= 0)
+            break;
+        total += n;
+    }
+    return total;
+}
+
+/* -------------------------------------------------------------------------
+ * ConnectNak: parsed representation of a RIPC CONNNAK sent by the server.
+ *
+ * Wire layout:
+ *   [0..1]  total length (u16 big-endian)
+ *   [2]     flags  = IPC_EXTENDED_FLAGS | IPC_DATA
+ *   [3]     opCode = IPC_CONNNAK
+ *   [4]     header length
+ *   [5]     pad
+ *   [6..7]  NAK text length (u16 big-endian)
+ *   [8..]   NAK error text
+ * ------------------------------------------------------------------------- */
+struct ConnectNak
+{
+    static const int MAX_LEN       = 512;
+    static const int TEXT_OFFSET   = 8;
+
+    unsigned char raw[MAX_LEN];   /* raw bytes received from the socket    */
+    int           receivedLen;    /* number of bytes actually received     */
+    RsslUInt16    msgLength;      /* [0..1] declared total length          */
+    RsslUInt8     flags;          /* [2]    flags byte                     */
+    RsslUInt8     opCode;         /* [3]    extended opcode                */
+    RsslUInt8     headerLength;   /* [4]    header length                  */
+    RsslUInt16    nakTextLen;     /* [6..7] declared NAK text length       */
+    std::string   nakText;        /* [8..]  NAK error text (bounded)       */
+
+    ConnectNak() : receivedLen(0), msgLength(0), flags(0), opCode(0),
+                   headerLength(0), nakTextLen(0)
+    {
+        memset(raw, 0, sizeof(raw));
+    }
+
+    /* Parse the header fields and NAK text from raw[].
+     * Returns false if fewer than 4 bytes were received.  The NAK text is
+     * clamped to the bytes actually received.                             */
+    bool parse()
+    {
+        if (receivedLen < 4)
+            return false;
+        msgLength = static_cast<RsslUInt16>((raw[0] << 8) | raw[1]);
+        flags     = raw[2];
+        opCode    = raw[3];
+
+        nakText.clear();
+        if (receivedLen >= TEXT_OFFSET)
+        {
+            headerLength = raw[4];
+            nakTextLen   = static_cast<RsslUInt16>((raw[6] << 8) | raw[7]);
+
+            int available = receivedLen - TEXT_OFFSET;
+            int textLen   = (nakTextLen < available) ? nakTextLen : available;
+            nakText.assign(reinterpret_cast<const char*>(raw + TEXT_OFFSET),
+                           static_cast<size_t>(textLen));
+
+            /* Drop any trailing NUL terminator sent on the wire */
+            size_t nul = nakText.find('\0');
+            if (nul != std::string::npos)
+                nakText.resize(nul);
+        }
+        return true;
+    }
+};
+
 /* Poll rsslInitChannel on pServerChnl until it returns RSSL_RET_FAILURE or
  * the channel state transitions to CLOSED/INACTIVE.
  * Returns true when the server channel definitively rejected the connection
@@ -1542,7 +1635,7 @@ protected:
         clearTUServerConfig(&cfg);
         cfg.blocking  = RSSL_FALSE;
         cfg.connType  = RSSL_CONN_TYPE_SOCKET;
-        strncpy(cfg.portNo, port, sizeof(cfg.portNo));
+        strncpy(cfg.portNo, port, strlen(port) + 1);
         pServer = bindRsslServer(&cfg);
         return pServer != nullptr;
     }
@@ -1809,6 +1902,24 @@ TEST_F(RsslInitChannelInvalidMsgTests, MismatchedProtocolTypeRejectedByServer)
         << pServerChnl->state;
     EXPECT_TRUE(strstr(rsslError.text, "Error: 1006 ipcRejectSession() Connection refused.") != NULL);
     EXPECT_EQ(RSSL_CH_STATE_CLOSED, pServerChnl->state);
+
+    /* Read the CONNNAK the server sent back to the raw client.
+     * Wire layout:
+     *   [0..1] total length (u16 big-endian)
+     *   [2]    flags  = IPC_EXTENDED_FLAGS | IPC_DATA
+     *   [3]    opCode = IPC_CONNNAK                                         */
+    ConnectNak nak;
+    nak.receivedLen = rawRecvWithTimeout(rawClient, nak.raw, ConnectNak::MAX_LEN);
+    ASSERT_TRUE(nak.parse()) << "Did not receive a NAK message from the server";
+
+    EXPECT_EQ(nak.msgLength, 28)                << "Invalid NAK length field: " << nak.msgLength;
+    EXPECT_EQ((int)nak.msgLength, nak.receivedLen) << "NAK length field doesn't equal to received bytes";
+    EXPECT_TRUE((nak.flags & IPC_EXTENDED_FLAGS) != 0)
+        << "NAK flags byte missing IPC_EXTENDED_FLAGS: " << static_cast<int>(nak.flags);
+    EXPECT_TRUE((nak.opCode & IPC_CONNNAK) != 0)
+        << "Expected IPC_CONNNAK opcode, got: " << static_cast<int>(nak.opCode);
+    EXPECT_EQ(nak.nakTextLen, 20) << "NAK message carries invalid error text length";
+    EXPECT_TRUE(strstr(rsslError.text, "Connection refused.") != NULL);
 }
 
 /* =========================================================================
