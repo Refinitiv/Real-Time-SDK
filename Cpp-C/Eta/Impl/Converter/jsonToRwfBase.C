@@ -1133,19 +1133,78 @@ bool jsonToRwfBase::processAsciiString(jsmntok_t ** const tokPtr, RsslBuffer ** 
 						return false;
 					}
 
-					unsigned int tmpInt;
-					if (sscanf(fromAddr, "u%04x", &tmpInt) != 1)
+					unsigned int tmpInt = 0;
+					int j;
+					// This is a \uXXXX unicode character.  
+					for (j = 1; j <= 4 && ((fromAddr + j) < &_jsonMsg[(*tokPtr)->end]); j++)
+					{
+						tmpInt <<= 4;	// Bitshift 4 bits to the left for the next hex digit, the iteration is fine because tmpInt is 0.
+						if (fromAddr[j] >= 48 && fromAddr[j] <= 57)
+						{
+							tmpInt += fromAddr[j] - 48;	// 0-9
+						}
+						else if (fromAddr[j] >= 65 && fromAddr[j] <= 70)
+						{
+							tmpInt += fromAddr[j] - 55;	// A-F are 10-15, so subtract 55 to get the correct value
+						}
+						else if (fromAddr[j] >= 97 && fromAddr[j] <= 102)
+						{
+							tmpInt += fromAddr[j] - 87;	// a-f are 10-15, so subtract 87 to get the correct value
+						}
+						else
+						{
+							break;
+						}
+					}
+
+					// Make sure that JSMN did not underflow the string.
+					if (j != 5)
 					{
 						unexpectedParameter(*tokPtr, __LINE__, __FILE__);
 						_errorToken = *tokPtr;
 						return false;
 					}
+					
 					fromAddr += 4;
 					i += 4;
 
-					if ((tmpInt >= 0x00) && (tmpInt <= 0x7F))
+					if ((tmpInt >= 0x00) && (tmpInt <= 0x7F))		// Corresponds to the ASCII range from UTF-16
 					{
 						*toAddr = tmpInt;
+						break;
+					}
+					else if (tmpInt < 0x0800) // This is a UTF-16 character, so convert that to UTF-8
+					{
+						if ((fromAddr + 1) < &_jsonMsg[(*tokPtr)->end])
+						{
+							*toAddr = 0x0C0 | (tmpInt >> 6);
+							toAddr++;
+							*toAddr = 0x080 | (tmpInt & 0x3F);
+						}
+						else
+						{
+							unexpectedParameter(*tokPtr, __LINE__, __FILE__);
+							_errorToken = *tokPtr;
+							return false;
+						}
+						break;
+					}
+					else	/* uni_char is 0x0800 - 0xFFFF */
+					{
+						if ((fromAddr + 2) < &_jsonMsg[(*tokPtr)->end])
+						{
+							*toAddr = 0x0E0 | (tmpInt >> 12);
+							toAddr++;
+							*toAddr = 0x080 | ((tmpInt >> 6) & 0x3F);
+							toAddr++;
+							*toAddr = 0x080 | (tmpInt & 0x3F);
+						}
+						else
+						{
+							unexpectedParameter(*tokPtr, __LINE__, __FILE__);
+							_errorToken = *tokPtr;
+							return false;
+						}
 						break;
 					}
 

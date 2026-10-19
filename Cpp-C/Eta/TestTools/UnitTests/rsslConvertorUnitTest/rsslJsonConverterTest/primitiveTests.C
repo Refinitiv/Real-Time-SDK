@@ -180,26 +180,26 @@ INSTANTIATE_TEST_SUITE_P(PrimitiveTests, RealStringValueTestFixture, ::testing::
 
 
 /* Parameters for Rmtes string values. */
-class RmtesStringTestParams
+class StringTestParams
 {
 	public:
 
-	RsslBuffer rmtesBuffer; /* RMTES buffer. */
+	RsslBuffer inputStringBuffer; /* RMTES buffer. */
 	RsslBuffer utf8Buffer; /* Corresponding UTF8 buffer (utf8Buffer.data will be NULL if the converted value in JSON should be null) */
 	RsslBuffer convertedUtf8Buffer; /* Corresponding UTF8 buffer after json->rwf conversion (utf8Buffer.data will be NULL if the converted value in JSON should be null) */
 
-	RmtesStringTestParams(RsslBuffer rmtesBuffer, RsslBuffer utf8Buffer, RsslBuffer convertedUtf8Buffer)
+	StringTestParams(RsslBuffer rmtesBuffer, RsslBuffer utf8Buffer, RsslBuffer convertedUtf8Buffer)
 	{
-		this->rmtesBuffer = rmtesBuffer;
+		this->inputStringBuffer = rmtesBuffer;
 		this->utf8Buffer = utf8Buffer;
 		this->convertedUtf8Buffer = convertedUtf8Buffer;
 	}
 
 	/* Overload the << operator -- when tests fail, this will cause the parameters to printed in a readable fashion. */
-	friend ostream &operator<<(ostream &out, const RmtesStringTestParams& params)
+	friend ostream &operator<<(ostream &out, const StringTestParams& params)
 	{
-		if (params.rmtesBuffer.data != NULL)
-			out << "[Value (may include non-displayable characters or null-terminators) : Rmtes: \"" << params.rmtesBuffer.data;
+		if (params.inputStringBuffer.data != NULL)
+			out << "[Value (may include non-displayable characters or null-terminators) : Rmtes: \"" << params.inputStringBuffer.data;
 		else
 			out << "[Value (may include non-displayable characters or null-terminators) : Rmtes: \"NULL";
 		
@@ -212,7 +212,7 @@ class RmtesStringTestParams
 	}
 };
 
-class RmtesStringTestFixture : public MsgConversionTestBase, public ::testing::WithParamInterface<RmtesStringTestParams>
+class RmtesStringTestFixture : public MsgConversionTestBase, public ::testing::WithParamInterface<StringTestParams>
 {
 };
 
@@ -220,7 +220,7 @@ class RmtesStringTestFixture : public MsgConversionTestBase, public ::testing::W
 /* Test a field list that encodes different Rmtes Strings. */
 TEST_P(RmtesStringTestFixture, RmtesStringTest)
 {
-	RmtesStringTestParams const &params = GetParam();
+	StringTestParams const &params = GetParam();
 	RsslUpdateMsg updateMsg;
 	RsslMsg rsslMsg;
 	RsslFieldList fieldList;
@@ -251,7 +251,7 @@ TEST_P(RmtesStringTestFixture, RmtesStringTest)
 	rsslClearFieldEntry(&fieldEntry);
 	fieldEntry.fieldId = RMTES_STRING_FIELD.fieldId;
 	fieldEntry.dataType = RSSL_DT_RMTES_STRING;
-	fieldEntry.encData = params.rmtesBuffer;
+	fieldEntry.encData = params.inputStringBuffer;
 	ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeFieldEntry(&_eIter, &fieldEntry, NULL));
 
 	/* Complete encoding FieldList and Message. */
@@ -320,7 +320,6 @@ const unsigned char partialUpdate2[] = { 'a', 'b', 'c', 0x1B, 0x5B, '2', 0x60, '
 const unsigned char specialChar[] = { '0', '\\', '\b', '\f', '\n', '\r', '\t', 0x1B, 0x5B, '2', 0x60, '/', '\0' };
 
 
-
 const RsslBuffer rmtesStringBuffers[][3] =
 {
 	/* First buffer is the Rmtes string, second is the corresponding Utf8 string */
@@ -349,20 +348,20 @@ const RsslBuffer rmtesStringBuffers[][3] =
 	/* Value contains a partial update. UTF8 should convert it to \u001b. */
 	{ { 13, (char*)partialUpdate2 }, {13, (char*)partialUpdate2}, { 13, (char*)partialUpdate2 }},
 	/* Value contains special characters */
-	{ { 12, (char*)specialChar }, {12, (char*)specialChar}, { 12, (char*)specialChar }}
+	{ { 12, (char*)specialChar }, {12, (char*)specialChar}, { 12, (char*)specialChar }},
 };
 
 /* Test cases for Rmtes strings. */
 INSTANTIATE_TEST_SUITE_P(PrimitiveTests, RmtesStringTestFixture, ::testing::Values(
-	RmtesStringTestParams(rmtesStringBuffers[0][0], rmtesStringBuffers[0][1], rmtesStringBuffers[0][2]),
-	RmtesStringTestParams(rmtesStringBuffers[1][0], rmtesStringBuffers[1][1], rmtesStringBuffers[1][2]),
-	RmtesStringTestParams(rmtesStringBuffers[2][0], rmtesStringBuffers[2][1], rmtesStringBuffers[2][2]),
-	RmtesStringTestParams(rmtesStringBuffers[3][0], rmtesStringBuffers[3][1], rmtesStringBuffers[3][2]),
-	RmtesStringTestParams(rmtesStringBuffers[4][0], rmtesStringBuffers[4][1], rmtesStringBuffers[4][2]),
-	RmtesStringTestParams(rmtesStringBuffers[5][0], rmtesStringBuffers[5][1], rmtesStringBuffers[5][2]),
-	RmtesStringTestParams(rmtesStringBuffers[6][0], rmtesStringBuffers[6][1], rmtesStringBuffers[6][2]),
-	RmtesStringTestParams(rmtesStringBuffers[7][0], rmtesStringBuffers[7][1], rmtesStringBuffers[7][2]),
-	RmtesStringTestParams(rmtesStringBuffers[8][0], rmtesStringBuffers[8][1], rmtesStringBuffers[8][2])
+	StringTestParams(rmtesStringBuffers[0][0], rmtesStringBuffers[0][1], rmtesStringBuffers[0][2]),
+	StringTestParams(rmtesStringBuffers[1][0], rmtesStringBuffers[1][1], rmtesStringBuffers[1][2]),
+	StringTestParams(rmtesStringBuffers[2][0], rmtesStringBuffers[2][1], rmtesStringBuffers[2][2]),
+	StringTestParams(rmtesStringBuffers[3][0], rmtesStringBuffers[3][1], rmtesStringBuffers[3][2]),
+	StringTestParams(rmtesStringBuffers[4][0], rmtesStringBuffers[4][1], rmtesStringBuffers[4][2]),
+	StringTestParams(rmtesStringBuffers[5][0], rmtesStringBuffers[5][1], rmtesStringBuffers[5][2]),
+	StringTestParams(rmtesStringBuffers[6][0], rmtesStringBuffers[6][1], rmtesStringBuffers[6][2]),
+	StringTestParams(rmtesStringBuffers[7][0], rmtesStringBuffers[7][1], rmtesStringBuffers[7][2]),
+	StringTestParams(rmtesStringBuffers[8][0], rmtesStringBuffers[8][1], rmtesStringBuffers[8][2])
 ));
 
 class FloatTestFixture : public MsgConversionTestBase, public ::testing::WithParamInterface<float>
@@ -1587,4 +1586,130 @@ INSTANTIATE_TEST_SUITE_P(StreamIdEdgeCases, StreamIdTestFixture, ::testing::Valu
 	-2000000000,
 	INT_MAX,
 	INT_MIN
+));
+
+class Utf8StringTestFixture : public MsgConversionTestBase, public ::testing::WithParamInterface<StringTestParams>
+{
+};
+
+
+/* Test a field list that encodes different Rmtes Strings. */
+TEST_P(Utf8StringTestFixture, Utf8StringTest)
+{
+	StringTestParams const& params = GetParam();
+	RsslUpdateMsg updateMsg;
+	RsslMsg rsslMsg;
+	RsslFieldList fieldList;
+	RsslFieldEntry fieldEntry;
+
+	rsslClearUpdateMsg(&updateMsg);
+	updateMsg.msgBase.streamId = 5;
+	updateMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	updateMsg.msgBase.containerType = RSSL_DT_FIELD_LIST;
+	updateMsg.updateType = RDM_UPD_EVENT_TYPE_QUOTE;
+
+	rsslUpdateMsgApplyHasMsgKey(&updateMsg);
+	rsslMsgKeyApplyHasName(&updateMsg.msgBase.msgKey);
+	updateMsg.msgBase.msgKey.name = MSG_KEY_NAME;
+	rsslMsgKeyApplyHasServiceId(&updateMsg.msgBase.msgKey);
+	updateMsg.msgBase.msgKey.serviceId = MSGKEY_SVC_ID;
+
+	rsslClearEncodeIterator(&_eIter);
+	rsslSetEncodeIteratorBuffer(&_eIter, &_rsslEncodeBuffer);
+	rsslSetEncodeIteratorRWFVersion(&_eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_ENCODE_CONTAINER, rsslEncodeMsgInit(&_eIter, (RsslMsg*)&updateMsg, 0));
+
+	rsslClearFieldList(&fieldList);
+	fieldList.flags = RSSL_FLF_HAS_STANDARD_DATA;
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeFieldListInit(&_eIter, &fieldList, NULL, 0));
+
+	rsslClearFieldEntry(&fieldEntry);
+	fieldEntry.fieldId = UTF8_STRING_FIELD.fieldId;
+	fieldEntry.dataType = RSSL_DT_UTF8_STRING;
+	fieldEntry.encData = params.inputStringBuffer;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeFieldEntry(&_eIter, &fieldEntry, NULL));
+
+	/* Complete encoding FieldList and Message. */
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeFieldListComplete(&_eIter, RSSL_TRUE));
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeMsgComplete(&_eIter, RSSL_TRUE));
+
+	ASSERT_NO_FATAL_FAILURE(convertRsslToJson());
+
+	/* Check message. */
+	ASSERT_TRUE(_jsonDocument.HasMember("Type"));
+	ASSERT_TRUE(_jsonDocument["Type"].IsString());
+	EXPECT_STREQ("Update", _jsonDocument["Type"].GetString());
+
+	/* Check FieldList. */
+	ASSERT_TRUE(_jsonDocument.HasMember("Fields"));
+	ASSERT_TRUE(_jsonDocument["Fields"].IsObject());
+
+	/* Check RMTES string field. */
+	ASSERT_TRUE(_jsonDocument["Fields"].HasMember(UTF8_STRING_FIELD.fieldName.data));
+
+	if (params.utf8Buffer.data == NULL)
+		EXPECT_TRUE(_jsonDocument["Fields"][UTF8_STRING_FIELD.fieldName.data].IsNull());
+	else
+	{
+		ASSERT_TRUE(_jsonDocument["Fields"][UTF8_STRING_FIELD.fieldName.data].IsString());
+		EXPECT_STREQ(params.utf8Buffer.data, _jsonDocument["Fields"][UTF8_STRING_FIELD.fieldName.data].GetString());
+	}
+
+	/* Convert back to RWF. */
+	ASSERT_NO_FATAL_FAILURE(convertJsonToRssl());
+
+	/* Decode the message. */
+	rsslClearDecodeIterator(&_dIter);
+	rsslSetDecodeIteratorBuffer(&_dIter, &_rsslDecodeBuffer);
+	rsslSetDecodeIteratorRWFVersion(&_dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMsg(&_dIter, &rsslMsg));
+
+	/* Verify that RsslUpdateMsg is correct. */
+	EXPECT_EQ(RSSL_MC_UPDATE, rsslMsg.msgBase.msgClass);
+	EXPECT_EQ(5, rsslMsg.msgBase.streamId);
+	EXPECT_EQ(RSSL_DMT_MARKET_PRICE, rsslMsg.msgBase.domainType);
+	EXPECT_EQ(RSSL_DT_FIELD_LIST, rsslMsg.msgBase.containerType);
+	EXPECT_EQ(RDM_UPD_EVENT_TYPE_QUOTE, updateMsg.updateType);
+
+	/* Check FieldList. */
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFieldList(&_dIter, &fieldList, NULL));
+
+	/* FieldList should contain one field containing the sample string. */
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFieldEntry(&_dIter, &fieldEntry));
+	ASSERT_EQ(fieldEntry.fieldId, UTF8_STRING_FIELD.fieldId);
+
+	RsslBuffer decodeBuffer;
+	if (params.utf8Buffer.data == NULL)
+		EXPECT_EQ(RSSL_RET_BLANK_DATA, rsslDecodeBuffer(&_dIter, &decodeBuffer));
+	else
+	{
+		EXPECT_EQ(RSSL_RET_SUCCESS, rsslDecodeBuffer(&_dIter, &decodeBuffer));
+		/* Conversion from UTF8 to RMTES not available, so we should see the UTF8 string again. */
+		EXPECT_TRUE(rsslBufferIsEqual(&params.convertedUtf8Buffer, &decodeBuffer));
+	}
+}
+
+const unsigned char uEscapeChar[] = { '0', '\\', 'u', '1', '2', 'a', 'b', ' ', '\\', 'u', '3', '4', 'C', 'D', ' ', '\\', 'u', '0', '0', '5', '6', '\0' }; // This tests the \uXXXX parsing.  JSMN enforces the 4 hex digit requirement
+const unsigned char uEscapeUTF8Char[] = { '0', 0xE1, 0x8A, 0XAB, ' ', 0xE3, 0x93, 0x8D, ' ', 0x56, '\0' };
+
+
+const RsslBuffer utf8StringBuffers[][3] =
+{
+	/* First buffer is the Rmtes string, second is the corresponding Utf8 string */
+
+	/* Value is Ascii-only. UTF8 string should be identical */
+	{{ 4, (char*)"TEST" }, {4, (char*)"TEST"}, {4, (char*)"TEST"} },
+
+	/* Value contains special characters */
+	{ { 12, (char*)specialChar }, {12, (char*)specialChar}, { 12, (char*)specialChar }},
+
+	{ { 21, (char*)uEscapeChar }, {10, (char*)uEscapeUTF8Char}, { 10, (char*)uEscapeUTF8Char } }
+};
+
+/* Test cases for Rmtes strings. */
+INSTANTIATE_TEST_SUITE_P(PrimitiveTests, Utf8StringTestFixture, ::testing::Values(
+	StringTestParams(utf8StringBuffers[0][0], utf8StringBuffers[0][1], utf8StringBuffers[0][2]),
+	StringTestParams(utf8StringBuffers[1][0], utf8StringBuffers[1][1], utf8StringBuffers[1][2]),
+	StringTestParams(utf8StringBuffers[2][0], utf8StringBuffers[2][1], utf8StringBuffers[2][2])
 ));

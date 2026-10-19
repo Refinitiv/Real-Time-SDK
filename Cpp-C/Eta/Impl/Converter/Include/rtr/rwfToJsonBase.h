@@ -466,6 +466,11 @@ inline void rwfToJsonBase::writeSafeString(const char* value, int len)
 						*_pstr++ = '\\';
 						value++;
 					}
+					else if (*(value + 1) == 'u')
+					{
+						*_pstr++ = 'u';
+						value++;
+					}
 					else
 						*_pstr++ = '\\';
 					break;

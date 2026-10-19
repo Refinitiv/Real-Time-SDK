@@ -1212,6 +1212,17 @@ rtr_msgb_t *ipcReadSession( RsslSocketChannel *rsslSocketChannel, RsslRet *readr
 			{
 				/* first part, copy it and do not decompress */
 				/* copy only the compressed data */
+				if (rsslSocketChannel->tempDecompressBuf->maxLength < (ipcLen - cHdrLen))
+				{
+					_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+						"<%s:%d> Error: 1007 ipcRead() Incorrect size read.\n",
+						__FILE__, __LINE__);
+
+					*readret = RSSL_RET_FAILURE;
+
+					return 0;
+				}
 				rsslSocketChannel->tempDecompressBuf->length = ipcLen - cHdrLen;
 				MemCopyByInt(rsslSocketChannel->tempDecompressBuf->buffer, (rsslSocketChannel->inputBuffer->buffer + rsslSocketChannel->inputBufCursor + cHdrLen), rsslSocketChannel->tempDecompressBuf->length);
 				/* set this to 0 to pass the avail_in check below */
@@ -1221,6 +1232,17 @@ rtr_msgb_t *ipcReadSession( RsslSocketChannel *rsslSocketChannel, RsslRet *readr
 			}
 			else
 			{
+				if (rsslSocketChannel->tempDecompressBuf->maxLength < (rsslSocketChannel->tempDecompressBuf->length + ipcLen - cHdrLen))
+				{
+					_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+						"<%s:%d> Error: 1007 ipcRead() Incorrect size read.\n",
+						__FILE__, __LINE__);
+
+					*readret = RSSL_RET_FAILURE;
+
+					return 0;
+				}
 				/* second part, copy it and decompress */
 				MemCopyByInt((rsslSocketChannel->tempDecompressBuf->buffer + rsslSocketChannel->tempDecompressBuf->length), (rsslSocketChannel->inputBuffer->buffer + rsslSocketChannel->inputBufCursor + cHdrLen), (ipcLen - cHdrLen));
 				rsslSocketChannel->tempDecompressBuf->length += (ipcLen - cHdrLen);
