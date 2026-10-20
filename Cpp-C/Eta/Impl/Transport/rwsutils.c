@@ -1509,6 +1509,62 @@ RsslInt32 rwsReadHttpHeader(char *data, RsslInt32 datalen, RsslInt32 startOffset
     return endOfLine;
 }
 
+/* Returns RSSL_TRUE if c is one of the characters RFC 3986 allows in a URL query string
+ * (letters, digits, and a fixed set of punctuation; see the cases below). The query is checked
+ * exactly as received (still percent-encoded), not URL-decoded, so a percent-encoded byte such as
+ * %C4%83 passes as its literal characters '%','C','4',... . Whitespace, raw control bytes, and
+ * non-ASCII bytes are not valid query characters. The request-line space delimiter is excluded
+ * from the query before validation. */
+RTR_C_INLINE RsslBool _rwsIsValidQueryChar(char c)
+{
+	if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+		return RSSL_TRUE;
+
+	switch (c)
+	{
+	case '-': case '.': case '_': case '~':   /* unreserved */
+	case '%':                                 /* pct-encoded */
+	case '!': case '$': case '&': case '\'':  /* sub-delims */
+	case '(': case ')': case '*': case '+':
+	case ',': case ';': case '=':
+	case ':': case '@': case '/': case '?':   /* pchar extras and query delimiters */
+		return RSSL_TRUE;
+	}
+
+	return RSSL_FALSE;
+}
+
+RTR_C_INLINE RsslBool _rwsIsHexDigit(char c)
+{
+	return (c >= '0' && c <= '9') ||
+		(c >= 'A' && c <= 'F') ||
+		(c >= 'a' && c <= 'f');
+}
+
+/* Validates the query slice, requiring each '%' to be followed by two hex digits. */
+RTR_C_INLINE RsslBool _rwsIsValidQuery(RsslUInt32 offset, const char *data, RsslUInt32 length)
+{
+	for (; offset < length; ++offset)
+	{
+		if (_rwsIsValidQueryChar(data[offset]) == RSSL_FALSE)
+			return RSSL_FALSE;
+
+		if (data[offset] == '%')
+		{
+			if (offset + 2 >= length ||
+				_rwsIsHexDigit(data[offset + 1]) == RSSL_FALSE ||
+				_rwsIsHexDigit(data[offset + 2]) == RSSL_FALSE)
+			{
+				return RSSL_FALSE;
+			}
+
+			offset += 2; // Skip the two hex digits following '%'
+		}
+	}
+
+	return RSSL_TRUE;
+}
+
 /* The server side call for reading the initial opening handshake request sent from a new
  * client requesting a WebSocket connection  */
 RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 startOffset, RsslSocketChannel * rsslSocketChannel, RsslError *error)
@@ -1550,7 +1606,7 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 		return (retVal);
 	}
 	else if (retVal > 0)
-	{	
+	{
 		RsslInt32 lnNum = 1, pos;
 		RsslInt32 fldLen, valLen;
 		RsslBuffer *pField, *pValue;
@@ -1566,18 +1622,37 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 			(hdrLine[0].value.length >= fv_WebSocketURI.length) && hdrLine[0].value.data &&
 			_rwsMatchBuffer(hdrLine[0].value.data, fv_WebSocketURI.length, fv_WebSocketURI.data, fv_WebSocketURI.length))
 		{
-			RsslUInt32 index = fv_WebSocketURI.length + 1;
+			RsslUInt32 index = fv_WebSocketURI.length;
 			RsslInt32 bufferLen = 0;
+			RsslBool validQuery = RSSL_TRUE;
+			RsslBuffer *pValue = &hdrLine[0].value;
 
-			/* Skip whitespace and tab characters before the HTTP version */
-			for (; index < hdrLine[0].value.length && (hdrLine[0].value.data[index] == ' ' || hdrLine[0].value.data[index] == '\t'); index++);
-
-			if (index < hdrLine[0].value.length)
+			// Validate the optional query string before the HTTP version.
+			if (index < pValue->length && pValue->data[index] == '?')
 			{
-				bufferLen = hdrLine[0].value.length - index;
+				RsslUInt32 queryEnd = ++index;
+				// Find the whitespace separating the request target from the HTTP version.
+				while (queryEnd < pValue->length && (pValue->data[queryEnd] != ' ' && pValue->data[queryEnd] != '\t'))
+					++queryEnd;
+				if (queryEnd >= pValue->length || _rwsIsValidQuery(index, pValue->data, queryEnd) == RSSL_FALSE)
+				{
+					_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+						"<%s:%d> Invalid HTTP query string ", __FUNCTION__, __LINE__);
+					return(-1);
+				}
+				index = queryEnd;
 			}
 
-			if (_rwsMatchBuffer(hdrLine[0].value.data + index, bufferLen, rwsHdr_HTTP.data, rwsHdr_HTTP.length))
+			/* Skip whitespace and tab characters before the HTTP version */
+			for (; index < pValue->length && (pValue->data[index] == ' ' || pValue->data[index] == '\t'); index++);
+
+			if (index < pValue->length)
+			{
+				bufferLen = pValue->length - index;
+			}
+
+			if (validQuery && _rwsMatchBuffer(pValue->data + index, bufferLen, rwsHdr_HTTP.data, rwsHdr_HTTP.length))
 			{
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
 				_DEBUG_TRACE_PARSE_HTTP("Received GET request '%s' ", hdrLine[0].data)
@@ -2352,20 +2427,22 @@ ripcSessInit rwsSendOpeningHandshake(RsslSocketChannel *rsslSocketChannel, ripcS
 
 	do
 	{
-		hsLen = snprintf(hsBuffer, remaining, "GET /WebSocket HTTP/1.1\r\n");
-		remaining -= hsLen;
+		// The transport owns the '?' separator; queryParams holds bare params. Bound the write by .length.
+		sprintfRet = snprintf(hsBuffer + hsLen, remaining, "GET /WebSocket%s%.*s HTTP/1.1\r\n",
+			wsSess->queryParams.length ? "?" : "",
+			(int)wsSess->queryParams.length,
+			wsSess->queryParams.data ? wsSess->queryParams.data : "");
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
+		hsLen += sprintfRet;
+		remaining -= sprintfRet;
 
 		sprintfRet = snprintf(hsBuffer + hsLen, remaining, "Upgrade: websocket\r\n");
-
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		hsLen += sprintfRet;
 		remaining -= sprintfRet;
 
 		sprintfRet = snprintf(hsBuffer + hsLen, remaining, "Connection: keep-alive, Upgrade\r\n");
-		
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		hsLen += sprintfRet;
 		remaining -= sprintfRet;
 
@@ -2373,9 +2450,7 @@ ripcSessInit rwsSendOpeningHandshake(RsslSocketChannel *rsslSocketChannel, ripcS
 		{
 			sprintfRet = snprintf(hsBuffer + hsLen, remaining, "Host: %s:%s\r\n",
 				rsslSocketChannel->hostName, rsslSocketChannel->serverName);
-
-			if (sprintfRet < 0) break;
-
+			if (sprintfRet < 0 || sprintfRet >= remaining) break;
 			hsLen += sprintfRet;
 			remaining -= sprintfRet;
 		}
@@ -2383,9 +2458,7 @@ ripcSessInit rwsSendOpeningHandshake(RsslSocketChannel *rsslSocketChannel, ripcS
 		if (0)
 		{
 			sprintfRet = snprintf(hsBuffer + hsLen, remaining, "Origin: null\r\n");
-
-			if (sprintfRet < 0) break;
-
+			if (sprintfRet < 0 || sprintfRet >= remaining) break;
 			hsLen += sprintfRet;
 			remaining -= sprintfRet;
 		}
@@ -2412,23 +2485,17 @@ ripcSessInit rwsSendOpeningHandshake(RsslSocketChannel *rsslSocketChannel, ripcS
 
 		
 		sprintfRet = snprintf(hsBuffer + hsLen, remaining, "Sec-WebSocket-Key: %s\r\n", wsSess->keyNonce.data);
-
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		hsLen += sprintfRet;
 		remaining -= sprintfRet;
 
 		sprintfRet = snprintf(hsBuffer + hsLen, remaining, "Sec-WebSocket-Version: 13\r\n");
-
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		hsLen += sprintfRet;
 		remaining -= sprintfRet;
 
 		sprintfRet = snprintf(hsBuffer + hsLen, remaining, "Sec-WebSocket-Protocol: ");
-
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		hsLen += sprintfRet;
 		remaining -= sprintfRet;
 
@@ -2436,9 +2503,7 @@ ripcSessInit rwsSendOpeningHandshake(RsslSocketChannel *rsslSocketChannel, ripcS
 		if (wsSess->protocolList)
 		{
 			sprintfRet = snprintf(hsBuffer + hsLen, remaining, "%s\r\n", wsSess->protocolList);
-
-			if (sprintfRet < 0) break;
-
+			if (sprintfRet < 0 || sprintfRet >= remaining) break;
 			hsLen += sprintfRet;
 			remaining -= sprintfRet;
 		}
@@ -2447,18 +2512,13 @@ ripcSessInit rwsSendOpeningHandshake(RsslSocketChannel *rsslSocketChannel, ripcS
 		{
 			sprintfRet = snprintf(hsBuffer + hsLen, remaining, "%s%s%s", "Sec-WebSocket-Extensions: permessage-deflate",
 				";server_no_context_takeover", "\r\n");
-
-			if (sprintfRet < 0) break;
-
+			if (sprintfRet < 0 || sprintfRet >= remaining) break;
 			hsLen += sprintfRet;
 			remaining -= sprintfRet;
-
 		}
 
 		sprintfRet = snprintf(hsBuffer + hsLen, remaining, "User-Agent: Mozilla/5.0\r\n");
-
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		hsLen += sprintfRet;
 		remaining -= sprintfRet;
 
@@ -2468,26 +2528,22 @@ ripcSessInit rwsSendOpeningHandshake(RsslSocketChannel *rsslSocketChannel, ripcS
 			for (line = 0; line < rsslSocketChannel->cookies.numberOfCookies; line++)
 			{
 				sprintfRet = snprintf(hsBuffer + hsLen, remaining, "Cookie: %.*s\r\n", rsslSocketChannel->cookies.cookie[line].length, rsslSocketChannel->cookies.cookie[line].data);
-
-				if (sprintfRet < 0) break;
-
+				if (sprintfRet < 0 || sprintfRet >= remaining) break;
 				hsLen += sprintfRet;
 				remaining -= sprintfRet;
 			}
 
 			// Break from the while loop again
-			if (sprintfRet < 0) break;
+			if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		}
 
 		sprintfRet = snprintf(hsBuffer + hsLen, remaining, "\r\n");
-
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		hsLen += sprintfRet;
 
 	} while (RSSL_FALSE);
 
-	if (sprintfRet < 0)
+	if (sprintfRet < 0 || sprintfRet >= remaining)
 	{
 		_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 		snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> The size of user cookies is larger than the maximum header size.", __FUNCTION__, __LINE__);
@@ -2913,52 +2969,42 @@ RsslInt32 rwsSendResponseHandshake(RsslSocketChannel *rsslSocketChannel, rwsSess
 
 	do
 	{
-		respLen = snprintf(resp, remaining, "HTTP/1.1 101 Switching Protocols\r\n");
-		remaining -= respLen;
+		sprintfRet = snprintf(resp + respLen, remaining, "HTTP/1.1 101 Switching Protocols\r\n");
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
+		respLen += sprintfRet;
+		remaining -= sprintfRet;
 
 		sprintfRet = snprintf(resp + respLen, remaining, "Upgrade: websocket\r\n");
-
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		respLen += sprintfRet;
 		remaining -= sprintfRet;
 
 		sprintfRet = snprintf(resp + respLen, remaining, "Connection: Upgrade\r\n");
-		
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		respLen += sprintfRet;
 		remaining -= sprintfRet;
 
 		sprintfRet = snprintf(resp + respLen, remaining, "Sec-WebSocket-Protocol: ");
-		
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		respLen += sprintfRet;
 		remaining -= sprintfRet;
 
 		sprintfRet = snprintf(resp + respLen, remaining, "%s\r\n", wsSess->protocolName);
-
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		respLen += sprintfRet;
 		remaining -= sprintfRet;
 
 		if (wsSess->server->compressionSupported == RSSL_COMP_ZLIB && wsSess->deflate && wsSess->protocol != RWS_SP_RWF)
 		{
 			sprintfRet = snprintf(resp + respLen, remaining, "Sec-WebSocket-Extensions: permessage-deflate");
-
-			if (sprintfRet < 0) break;
-
+			if (sprintfRet < 0 || sprintfRet >= remaining) break;
 			respLen += sprintfRet;
 			remaining -= sprintfRet;
 
 			if (wsSess->comp.flags & RWS_COMPF_DEFLATE_NO_OUTBOUND_CONTEXT)
 			{
 				sprintfRet = snprintf(resp + respLen, remaining, ";server_no_context_takeover");
-
-				if (sprintfRet < 0) break;
-
+				if (sprintfRet < 0 || sprintfRet >= remaining) break;
 				respLen += sprintfRet;
 				remaining -= sprintfRet;
 			}
@@ -2966,17 +3012,13 @@ RsslInt32 rwsSendResponseHandshake(RsslSocketChannel *rsslSocketChannel, rwsSess
 			if (wsSess->comp.flags & RWS_COMPF_DEFLATE_NO_INBOUND_CONTEXT)
 			{
 				sprintfRet = snprintf(resp + respLen, remaining, ";client_no_context_takeover");
-
-				if (sprintfRet < 0) break;
-
+				if (sprintfRet < 0 || sprintfRet >= remaining) break;
 				respLen += sprintfRet;
 				remaining -= sprintfRet;
 			}
 
 			sprintfRet = snprintf(resp + respLen, remaining, "\r\n");
-
-			if (sprintfRet < 0) break;
-
+			if (sprintfRet < 0 || sprintfRet >= remaining) break;
 			respLen += sprintfRet;
 			remaining -= sprintfRet;
 		}
@@ -2991,9 +3033,7 @@ RsslInt32 rwsSendResponseHandshake(RsslSocketChannel *rsslSocketChannel, rwsSess
 
 		wsSess->keyAccept.length = (RsslInt32)strlen(wsSess->keyAccept.data);
 		sprintfRet = snprintf(resp + respLen, remaining, "Sec-WebSocket-Accept: %s\r\n", wsSess->keyAccept.data);
-
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		respLen += sprintfRet;
 		remaining -= sprintfRet;
 
@@ -3003,26 +3043,22 @@ RsslInt32 rwsSendResponseHandshake(RsslSocketChannel *rsslSocketChannel, rwsSess
 			for (line = 0; line < rsslSocketChannel->cookies.numberOfCookies; line++)
 			{
 				sprintfRet = snprintf(resp + respLen, remaining, "Set-Cookie: %.*s\r\n", rsslSocketChannel->cookies.cookie[line].length, rsslSocketChannel->cookies.cookie[line].data);
-
-				if (sprintfRet < 0) break;
-
+				if (sprintfRet < 0 || sprintfRet >= remaining) break;
 				respLen += sprintfRet;
 				remaining -= sprintfRet;
 			}
 
 			// Break again from the while loop
-			if (sprintfRet < 0) break;
+			if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		}
 
 		sprintfRet = snprintf(resp + respLen, remaining, "\r\n");
-
-		if (sprintfRet < 0) break;
-
+		if (sprintfRet < 0 || sprintfRet >= remaining) break;
 		respLen += sprintfRet;
 
 	} while (RSSL_FALSE);
 
-	if (sprintfRet < 0)
+	if (sprintfRet < 0 || sprintfRet >= remaining)
 	{
 		_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 		snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> The size of user cookies is larger than the maximum header size.", __FUNCTION__, __LINE__);
@@ -3224,7 +3260,7 @@ ripcSessInit rwsValidateWebSocketRequest(RsslSocketChannel *rsslSocketChannel, c
 
 		return RIPC_CONN_ERROR;
 	}
-				
+
 	if (rsslSocketChannel->server->rwsServer == 0)
 		return(rwsRejectSession(rsslSocketChannel, RSSL_WS_REJECT_CONN_ERROR, error));
 
@@ -6279,6 +6315,7 @@ void rwsClearSession(rwsSession_t *wsSess)
 	wsSess->peerIP = 0;
 	wsSess->protocolName = 0;
 	wsSess->protocolList = 0;
+	rsslClearBuffer(&wsSess->queryParams);
 	rwsClearCookies(&(wsSess->cookies)); 
 	wsSess->keyRecv.data = 0;
 	wsSess->keyRecv.length = 0;
@@ -6389,6 +6426,12 @@ void rwsReleaseSession(rwsSession_t *wsSess)
 			wsSess->protocolList = 0;
 		}
 
+		if (wsSess->queryParams.data)
+		{
+			_rsslFree(wsSess->queryParams.data);
+			rsslClearBuffer(&wsSess->queryParams);
+		}
+
 		rwsRelCompression(&(wsSess->comp));
 
 		rwsRelCookies(&(wsSess->cookies));
@@ -6474,6 +6517,33 @@ RsslRet rwsInitSessionOptions(RsslSocketChannel *rsslSocketChannel, RsslWSocketO
 
 	wsSess->maxMsgSize = wsOpts->maxMsgSize == 0 ? RSSL_MAX_JSON_MSG_SIZE : wsOpts->maxMsgSize;
 
+	/* Copy the caller-supplied, pre-encoded query string so the transport owns its lifetime.
+	 * The caller is responsible for percent-encoding; the '?' separator is added when the handshake is sent. */
+	if (wsOpts->queryParams.length > 0 && wsOpts->queryParams.data != NULL)
+	{
+		/* Validate the query syntax before copying it into the session. */
+		if (_rwsIsValidQuery(0, wsOpts->queryParams.data, wsOpts->queryParams.length) == RSSL_FALSE)
+		{
+			_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+				"<%s:%d> Invalid WebSocket query string.",
+				__FUNCTION__, __LINE__);
+			return RSSL_RET_FAILURE;
+		}
+
+		// Allocate one extra byte and NUL-terminate so .data is also a valid C string
+		wsSess->queryParams.data = (char*)_rsslMalloc(wsOpts->queryParams.length + 1);
+		if (wsSess->queryParams.data == 0)
+		{
+			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+				"<%s:%d> Failed to allocate memory for WebSocket query string.", __FUNCTION__, __LINE__);
+			return RSSL_RET_FAILURE;
+		}
+		memcpy(wsSess->queryParams.data, wsOpts->queryParams.data, wsOpts->queryParams.length);
+		wsSess->queryParams.data[wsOpts->queryParams.length] = '\0';
+		wsSess->queryParams.length = wsOpts->queryParams.length;
+	}
 	/* This will initialize the list of sub-protocol strings passed within the options struct 
 	 * and be assigned to the WS session protocolList */
 	if (wsOpts->protocols)

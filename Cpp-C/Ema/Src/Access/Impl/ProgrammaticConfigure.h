@@ -121,7 +121,8 @@ public:
 		ServiceDiscoveryRetryCountEnum	= 0x0800000,
 		WsMaxMsgSizeEnum				= 0x1000000,
 		DirectWriteEnum					= 0x2000000,
-		ProxyConnectionTimeoutEnum		= 0x4000000
+		ProxyConnectionTimeoutEnum		= 0x4000000,
+		WsQueryParamsEnum				= 0x8000000
 	};
 
 	enum MultcastEntryFlagEnum

@@ -130,6 +130,7 @@
 #define DEFAULT_SERVICE_DISCOVERY_RETRY_COUNT		  3
 #define DEFAULT_WS_MAXMSGSIZE						  61440
 #define DEFAULT_WS_PROTOCLOS						  EmaString( "tr_json2, rssl.rwf, rssl.json.v2" )
+#define DEFAULT_WS_QUERYPARAMS						  EmaString( "" )
 #define DEFAULT_MAX_FRAGMENT_SIZE					  6144
 #define DEFAULT_CATCH_UNKNOWN_JSON_FIDS				  true
 #define DEFAULT_CATCH_UNKNOWN_JSON_KEYS				  false
@@ -330,6 +331,7 @@ public :
 	UInt32					serviceDiscoveryRetryCount;
 	UInt64			wsMaxMsgSize;
 	EmaString		wsProtocols;
+	EmaString		wsQueryParams;
 
 	EmaString				cipherSuite;
 	EmaString				cipherSuite_TLSV1_3;

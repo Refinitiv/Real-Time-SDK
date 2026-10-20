@@ -139,6 +139,11 @@ typedef struct
 
 	char hostName[CHAN_CMD_MAX_HOSTS][MAX_BUFFER_LENGTH];
 	char port[CHAN_CMD_MAX_HOSTS][MAX_BUFFER_LENGTH];
+	
+	/* Channel WebSocket query parameters */
+	char queryParamsMemoryArray[1024];
+	RsslBuffer queryParams;
+
 	RsslUInt32			hostsCount;
 
 	char interfaceName[MAX_BUFFER_LENGTH];

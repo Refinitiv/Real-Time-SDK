@@ -49,6 +49,24 @@ RSSL_VA_API RsslRet rsslDeepCopyConnectOpts(RsslConnectOptions *destOpts, RsslCo
 
 #undef DEEP_COPY_CONNECT_OPTS
 
+	if (sourceOpts->wsOpts.queryParams.length && sourceOpts->wsOpts.queryParams.data)
+	{
+		// Allocate one extra byte and NUL-terminate so .data is also a valid C string
+		destOpts->wsOpts.queryParams.data = (char*)malloc(sourceOpts->wsOpts.queryParams.length + 1);
+		if (destOpts->wsOpts.queryParams.data == 0)
+		{
+			rsslFreeConnectOpts(destOpts);
+			return RSSL_RET_FAILURE;
+		}
+		memcpy(destOpts->wsOpts.queryParams.data, sourceOpts->wsOpts.queryParams.data, sourceOpts->wsOpts.queryParams.length);
+		destOpts->wsOpts.queryParams.data[sourceOpts->wsOpts.queryParams.length] = '\0';
+		destOpts->wsOpts.queryParams.length = sourceOpts->wsOpts.queryParams.length;
+	}
+	else
+	{
+		rsslClearBuffer(&destOpts->wsOpts.queryParams);
+	}
+
 	if (rsslDeepCopyProxyOpts(&destOpts->proxyOpts, &sourceOpts->proxyOpts) != RSSL_RET_SUCCESS)
 	{
 		rsslFreeConnectOpts(destOpts);

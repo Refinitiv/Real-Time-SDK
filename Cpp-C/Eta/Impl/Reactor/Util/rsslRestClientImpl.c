@@ -1748,7 +1748,8 @@ void _rsslAllocateAndConvertBufferForUrlData(RsslBuffer* inputBuffer, RsslUInt32
 			return;
 		}
 
-		(*buffer)->length = inputBuffer->length + (inputBuffer->length * 2) + 1;
+		// Worst case: every byte becomes %XX (x3), plus NUL
+		(*buffer)->length = inputBuffer->length * 3 + 1;
 		(*buffer)->data = (char*)malloc((*buffer)->length);
                 
 		if ((*buffer)->data == 0)

@@ -365,6 +365,8 @@ typedef struct rwsSession {
 	char			*protocolName;
 	char			*protocolList;
 	rwsCookies_t	cookies;
+	RsslBuffer		queryParams;	/* client only. Pre-encoded handshake URI query string ("name=value&..."),
+										without leading '?' (transport prepends it). NUL-terminated; .length excludes the terminator. */
 	RsslBuffer		keyRecv;
 	RsslBuffer		keyAccept;
 	RsslBuffer		keyNonce;
