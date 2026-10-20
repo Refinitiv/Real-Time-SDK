@@ -202,6 +202,7 @@ typedef struct {
 	char				portNo[32];			/* Port number. Service name */
 	RsslConnectionTypes	connType;			/* Connection type for this provider */
 	char				wsProtocolList[64];	/* List of WebSocket supported/preferred protocols */
+	char				wsQueryParams[256];	/* Pre-encoded WebSocket handshake query string (client only) */
 	RsslCompTypes		compressionType;	/* Type of the compression */
 	// RsslEncryptionOpts - Options for encrypted connections
 	RsslUInt32			encryptionProtocolFlags;

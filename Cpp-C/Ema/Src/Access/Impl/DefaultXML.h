@@ -67,6 +67,7 @@ refinitiv::ema::access::EmaString AsciiValues[] = {
 	"Vendor",
 	"XmlTraceFileName",
 	"WsProtocols",
+	"WsQueryParams",
 	"RestLogFileName",
 	"WarmStandbyChannelSet",
 	"PHDetectionTimeSchedule",

@@ -1057,7 +1057,8 @@ SocketChannelConfig::SocketChannelConfig(const EmaString& defaultHostName, const
 	location(DEFAULT_RDP_RT_LOCATION),
 	serviceDiscoveryRetryCount(DEFAULT_SERVICE_DISCOVERY_RETRY_COUNT),
 	wsMaxMsgSize(DEFAULT_WS_MAXMSGSIZE),
-	wsProtocols(DEFAULT_WS_PROTOCLOS)
+	wsProtocols(DEFAULT_WS_PROTOCLOS),
+	wsQueryParams(DEFAULT_WS_QUERYPARAMS)
 {
 }
 
@@ -1086,6 +1087,7 @@ void SocketChannelConfig::clear()
 	serviceDiscoveryRetryCount = DEFAULT_SERVICE_DISCOVERY_RETRY_COUNT;
 	wsMaxMsgSize = DEFAULT_WS_MAXMSGSIZE;
 	wsProtocols = DEFAULT_WS_PROTOCLOS;
+	wsQueryParams = DEFAULT_WS_QUERYPARAMS;
 
 	cipherSuite.clear();
 	cipherSuite_TLSV1_3.clear();

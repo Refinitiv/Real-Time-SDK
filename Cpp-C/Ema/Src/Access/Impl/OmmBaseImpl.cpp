@@ -2377,6 +2377,7 @@ ChannelConfig* OmmBaseImpl::readChannelConfig(EmaConfigImpl* pConfigImpl, const 
 		{
 			pConfigImpl->get<UInt64>(channelNodeName + "WsMaxMsgSize", socketChannelCfg->wsMaxMsgSize);
 			pConfigImpl->get<EmaString>(channelNodeName + "WsProtocols", socketChannelCfg->wsProtocols);
+			pConfigImpl->get<EmaString>(channelNodeName + "WsQueryParams", socketChannelCfg->wsQueryParams);
 		}
 
 		if (pConfigImpl->getUserSpecifiedSslCAStore().length() > 0)
@@ -2516,6 +2517,7 @@ ChannelConfig* OmmBaseImpl::readChannelConfig(EmaConfigImpl* pConfigImpl, const 
 		{
 			pConfigImpl->get<UInt64>(channelNodeName + "WsMaxMsgSize", socketChannelCfg->wsMaxMsgSize);
 			pConfigImpl->get<EmaString>(channelNodeName + "WsProtocols", socketChannelCfg->wsProtocols);
+			pConfigImpl->get<EmaString>(channelNodeName + "WsQueryParams", socketChannelCfg->wsQueryParams);
 		}
 
 		break;

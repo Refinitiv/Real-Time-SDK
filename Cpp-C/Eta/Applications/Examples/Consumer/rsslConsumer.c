@@ -112,6 +112,9 @@ static RsslBool xmlTrace = RSSL_FALSE;
 RsslBool showTransportDetails = RSSL_FALSE;
 static RsslReadOutArgs readOutArgs;
 
+static char queryParams[1024];
+static RsslUInt32 queryParamsLength = 0;
+
 /* default server host name */
 static const char *defaultSrvrHostname = "localhost";
 /* default server port number */
@@ -185,6 +188,7 @@ void printUsageAndExit(char *appName)
 	printf("\n -rtt If specified, the consumer connection will support the round trip time functionality in the login stream.\n");
 	printf(" -httpHdr If specified, http header will be accesible on the provider side\n");
 	printf(" -httpCookie with ';' delineated list of cookies data\n");
+	printf(" -qp or -queryParams pre-encoded query string (without the leading '?') appended to the WebSocket handshake URI\n");
 #ifdef _WIN32
 	/* WINDOWS: wait for user to enter something before exiting  */
 	printf("\nPress Enter or Return key to exit application:");
@@ -543,6 +547,12 @@ int main(int argc, char **argv)
 				cookieBuff.data = cookiesData;
 				cookieBuff.length = (rtrUInt32)strlen(cookiesData);
 				checkCmdLoginCockies(cookiesData);
+			}
+			else if (strcmp("-qp", argv[i]) == 0 || strcmp("-queryParams", argv[i]) == 0)
+			{
+				i += 2; if (i > argc) printUsageAndExit(argv[0]);
+				snprintf(queryParams, sizeof(queryParams), "%s", argv[i-1]);
+				queryParamsLength = (RsslUInt32)strlen(queryParams);
 			}
 			else
 			{
@@ -1084,28 +1094,18 @@ static RsslChannel* connectToRsslServer(RsslConnectionTypes connType, RsslError*
 	copts.guaranteedOutputBuffers = 500;
 	copts.connectionType = connType;
 	if (connType == RSSL_CONN_TYPE_ENCRYPTED && encryptedConnType != RSSL_CONN_TYPE_INIT)
-	{
 		copts.encryptionOpts.encryptedProtocol = encryptedConnType;
-		
-		if (encryptedConnType == RSSL_CONN_TYPE_WEBSOCKET)
-		{
-			copts.wsOpts.protocols = protocolList;
 
-			if (httpHdrEnable)
-			{
-				copts.wsOpts.httpCallback = HttpCallbackFunction;
-				if (cookieBuff.length)
-				{
-					copts.wsOpts.cookies.cookie = &cookieBuff;
-					copts.wsOpts.cookies.numberOfCookies = 1;
-				}
-			}
-		}
-	}
-	
-	if (connType == RSSL_CONN_TYPE_WEBSOCKET)
+	if (connType == RSSL_CONN_TYPE_WEBSOCKET ||
+		(connType == RSSL_CONN_TYPE_ENCRYPTED && encryptedConnType == RSSL_CONN_TYPE_WEBSOCKET))
 	{
 		copts.wsOpts.protocols = protocolList;
+
+		if (queryParamsLength)
+		{
+			copts.wsOpts.queryParams.data = queryParams;
+			copts.wsOpts.queryParams.length = queryParamsLength;
+		}
 
 		if (httpHdrEnable)
 		{

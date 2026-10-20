@@ -190,6 +190,7 @@ void printUsageAndExit(char *appName)
 			"\n -encryptedWebSocket specifies an encrypted websocket connection to open.  Host, port, service, and items are the same as -tcp above. Also note argument -protocolList\n"
 			"\n -encryptedHttp specifies an encrypted WinInet-based Http connection to open.  Host, port, service, and items are the same as -tcp above.  This option is only available on Windows.\n"
 			"\n -protocolList or -pl  Define the supported list of sub-protocols, string consisting of a white space or comma delineated list.\n"
+			"\n -qp, or -queryParams <query string> sets this connection's pre-encoded WebSocket query string (without the leading '?'). Specify it after the connection.\n"
 			"\n -uname specifies the username used when logging into the provider. The machine ID for Real-Time - Optimized (optional).\n"
 			"\n -passwd specifies the password used when logging into the provider. The password for Real-Time - Optimized (optional).\n"
 			"\n -clientId specifies the Client ID for Real-Time - Optimized, or the client ID for login v2 (mandatory). To generate clientID for a V1 login, login to Eikon,\n"
@@ -517,6 +518,31 @@ void parseCommandLine(int argc, char **argv)
 			{
 				i += 2; if (i > argc) printUsageAndExit(argv[0]);
 				snprintf(protocolList, 128, "%s", argv[i-1]);
+			}
+			else if (strcmp("-qp", argv[i]) == 0 ||
+				strcmp("-queryParams", argv[i]) == 0)
+			{
+				int queryLength;
+
+				if (i + 1 >= argc)
+					printUsageAndExit(argv[0]);
+
+				if (pCommand == NULL)
+				{
+					printf("Error: WebSocket query string must be specified after a connection.\n");
+					printUsageAndExit(argv[0]);
+				}
+
+				queryLength = snprintf(pCommand->queryParamsMemoryArray, sizeof(pCommand->queryParamsMemoryArray), "%s", argv[i + 1]);
+				if (queryLength < 0 || (size_t)queryLength >= sizeof(pCommand->queryParamsMemoryArray))
+				{
+					printf("Error: WebSocket query string exceeds the maximum length of %zu characters.\n", sizeof(pCommand->queryParamsMemoryArray) - 1);
+					printUsageAndExit(argv[0]);
+				}
+
+				pCommand->queryParams.data = pCommand->queryParamsMemoryArray;
+				pCommand->queryParams.length = (RsslUInt32)queryLength;
+				i += 2;
 			}
 			else if (strcmp("-restLogFileName", argv[i]) == 0)
 			{
@@ -2461,7 +2487,7 @@ int main(int argc, char **argv)
 	}
 
 	/* Initialize connection options and try to load dictionaries. */
-	for(i = 0; i < channelCommandCount; ++i)
+	for (i = 0; i < channelCommandCount; ++i)
 	{
 		ChannelCommand *pCommand = &chanCommands[i];
 		RsslReactorConnectOptions *pOpts = &pCommand->cOpts;
@@ -2474,6 +2500,7 @@ int main(int argc, char **argv)
 		pInfo->rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
 		pInfo->rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
 		pInfo->rsslConnectOptions.userSpecPtr = &chanCommands[i];
+		pInfo->rsslConnectOptions.wsOpts.queryParams = pCommand->queryParams;
 		pInfo->initializationTimeout = 30;
 		pOpts->reactorConnectionList = pInfo;
 		pOpts->connectionCount = 1;
@@ -2512,6 +2539,7 @@ int main(int argc, char **argv)
 
 				pInfo->rsslConnectOptions.connectionType = pCommand->cInfo.rsslConnectOptions.connectionType;
 				pInfo->rsslConnectOptions.wsOpts.protocols = pCommand->cInfo.rsslConnectOptions.wsOpts.protocols;
+				pInfo->rsslConnectOptions.wsOpts.queryParams = pCommand->cInfo.rsslConnectOptions.wsOpts.queryParams;
 				pInfo->rsslConnectOptions.encryptionOpts.encryptedProtocol = pCommand->cInfo.rsslConnectOptions.encryptionOpts.encryptedProtocol;
 
 				if (tlsProtocol != RSSL_ENC_NONE)

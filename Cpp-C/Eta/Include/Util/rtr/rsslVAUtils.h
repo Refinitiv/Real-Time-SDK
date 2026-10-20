@@ -286,6 +286,11 @@ RTR_C_INLINE void rsslFreeConnectOpts(RsslConnectOptions *connOpts)
 		free(connOpts->wsOpts.protocols);
 	}
 
+	if (connOpts->wsOpts.queryParams.data)
+	{
+		free(connOpts->wsOpts.queryParams.data);
+	}
+
 	rsslFreeProxyOpts(&connOpts->proxyOpts);
 
 	memset(connOpts, 0, sizeof(RsslConnectOptions));

@@ -400,7 +400,8 @@ void ChannelCallbackClient::channelParametersToString(ActiveConfig& activeConfig
 		{
 			cfgParameters
 				.append("WsMaxMsgSize ").append(pTempChannelCfg->wsMaxMsgSize).append(CR)
-				.append("WsProtocols ").append(pTempChannelCfg->wsProtocols).append(CR);
+				.append("WsProtocols ").append(pTempChannelCfg->wsProtocols).append(CR)
+				.append("WsQueryParams ").append(pTempChannelCfg->wsQueryParams).append(CR);
 		}
 
 		break;
@@ -434,7 +435,8 @@ void ChannelCallbackClient::channelParametersToString(ActiveConfig& activeConfig
 		{
 			cfgParameters
 				.append("WsMaxMsgSize ").append(pTempChannelCfg->wsMaxMsgSize).append(CR)
-				.append("WsProtocols ").append(pTempChannelCfg->wsProtocols).append(CR);
+				.append("WsProtocols ").append(pTempChannelCfg->wsProtocols).append(CR)
+				.append("WsQueryParams ").append(pTempChannelCfg->wsQueryParams).append(CR);
 		}
 
 		break;
@@ -536,6 +538,9 @@ Channel* ChannelCallbackClient::channelConfigToReactorConnectInfo(ChannelConfig*
 			{
 				reactorConnectInfo->rsslConnectOptions.wsOpts.maxMsgSize = static_cast<SocketChannelConfig*>(activeChannelConfig)->wsMaxMsgSize;
 				reactorConnectInfo->rsslConnectOptions.wsOpts.protocols = (char*)(static_cast<SocketChannelConfig*>(activeChannelConfig)->wsProtocols.c_str());
+				reactorConnectInfo->rsslConnectOptions.wsOpts.queryParams.data = (char*)(static_cast<SocketChannelConfig*>(activeChannelConfig)->wsQueryParams.c_str());
+				// Does not include the null terminator in the length
+				reactorConnectInfo->rsslConnectOptions.wsOpts.queryParams.length = static_cast<SocketChannelConfig*>(activeChannelConfig)->wsQueryParams.length();
 			}
 
 			reactorConnectInfo->rsslConnectOptions.encryptionOpts.encryptionProtocolFlags = static_cast<SocketChannelConfig*>(activeChannelConfig)->securityProtocol;
@@ -570,6 +575,9 @@ Channel* ChannelCallbackClient::channelConfigToReactorConnectInfo(ChannelConfig*
 			{
 				reactorConnectInfo->rsslConnectOptions.wsOpts.maxMsgSize = static_cast<SocketChannelConfig*>(activeChannelConfig)->wsMaxMsgSize;
 				reactorConnectInfo->rsslConnectOptions.wsOpts.protocols = (char*)(static_cast<SocketChannelConfig*>(activeChannelConfig)->wsProtocols.c_str());
+				reactorConnectInfo->rsslConnectOptions.wsOpts.queryParams.data = (char*)(static_cast<SocketChannelConfig*>(activeChannelConfig)->wsQueryParams.c_str());
+				// Does not include the null terminator in the length
+				reactorConnectInfo->rsslConnectOptions.wsOpts.queryParams.length = static_cast<SocketChannelConfig*>(activeChannelConfig)->wsQueryParams.length();
 			}
 
 			reactorConnectInfo->enableSessionManagement = static_cast<SocketChannelConfig*>(activeChannelConfig)->enableSessionMgnt;

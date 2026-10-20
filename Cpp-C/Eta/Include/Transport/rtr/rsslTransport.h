@@ -600,10 +600,15 @@ typedef struct {
 	RsslUInt64			maxMsgSize;	           /*!<  @brief Maximum size of messages that the WebSocket transport will read on client side. */
 	RsslHttpCallback	*httpCallback;		   /*!<  @brief > Callback to provide http header*/
 	RsslUserCookies		cookies;               /*!<  @brief > Income pointer of user cookes.*/
+	RsslBuffer			queryParams;          /*!< @brief Client only. Pre-encoded query string appended to the
+													WebSocket handshake URI. The caller is responsible for percent-encoding
+													(RFC 3986) and must not include the leading '?' (e.g. "name=value&...");
+													the transport prepends the '?' separator. Read as length-delimited
+													(.length bytes); a NULL terminator is not required. */
 } RsslWSocketOpts;
 
 #define RSSL_INIT_COOKIES_OPTS   { NULL, 0}
-#define RSSL_INIT_WEBSOCKET_OPTS { 0, 61440, NULL, RSSL_INIT_COOKIES_OPTS }
+#define RSSL_INIT_WEBSOCKET_OPTS { 0, 61440, NULL, RSSL_INIT_COOKIES_OPTS, { 0, 0 } }
 
 
 /** @brief Options used for configuring an encrypted tunneled connection (::RSSL_CONN_TYPE_ENCRYPTED).
@@ -807,6 +812,8 @@ RTR_C_INLINE void rsslClearConnectOpts(RsslConnectOptions *opts)
 	opts->wsOpts.httpCallback = NULL;
 	opts->wsOpts.cookies.cookie = NULL;
 	opts->wsOpts.cookies.numberOfCookies = 0;
+	opts->wsOpts.queryParams.data = NULL;
+	opts->wsOpts.queryParams.length = 0;
 }
 
 /**

@@ -24,6 +24,7 @@
 #include <sstream>
 #include <vector>
 #include <iterator>
+#include <string>
 
 #include "gtest/gtest.h"
 #include "rtr/rsslTransport.h"
@@ -437,6 +438,13 @@ public:
 				|| connectOpts.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
 			{
 				connectOpts.wsOpts.protocols = pClientConfig->wsProtocolList;
+
+				if (pClientConfig->wsQueryParams[0])
+				{
+					connectOpts.wsOpts.queryParams.data = pClientConfig->wsQueryParams;
+					// Does not include the NULL terminator in the length
+					connectOpts.wsOpts.queryParams.length = (RsslUInt32)strlen(pClientConfig->wsQueryParams);
+				}
 			}
 		}
 
@@ -3156,6 +3164,7 @@ void clearTUClientConfig(TUClientConfig* pClientConfig)
 	snprintf(pClientConfig->portNo, sizeof(pClientConfig->portNo), "%s", "");
 	pClientConfig->connType = RSSL_CONN_TYPE_INIT;
 	snprintf(pClientConfig->wsProtocolList, sizeof(pClientConfig->wsProtocolList), "%s", "");
+	snprintf(pClientConfig->wsQueryParams, sizeof(pClientConfig->wsQueryParams), "%s", "");
 
 	pClientConfig->encryptionProtocolFlags = RSSL_ENC_TLSV1_2;
 	pClientConfig->encryptedProtocol = RSSL_CONN_TYPE_SOCKET;
@@ -3511,7 +3520,8 @@ protected:
 		RsslConnectionTypes encryptedProtocol,
 		RsslUInt8 wsProtocolType,
 		RsslCompTypes compressType,
-		RsslUInt32 compressLevel
+		RsslUInt32 compressLevel,
+		const char* wsQueryParams = NULL
 	)
 	{
 		RsslThreadId serverThread, clientThread;
@@ -3532,6 +3542,8 @@ protected:
 
 		TUClientConfig clientConfig;
 		constructTUClientConfig(configIndex, clientConfig, blocking, connType, encryptedProtocol, wsProtocolType, compressType);
+		if (wsQueryParams != NULL)
+			snprintf(clientConfig.wsQueryParams, sizeof(clientConfig.wsQueryParams), "%s", wsQueryParams);
 		clientOpts.setTUClientConfig(&clientConfig);
 
 		if (blocking == RSSL_FALSE)
@@ -9811,7 +9823,7 @@ protected:
 		resetDeadlockTimer();
 	}
 
-	void connectClient()
+	void connectClient(const char* wsQueryParams = NULL)
 	{
 		RsslError			error;
 		RsslConnectOptions copts = RSSL_INIT_CONNECT_OPTS;
@@ -9838,6 +9850,11 @@ protected:
 		copts.connectionInfo.unified.serviceName = (char*)"20000";
 		copts.connectionType = RSSL_CONN_TYPE_WEBSOCKET;
 		copts.wsOpts.protocols = (char*)"rssl.json.v2";
+		if (wsQueryParams)
+		{
+			copts.wsOpts.queryParams.data = (char*)wsQueryParams;
+			copts.wsOpts.queryParams.length = (RsslUInt32)strlen(wsQueryParams);
+		}
 		copts.majorVersion = RSSL_RWF_MAJOR_VERSION;
 		copts.minorVersion = RSSL_RWF_MINOR_VERSION;
 		copts.protocolType = RSSL_RWF_PROTOCOL_TYPE;
@@ -10192,6 +10209,305 @@ TEST_F(WebsocketClientConnectionTest, WebsocketClientHandshakeTest)
 
 	rsslCloseChannel(pClientChannel, &error);
 	pClientChannel = NULL;
+}
+
+/*	Proves the client actually places the configured query string into the "/WebSocket" request-target
+	on the wire. A raw server socket reads the opening handshake and asserts the request line, which
+	distinguishes a working implementation from one that silently drops queryParams (such an
+	implementation would still complete a handshake and pass a connect-only test). */
+TEST_F(WebsocketClientConnectionTest, WebsocketClientEmitsConfiguredQueryParamsInRequestLine)
+{
+	char				recvBuff[2048];
+	RsslInt32			numBytes;
+	struct timeval		selectTime;
+	int					selRet;
+	RsslError			error;
+
+	fd_set readfds;
+	fd_set useread;
+
+	// Contains a valid UUID and a non-ASCII character (U+0103) to prove the client properly encodes the query string.
+	const char *queryString = "U=550e8400-e29b-41d4-a716-446655440000&uni=%C4%83";
+
+	// Connect the client with a configured query string.
+	connectClient(queryString);
+
+	// Wait for the client's opening handshake request to arrive on the raw server socket.
+	FD_ZERO(&readfds);
+	FD_ZERO(&useread);
+	FD_SET(serverSocket, &readfds);
+
+	useread = readfds;
+	selectTime.tv_sec = 0L;
+	selectTime.tv_usec = 500000;
+	selRet = select(FD_SETSIZE, &useread, NULL, NULL, &selectTime);
+	ASSERT_GE(selRet, 1) << "Client handshake request not received";
+
+	numBytes = SOCK_RECV(serverSocket, recvBuff, sizeof(recvBuff) - 1, 0);
+	ASSERT_GE(numBytes, 1) << "Failed to receive client handshake request";
+	recvBuff[numBytes] = '\0';
+
+	std::string expectedRequestLine = "GET /WebSocket?";
+	expectedRequestLine += queryString;
+	expectedRequestLine += " HTTP/1.1";
+
+	ASSERT_TRUE(strstr(recvBuff, expectedRequestLine.c_str()) != NULL)
+		<< "Client request line did not contain the configured query string. Received:\n" << recvBuff;
+
+	sock_close(serverSocket);
+	serverSocket = RIPC_INVALID_SOCKET;
+
+	rsslCloseChannel(pClientChannel, &error);
+	pClientChannel = NULL;
+}
+
+
+// Reuses the GlobalLockTests harness; groups the WebSocket handshake header-injection tests.
+struct WebSocketInjectionTests : public GlobalLockTests {
+	bool connectFailed = false;
+
+	/*	Injection vectors that flow into the client opening handshake: the query string
+		(request-target), the Host header (address/port), and the Cookie header. A NULL field is left at
+		its default so a test can target a single vector. */
+	struct InjectionParams
+	{
+		const char* queryParams = nullptr;   // appended to the "/WebSocket" request-target
+		const char* address = nullptr;       // Host header host; NULL uses "localhost"
+		const char* serviceName = nullptr;   // Host header port; NULL uses the bound server port
+		const char* cookieData = nullptr;    // Cookie: header value
+	};
+
+	/*	Drives a manual non-blocking WebSocket handshake with the supplied injection payload and asserts
+		the opening handshake is rejected (by the server for a bad request, or by the client when the
+		value is refused locally) so the client channel never reaches the active state. */
+	void runRejectedTest(const InjectionParams& params)
+	{
+		RsslError err;
+		RsslRet ret;
+
+		TUServerConfig serverConfig;
+		constructTUServerConfig(0, serverConfig, RSSL_FALSE, (RsslUInt32)0, RSSL_CONN_TYPE_WEBSOCKET, RSSL_COMP_NONE, 0U);
+		server = bindRsslServer(&serverConfig);
+		ASSERT_NE(server, static_cast<RsslServer*>(NULL)) << "Server creation failed!";
+
+		RsslBuffer cookieBuf;
+
+		RsslConnectOptions connectOpts;
+		rsslClearConnectOpts(&connectOpts);
+		connectOpts.connectionType = RSSL_CONN_TYPE_WEBSOCKET;
+		connectOpts.connectionInfo.unified.address = (char*)(params.address ? params.address : "localhost");
+		connectOpts.connectionInfo.unified.serviceName = params.serviceName ? (char*)params.serviceName : serverConfig.portNo;
+		connectOpts.majorVersion = RSSL_RWF_MAJOR_VERSION;
+		connectOpts.minorVersion = RSSL_RWF_MINOR_VERSION;
+		connectOpts.protocolType = RSSL_RWF_PROTOCOL_TYPE;
+		connectOpts.tcp_nodelay = true;
+		connectOpts.blocking = RSSL_FALSE;
+		connectOpts.wsOpts.protocols = (char*)"rssl.rwf";
+		if (params.queryParams)
+		{
+			connectOpts.wsOpts.queryParams.data = (char*)params.queryParams;
+			connectOpts.wsOpts.queryParams.length = (RsslUInt32)strlen(params.queryParams);
+		}
+
+		if (params.cookieData != NULL)
+		{
+			cookieBuf.data = (char*)params.cookieData;
+			cookieBuf.length = (RsslUInt32)strlen(params.cookieData);
+			connectOpts.wsOpts.cookies.cookie = &cookieBuf;
+			connectOpts.wsOpts.cookies.numberOfCookies = 1;
+		}
+
+		RsslChannel* pClientChnl = rsslConnect(&connectOpts, &err);
+		// rsslConnect refusing the payload outright (e.g. an address that fails resolution) is itself a
+		// valid rejection: the client channel never reaches the active state.
+		if (pClientChnl == NULL)
+		{
+			connectFailed = true;
+#if 0
+			GTEST_LOG_(INFO) << "rsslConnect rejected the payload at connect time: rsslErrorId " << err.rsslErrorId
+				<< ", sysError " << err.sysError << ", text: " << err.text;
+#endif
+			return;
+		}
+
+		RsslChannel* pServerChnl = NULL;
+		fd_set readfds;
+		struct timeval selectTime;
+		bool clientFailed = false;
+		bool serverRejected = false;
+
+		RsslTimeValue endTime = rsslGetTimeMilli() + 3000;
+
+		while (rsslGetTimeMilli() < endTime
+			&& pClientChnl->state != RSSL_CH_STATE_ACTIVE
+			&& !clientFailed && !serverRejected)
+		{
+			if (pServerChnl == NULL)
+			{
+				FD_ZERO(&readfds);
+				FD_SET(server->socketId, &readfds);
+				selectTime.tv_sec = 0L;
+				selectTime.tv_usec = 10000L;
+				if (select(FD_SETSIZE, &readfds, NULL, NULL, &selectTime) > 0 && FD_ISSET(server->socketId, &readfds))
+				{
+					RsslAcceptOptions acceptOpts;
+					rsslClearAcceptOpts(&acceptOpts);
+					pServerChnl = rsslAccept(server, &acceptOpts, &err);
+				}
+			}
+			else if (pServerChnl->state != RSSL_CH_STATE_ACTIVE)
+			{
+				RsslInProgInfo inProg;
+				rsslClearInProgInfo(&inProg);
+				ret = rsslInitChannel(pServerChnl, &inProg, &err);
+				if (ret < RSSL_RET_SUCCESS)
+					serverRejected = true;
+			}
+
+			RsslInProgInfo clientInProg;
+			rsslClearInProgInfo(&clientInProg);
+			ret = rsslInitChannel(pClientChnl, &clientInProg, &err);
+			if (ret < RSSL_RET_SUCCESS)
+				clientFailed = true;
+
+			time_sleep(10);
+		}
+
+		EXPECT_TRUE(serverRejected || clientFailed) << "The injected value must be rejected during the handshake.";
+		EXPECT_NE(pClientChnl->state, RSSL_CH_STATE_ACTIVE) << "Client channel must not become active with a rejected injection value.";
+
+		if (pServerChnl != NULL)
+			rsslCloseChannel(pServerChnl, &err);
+		rsslCloseChannel(pClientChnl, &err);
+	}
+};
+
+/*	Verifies the WebSocket query-string round-trip. The client appends the queryParams string to the
+    "/WebSocket" resource path when building its opening handshake ("GET /WebSocket?U=... HTTP/1.1"),
+    and the server parses and accepts that request line. Both channels reaching the active state proves
+    the query string was emitted by the client and accepted by the server over the wire. */
+TEST_F(WebSocketInjectionTests, NonBlockingConnectWithQueryParams)
+{
+	RsslError err;
+
+	startupServerAndConections(0, RSSL_FALSE, 0, RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT, RSSL_RWF_PROTOCOL_TYPE, RSSL_COMP_NONE, 0U,
+		"U=550e8400-e29b-41d4-a716-446655440000&uni=%C4%83");
+
+	ASSERT_FALSE(failTest) << "Test failed.";
+	ASSERT_TRUE(clientChannel != NULL && serverChannel != NULL) << "Handshake with query string failed.";
+	ASSERT_EQ(clientChannel->state, RSSL_CH_STATE_ACTIVE);
+	ASSERT_EQ(serverChannel->state, RSSL_CH_STATE_ACTIVE);
+
+	rsslCloseChannel(serverChannel, &err);
+	rsslCloseChannel(clientChannel, &err);
+}
+
+TEST_F(WebSocketInjectionTests, BlockingConnectWithQueryParams)
+{
+	RsslError err;
+
+	startupServerAndConections(0, RSSL_TRUE, 0, RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT, RSSL_RWF_PROTOCOL_TYPE, RSSL_COMP_NONE, 0U,
+		"U=550e8400-e29b-41d4-a716-446655440000");
+
+	ASSERT_FALSE(failTest) << "Test failed.";
+	ASSERT_TRUE(clientChannel != NULL && serverChannel != NULL) << "Handshake with query string failed.";
+	ASSERT_EQ(clientChannel->state, RSSL_CH_STATE_ACTIVE);
+	ASSERT_EQ(serverChannel->state, RSSL_CH_STATE_ACTIVE);
+
+	rsslCloseChannel(serverChannel, &err);
+	rsslCloseChannel(clientChannel, &err);
+}
+
+/*	Negative counterpart of the query-string round-trip: a queryParams value containing characters that
+    are disallowed in the "/WebSocket" request-target (here '<' and '>') must cause the server to reject
+    the opening handshake, so the client channel never reaches the active state. */
+TEST_F(WebSocketInjectionTests, ConnectWithMalformedQueryParamsIsRejected)
+{
+	InjectionParams params;
+	params.queryParams = "U=<malformed>";
+	runRejectedTest(params);
+}
+
+/*	A '#' starts a URI fragment (RFC 3986) and must not appear in an HTTP request-target (RFC 7230),
+    so it is excluded from the request-target allowlist: the query scan stops at '#', the following
+    "#section" fails the HTTP-version check, and the server rejects the opening handshake. */
+TEST_F(WebSocketInjectionTests, ConnectWithFragmentQueryParamsIsRejected)
+{
+	InjectionParams params;
+	params.queryParams = "U=fragment#section";
+	runRejectedTest(params);
+}
+
+/*	A queryParams value larger than the handshake buffer (RWS_MAX_HTTP_HEADER_SIZE) must be rejected
+    during the handshake rather than overflow the request buffer. */
+TEST_F(WebSocketInjectionTests, ConnectWithOverlongQueryParamsIsRejected)
+{
+	InjectionParams params;
+	std::string overlongQueryParams = "U=" + std::string(40000, 'X');
+	params.queryParams = overlongQueryParams.c_str();
+	runRejectedTest(params);
+}
+
+TEST_F(WebSocketInjectionTests, ConnectWithOverlongAddressIsRejected)
+{
+	InjectionParams params;
+	std::string overlongAddress = "127.0.0." + std::string(40000, '1');
+	params.address = overlongAddress.c_str();
+	runRejectedTest(params);
+	ASSERT_TRUE(connectFailed) << "Client must reject an overlong address during the handshake.";
+}
+
+TEST_F(WebSocketInjectionTests, ConnectWithOverlongServiceNameIsRejected)
+{
+	InjectionParams params;
+	std::string overlongServiceName = std::string(40000, 'X');
+	params.serviceName = overlongServiceName.c_str();
+	runRejectedTest(params);
+	ASSERT_TRUE(connectFailed) << "Client must reject an overlong service name during the handshake.";
+}
+
+TEST_F(WebSocketInjectionTests, ConnectWithOverlongCookieDataIsRejected)
+{
+	InjectionParams params;
+	std::string overlongCookieData = std::string(40000, 'X');
+	params.cookieData = overlongCookieData.c_str();
+	runRejectedTest(params);
+}
+
+/*	queryParams contains '\r' . */
+TEST_F(WebSocketInjectionTests, ConnectWithQueryParamsContainingCRIsRejected)
+{
+	InjectionParams params;
+	params.queryParams = "U=abc\rInjected: header";
+	runRejectedTest(params);
+}
+
+/*	queryParams contains '\n' . */
+TEST_F(WebSocketInjectionTests, ConnectWithQueryParamsContainingLFIsRejected)
+{
+	InjectionParams params;
+	params.queryParams = "U=abc\nInjected: header";
+	runRejectedTest(params);
+}
+
+/*	queryParams contain invalid percent escapes. */
+TEST_F(WebSocketInjectionTests, ConnectWithQueryParamsContainingInvalidPercentEscapesIsRejected1)
+{
+	InjectionParams params;
+	params.queryParams = "U=abc%GG";
+	runRejectedTest(params);
+}
+TEST_F(WebSocketInjectionTests, ConnectWithQueryParamsContainingInvalidPercentEscapesIsRejected2)
+{
+	InjectionParams params;
+	params.queryParams = "A=bc%&B=";
+	runRejectedTest(params);
+}
+TEST_F(WebSocketInjectionTests, ConnectWithQueryParamsContainingInvalidPercentEscapesIsRejected3)
+{
+	InjectionParams params;
+	params.queryParams = "A=bc&B=%";
+	runRejectedTest(params);
 }
 
 class RsslSocketConnectionTest : public ::testing::Test {

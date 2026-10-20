@@ -2430,7 +2430,7 @@ void ProgrammaticConfigure::retrieveChannelInfo( const MapEntry& mapEntry, const
 {
 	const ElementList& elementListChannel = mapEntry.getElementList();
 
-	EmaString name, interfaceName, host, port, objectName, tunnelingProxyHost, tunnelingProxyPort, location, sslCAStore, wsProtocols;
+	EmaString name, interfaceName, host, port, objectName, tunnelingProxyHost, tunnelingProxyPort, location, sslCAStore, wsProtocols, wsQueryParams;
 	EmaString cipherSuite, cipherSuite_TLSV1_3;
 	UInt16 compressionType = 0, encryptedProtocolType = 0;
 	UInt64 guaranteedOutputBuffers = 0, compressionThreshold = 0, connectionPingTimeout = 0, numInputBuffers = 0, sysSendBufSize = 0, sysRecvBufSize = 0, highWaterMark = 0,
@@ -2559,6 +2559,11 @@ void ProgrammaticConfigure::retrieveChannelInfo( const MapEntry& mapEntry, const
 			{
 				wsProtocols = channelEntry.getAscii();
 				flags |= WsProtocolsEnum;
+			}
+			else if (channelEntry.getName() == "WsQueryParams")
+			{
+				wsQueryParams = channelEntry.getAscii();
+				flags |= WsQueryParamsEnum;
 			}
 			break;
 
@@ -2898,6 +2903,11 @@ void ProgrammaticConfigure::retrieveChannelInfo( const MapEntry& mapEntry, const
 					socketChannelConfig->wsProtocols = wsProtocols;
 				else if (fileCfgSocket)
 					socketChannelConfig->wsProtocols = fileCfgSocket->wsProtocols;
+
+				if (flags & WsQueryParamsEnum)
+					socketChannelConfig->wsQueryParams = wsQueryParams;
+				else if (fileCfgSocket)
+					socketChannelConfig->wsQueryParams = fileCfgSocket->wsQueryParams;
 
 				if (flags & WsMaxMsgSizeEnum)
 					socketChannelConfig->setWsMaxMsgSize(wsMaxMsgSize);

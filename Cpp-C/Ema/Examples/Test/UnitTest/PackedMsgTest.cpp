@@ -60,6 +60,11 @@ public:
 			delete dataDictionary;
 		dataDictionary = nullptr;
 	}
+
+	// Connects a WebSocket channel using the given queryParams string.
+	// expectSuccess true: the query is accepted and the connection goes active.
+	// expectSuccess false: the server rejects the handshake, so the login times out and the constructor throws.
+	void runWebSocketQueryParamsTest(const char* queryParams, bool expectSuccess);
 };
 
 DataDictionary* EmaMsgPackingTest::dataDictionary;
@@ -109,17 +114,24 @@ public:
 
 	void onReqMsg(const ReqMsg& reqMsg, const OmmProviderEvent& event)
 	{
-		switch (reqMsg.getDomainType())
+		try
 		{
-		case MMT_LOGIN:
-			processLoginRequest(reqMsg, event);
-			break;
-		case MMT_MARKET_PRICE:
-			processMarketPriceRequest(reqMsg, event);
-			break;
-		default:
-			processInvalidItemRequest(reqMsg, event);
-			break;
+			switch (reqMsg.getDomainType())
+			{
+			case MMT_LOGIN:
+				processLoginRequest(reqMsg, event);
+				break;
+			case MMT_MARKET_PRICE:
+				processMarketPriceRequest(reqMsg, event);
+				break;
+			default:
+				processInvalidItemRequest(reqMsg, event);
+				break;
+			}
+		}
+		catch (const std::exception& e)
+		{
+			EXPECT_TRUE(false) << "Exception caught in onReqMsg: " << e.what();
 		}
 	}
 };
@@ -135,17 +147,24 @@ public:
 
 	void onUpdateMsg(const UpdateMsg& updateMsg, const OmmConsumerEvent&)
 	{
-		if (_updateMsgCount > packedMsgNum)
+		try
 		{
-			EXPECT_TRUE(false) << "Received more UpdateMsg than expected. Received: " << _updateMsgCount;
-		}
+			if (_updateMsgCount > packedMsgNum)
+			{
+				EXPECT_TRUE(false) << "Received more UpdateMsg than expected. Received: " << _updateMsgCount;
+			}
 
-		const FieldList &fList = updateMsg.getPayload().getFieldList();
-		while (fList.forth())
-		{
-			_exponent0Enum[_updateMsgCount] = atoi(fList.getEntry().getReal().toString().c_str());
+			const FieldList &fList = updateMsg.getPayload().getFieldList();
+			while (fList.forth())
+			{
+				_exponent0Enum[_updateMsgCount] = atoi(fList.getEntry().getReal().toString().c_str());
+			}
+			_updateMsgCount++;
 		}
-		_updateMsgCount++;
+		catch (const std::exception& e)
+		{
+			EXPECT_TRUE(false) << "Exception caught in onUpdateMsg: " << e.what();
+		}
 	}
 
 	Int32 _updateMsgCount;
@@ -809,4 +828,145 @@ TEST_F(EmaMsgPackingTest, EmaMsgPackingTest_WrongServiceId)
 		Int32 strPos = excp.getText().find("Attempt to add RSSL_MC_REFRESH with service id of 12345 that was not included in the SourceDirectory. Dropping this \"RSSL_MC_REFRESH\"");
 		EXPECT_TRUE(strPos != EmaString::npos) << "Attempt to add RSSL_MC_REFRESH with service id of 12345 that was not included in the SourceDirectory. Dropping this \"RSSL_MC_REFRESH\" != " << excp.getText();
 	}
+}
+
+void EmaMsgPackingTest::runWebSocketQueryParamsTest(const char* queryParams, bool expectSuccess)
+{
+	clientHandle = 0;
+	itemHandle = 0;
+
+	OmmProviderTestClient providerCallback;
+	OmmProvider provider(OmmIProviderConfig(emaConfigTest).port("14004"), providerCallback);
+
+	Map configMap;
+	ElementList consumerGroup;
+	ElementList channelGroup;
+	Map innerMap;
+
+	ElementList consumerEntry;
+	consumerEntry.addAscii("Channel", "Channel_WS_QueryParams");
+	consumerEntry.addUInt("LoginRequestTimeOut", 1000);
+	consumerEntry.complete();
+
+	innerMap.addKeyAscii("Consumer_WS_QueryParams", MapEntry::AddEnum, consumerEntry).complete();
+	consumerGroup.addMap("ConsumerList", innerMap).complete();
+	configMap.addKeyAscii("ConsumerGroup", MapEntry::AddEnum, consumerGroup);
+	innerMap.clear();
+
+	innerMap.addKeyAscii("Channel_WS_QueryParams", MapEntry::AddEnum,
+		ElementList()
+		.addEnum("ChannelType", RSSL_CONN_TYPE_WEBSOCKET)
+		.addAscii("Host", "localhost")
+		.addAscii("Port", "14004")
+		.addAscii("WsQueryParams", queryParams)
+		.complete()).complete();
+	channelGroup.addMap("ChannelList", innerMap).complete();
+	configMap.addKeyAscii("ChannelGroup", MapEntry::AddEnum, channelGroup);
+	configMap.complete();
+
+	OmmConsumerTestClient consumerCallback;
+
+	if (expectSuccess)
+	{
+		Int32 count = 0;
+
+		try
+		{
+			OmmConsumer consumer(OmmConsumerConfig()
+				.config(configMap)
+				.consumerName("Consumer_WS_QueryParams")
+				.dataDictionary(*dataDictionary)
+				.operationModel(OmmConsumerConfig::UserDispatchEnum)
+				.username("user"));
+			consumer.registerClient(ReqMsg().serviceName("DIRECT_FEED").name("IBM.N"), consumerCallback);
+
+			while (clientHandle == 0 || itemHandle == 0)
+			{
+				/* Timeout 1 sec */
+				if (count == 10) GTEST_FAIL() << "WebSocket handshake with query string timeout";
+				consumer.dispatch(100);
+				std::this_thread::yield();
+				count++;
+			}
+
+			EXPECT_NE(clientHandle, 0u) << "Client did not connect with query string";
+			EXPECT_NE(itemHandle, 0u) << "Item refresh not received over WebSocket with query string";
+		}
+		catch (const OmmException& excp)
+		{
+			GTEST_FAIL() << "WebSocket queryParams connect(count:" << count << ") -- exception NOT expected : " << excp.getText();
+		}
+	}
+	else
+	{
+		bool threw = false;
+		try
+		{
+			OmmConsumer consumer(OmmConsumerConfig()
+				.config(configMap)
+				.consumerName("Consumer_WS_QueryParams")
+				.dataDictionary(*dataDictionary)
+				.operationModel(OmmConsumerConfig::UserDispatchEnum)
+				.username("user"));
+		}
+		catch (const OmmInvalidUsageException& iue)
+		{
+			threw = true;
+			EXPECT_EQ(iue.getErrorCode(), OmmInvalidUsageException::LoginRequestTimeOutEnum)
+				<< "Expected login timeout caused by the rejected handshake: " << iue.getText();
+		}
+
+		EXPECT_TRUE(threw) << "Malformed query string must prevent the WebSocket login from completing";
+		EXPECT_EQ(clientHandle, 0u) << "Server must reject the handshake when the query string is malformed";
+		EXPECT_EQ(itemHandle, 0u) << "Consumer must not receive a refresh when the query string is malformed";
+	}
+}
+
+// Positive: a valid, percent-encoded query string is accepted and the connection reaches an active,
+// data-flowing state.
+TEST_F(EmaMsgPackingTest, EmaMsgPackingTest_WebSocket_QueryParams)
+{
+	runWebSocketQueryParamsTest("U=550e8400-e29b-41d4-a716-446655440000", true);
+}
+
+// Negative counterpart: a query string containing characters disallowed in the "/WebSocket"
+// request-target (here '<' and '>') must cause the server to reject the opening handshake, so the
+// login never completes and the constructor throws a login timeout.
+TEST_F(EmaMsgPackingTest, EmaMsgPackingTest_WebSocket_InvalidQueryParams)
+{
+	runWebSocketQueryParamsTest("U=<invalid>", false);
+}
+
+// A carriage return in the query string would inject an extra line into the client's outgoing
+// handshake; it is not a valid request-target character, so the handshake must be rejected.
+TEST_F(EmaMsgPackingTest, EmaMsgPackingTest_WebSocket_QueryParamsWithCR)
+{
+	runWebSocketQueryParamsTest("U=abc\rInjected: header", false);
+}
+
+// A line feed in the query string would likewise inject an extra line/header into the client's
+// outgoing handshake and must be rejected.
+TEST_F(EmaMsgPackingTest, EmaMsgPackingTest_WebSocket_QueryParamsWithLF)
+{
+	runWebSocketQueryParamsTest("U=abc\nInjected: header", false);
+}
+
+TEST_F(EmaMsgPackingTest, EmaMsgPackingTest_WebSocket_QueryParamsPercentEscapes)
+{
+	runWebSocketQueryParamsTest("A=abc&B=%FF", true);
+}
+
+TEST_F(EmaMsgPackingTest, EmaMsgPackingTest_WebSocket_QueryParamsInvalidPercentEscapes1)
+{
+	runWebSocketQueryParamsTest("U=abc%GG", false);
+}
+
+TEST_F(EmaMsgPackingTest, EmaMsgPackingTest_WebSocket_QueryParamsInvalidPercentEscapes2)
+{
+	runWebSocketQueryParamsTest("A=bc%&B=", false);
+}
+
+TEST_F(EmaMsgPackingTest, EmaMsgPackingTest_WebSocket_QueryParamsInvalidPercentEscapes3)
+{
+	runWebSocketQueryParamsTest("A=bc&B=%", false);
 }

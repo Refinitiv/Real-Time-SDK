@@ -929,7 +929,7 @@ TEST_F(RwsValidateWebSocketRequestTests, MalformedGetUriWithSpecialChars)
     
     // Should handle URI with query string and fragment
     EXPECT_TRUE(result == RIPC_CONN_ERROR) << "Should handle URI with special characters gracefully";
-    EXPECT_TRUE(strstr(error.text, "Invalid HTTP version received") != NULL) << "Error message should mention invalid line endings";
+    EXPECT_TRUE(strstr(error.text, "Invalid HTTP query string") != NULL) << "Error message should mention invalid line endings";
     EXPECT_TRUE(strncmp("HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=UTF-8\r\nConnection: close\r\n\r\n", writeTransportBuffer, writeTransportBufferLength) == 0);
 
     free(handshake);
@@ -1104,10 +1104,50 @@ TEST_F(RwsValidateWebSocketRequestTests, MalformedGetRequestWithQueryAndFragment
     ripcSessInit result = rwsValidateWebSocketRequest(pRsslSocketChannel, handshake, len, &error);
     
     EXPECT_EQ(result, RIPC_CONN_ERROR) << "Expected RIPC_CONN_ERROR for query string and fragment in GET request";
-    EXPECT_TRUE(strstr(error.text, "Invalid HTTP version received") != NULL) << "Error message should mention invalid line endings";
+    EXPECT_TRUE(strstr(error.text, "Invalid HTTP query string") != NULL) << "Error message should mention invalid line endings";
     EXPECT_TRUE(strncmp("HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=UTF-8\r\nConnection: close\r\n\r\n", writeTransportBuffer, writeTransportBufferLength) == 0);
     
     free(handshake);
+}
+
+TEST_F(RwsValidateWebSocketRequestTests, MalformedPercentEscapesInGetRequest)
+{
+    const char* malformedEscapes[] = { "%GG", "%", "%A" };
+
+    for (const char* malformedEscape : malformedEscapes)
+    {
+        RsslServerSocketChannel serverSocketChannel;
+        memset(&serverSocketChannel, 0, sizeof(RsslServerSocketChannel));
+
+        rwsServer_t wsServer;
+        memset(&wsServer, 0, sizeof(rwsServer_t));
+        wsServer.protocolList = (char*)"rssl.json.v2, rssl.rwf";
+        wsServer.version = 13;
+        serverSocketChannel.rwsServer = &wsServer;
+
+        RsslSocketChannel* pRsslSocketChannel = initSocketChannelWithMock(&serverSocketChannel, DEFAULT_INPUT_BUFFER_SIZE);
+
+        std::string handshakeText = "GET /WebSocket?param=value=";
+        handshakeText += malformedEscape;
+        handshakeText += " HTTP/1.1\r\n"
+                         "Host: localhost:15000\r\n"
+                         "Upgrade: websocket\r\n"
+                         "Connection: Upgrade\r\n"
+                         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                         "Sec-WebSocket-Version: 13\r\n"
+                         "Sec-WebSocket-Protocol: rssl.json.v2\r\n"
+                         "\r\n";
+        RsslInt32 len;
+        char* handshake = createModifiableHandshake(handshakeText.c_str(), &len);
+        ASSERT_NE(handshake, nullptr);
+
+        ripcSessInit result = rwsValidateWebSocketRequest(pRsslSocketChannel, handshake, len, &error);
+
+        EXPECT_EQ(result, RIPC_CONN_ERROR) << "Expected RIPC_CONN_ERROR for malformed percent escape " << malformedEscape;
+        EXPECT_TRUE(strncmp("HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=UTF-8\r\nConnection: close\r\n\r\n", writeTransportBuffer, writeTransportBufferLength) == 0);
+
+        free(handshake);
+    }
 }
 
 /*
@@ -2609,5 +2649,3 @@ TEST_F(RwsValidateWebSocketRequestTests, SecurityInvalidWebSocketNewerVersion)
 
     free(handshake);
 }
-
-
