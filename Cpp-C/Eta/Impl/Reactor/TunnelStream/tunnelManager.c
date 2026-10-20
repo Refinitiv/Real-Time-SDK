@@ -558,8 +558,11 @@ RsslRet tunnelManagerRejectStream(TunnelManager *pManager, RsslTunnelStreamReque
 	tunnelStatus.flags = TS_STMF_HAS_STATE;
 	tunnelStatus.state = pOptions->state;
 	tunnelStatus.serviceId = pEvent->serviceId;
-	tunnelStatus.name.data = pEvent->name;
-	tunnelStatus.name.length = (RsslUInt32)strlen(pEvent->name);
+	if (pEvent->name != NULL)
+	{
+		tunnelStatus.name.data = pEvent->name;
+		tunnelStatus.name.length = (RsslUInt32)strlen(pEvent->name);
+	}
 
 	if ((ret = tunnelStreamStatusEncode(&eIter, &tunnelStatus, pOptions->pCos, pRequest->streamVersion, pErrorInfo))
 			!= RSSL_RET_SUCCESS) 

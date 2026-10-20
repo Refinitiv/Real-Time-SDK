@@ -1421,9 +1421,15 @@ void tunnelStreamStatusSetRsslMsg(TunnelStreamStatus *pTunnelStatus, RsslStatusM
 		oRsslMsg->msgBase.containerType = RSSL_DT_FILTER_LIST;
 		rsslStatusMsgApplyHasMsgKey(oRsslMsg);
 		rsslMsgKeyApplyHasFilter(&oRsslMsg->msgBase.msgKey);
-		oRsslMsg->msgBase.msgKey.flags = RSSL_MKF_HAS_FILTER | RSSL_MKF_HAS_NAME | RSSL_MKF_HAS_SERVICE_ID;
-		oRsslMsg->msgBase.msgKey.name = pTunnelStatus->name;
+		oRsslMsg->msgBase.msgKey.flags = RSSL_MKF_HAS_FILTER | RSSL_MKF_HAS_SERVICE_ID;
 		oRsslMsg->msgBase.msgKey.serviceId = pTunnelStatus->serviceId;
+
+		// Name may not exist.
+		if (pTunnelStatus->name.data != NULL && pTunnelStatus->name.length > 0)
+		{
+			oRsslMsg->msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+			oRsslMsg->msgBase.msgKey.name = pTunnelStatus->name;
+		}
 
 		tunnelStreamMsgKeyApplyCoSFilter(&oRsslMsg->msgBase.msgKey, pCos, RSSL_TRUE);
 	}
