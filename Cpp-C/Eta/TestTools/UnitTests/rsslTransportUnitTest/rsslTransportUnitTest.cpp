@@ -3117,6 +3117,7 @@ RsslServer* bindRsslServer(TUServerConfig* pServerConfig)
 	bindOpts.serverBlocking = pServerConfig->blocking;
 
 	bindOpts.connectionType = pServerConfig->connType;
+	bindOpts.enforceMatchingConnType = pServerConfig->enforceMatchingConnType;
 
 	if (bindOpts.connectionType == RSSL_CONN_TYPE_ENCRYPTED)
 	{
@@ -3124,6 +3125,7 @@ RsslServer* bindRsslServer(TUServerConfig* pServerConfig)
 		bindOpts.encryptionOpts.serverPrivateKey = pServerConfig->serverKey;
 		bindOpts.encryptionOpts.cipherSuite = pServerConfig->cipherSuite;
 		bindOpts.encryptionOpts.cipherSuite_TLSV1_3 = pServerConfig->cipherSuite_TLSV1_3;
+		bindOpts.encryptionOpts.encryptedProtocol = pServerConfig->encryptedProtocolType;
 	}
 
 	bindOpts.compressionType = pServerConfig->compressionType;
@@ -3155,6 +3157,8 @@ void clearTUServerConfig(TUServerConfig* pServerConfig)
 
 	pServerConfig->compressionType = RSSL_COMP_NONE;
 	pServerConfig->compressionLevel = 0U;
+	pServerConfig->enforceMatchingConnType = RSSL_FALSE;
+	pServerConfig->encryptedProtocolType = RSSL_CONN_TYPE_INIT;
 }
 
 void clearTUClientConfig(TUClientConfig* pClientConfig)

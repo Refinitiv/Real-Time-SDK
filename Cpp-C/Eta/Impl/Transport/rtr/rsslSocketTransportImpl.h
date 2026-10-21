@@ -309,6 +309,9 @@ typedef struct {
 	RsslUserCookies	cookies;
 	RsslUInt32		maxCommonMsgSize; /* The maximum message size is accounted for JSON message over websocket which can be more than RIPC max message size(65535). */
 	char*			cipherSuite_TLSV1_3;
+	RsslBool		enforceMatchingConnType; /* Enforces matching the connection type between server and client. */
+	RsslConnectionTypes configuredConnType; /* Configured connection type by user */
+	RsslConnectionTypes encryptedConnectionProtocol; /* The matching encrypted protocol on the server side if any. */
 } RsslServerSocketChannel;
 
 RTR_C_INLINE void rsslClearRsslServerSocketChannel(RsslServerSocketChannel *rsslServerSocketChannel)
@@ -323,6 +326,9 @@ RTR_C_INLINE void rsslClearRsslServerSocketChannel(RsslServerSocketChannel *rssl
 	rsslServerSocketChannel->compressionSupported = RSSL_COMP_NONE;
 	rsslServerSocketChannel->protocolType = 0; // RIPC_RWF_PROTOCOL_TYPE;
 	rsslServerSocketChannel->encryptionProtocolFlags = (RSSL_ENC_TLSV1_2 | RSSL_ENC_TLSV1_3);
+	rsslServerSocketChannel->enforceMatchingConnType = RSSL_FALSE;
+	rsslServerSocketChannel->configuredConnType = RSSL_CONN_TYPE_INIT;
+	rsslServerSocketChannel->encryptedConnectionProtocol = RSSL_CONN_TYPE_INIT;
 }
 
 RSSL_RSSL_SOCKET_IMPL_FAST(void) relRsslServerSocketChannel(RsslServerSocketChannel* rsslServerSocketChannel);
@@ -532,6 +538,7 @@ typedef struct
 
 	RsslUInt32		maxCommonMsgSize; /* The maximum message size is accounted for JSON message over websocket which can be more than RIPC max message size(65535). */
 	void			*userSpecPtr; /* A user specified pointer, possibly a closure. */
+	RsslBool		isConnectionReqVerified; /* Indicates whether the client connection request is verified by sever. */
 } RsslSocketChannel;
 
 
@@ -684,6 +691,8 @@ RTR_C_INLINE void ripcClearRsslSocketChannel(RsslSocketChannel *rsslSocketChanne
 	rsslSocketChannel->maxCommonMsgSize = 0;
 
 	rsslSocketChannel->userSpecPtr = 0;
+
+	rsslSocketChannel->isConnectionReqVerified = RSSL_FALSE;
 }
 
 

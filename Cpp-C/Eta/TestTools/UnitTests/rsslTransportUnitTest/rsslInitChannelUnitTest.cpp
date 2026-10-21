@@ -275,6 +275,178 @@ static bool setupActiveChannelPair(
             (*ppClientChnl)->state == RSSL_CH_STATE_ACTIVE);
 }
 
+/* Establish a connection pair (server + client) in non-blocking or blocking
+ * mode where the server and client connection type / encrypted protocol
+ * are configured independently.  The server binds using serverConnType
+ * (and serverEncryptedProtocol when encrypted); the client connects using
+ * clientConnType (and clientEncryptedProtocol when encrypted).
+ * Returns true when both channels reach RSSL_CH_STATE_ACTIVE.              */
+static bool setupActiveChannelPairEx(
+    RsslServer** ppServer,
+    RsslChannel** ppServerChnl,
+    RsslChannel** ppClientChnl,
+    const char* port,
+    RsslConnectionTypes serverConnType,
+    RsslConnectionTypes serverEncryptedProtocol,
+    RsslConnectionTypes clientConnType,
+    RsslConnectionTypes clientEncryptedProtocol,
+    RsslUInt8 wsProtocolType,
+    RsslCompTypes compressType,
+    RsslUInt32 compressLevel,
+    bool blocking,
+    bool enforceConnType,
+    RsslError* pServerError,
+    RsslError* pClientError
+    )
+{
+    RsslError err;
+    RsslBool rsslBlocking = (blocking ? RSSL_TRUE : RSSL_FALSE);
+
+    /* --- Bind server --- */
+    TUServerConfig serverConfig;
+    clearTUServerConfig(&serverConfig);
+    serverConfig.blocking         = rsslBlocking;
+    serverConfig.connType         = serverConnType;
+    serverConfig.compressionType  = compressType;
+    serverConfig.compressionLevel = compressLevel;
+    strncpy(serverConfig.portNo, port, sizeof(serverConfig.portNo));
+    snprintf(serverConfig.wsProtocolList, sizeof(serverConfig.wsProtocolList),
+             "rssl.json.v2, rssl.rwf, tr_json2");
+
+    serverConfig.enforceMatchingConnType = enforceConnType;
+
+    if (serverConnType == RSSL_CONN_TYPE_ENCRYPTED)
+    {
+        serverConfig.encryptedProtocolType = serverEncryptedProtocol;
+        snprintf(serverConfig.serverKey,  sizeof(serverConfig.serverKey),  "%s", getPathServerKey());
+        snprintf(serverConfig.serverCert, sizeof(serverConfig.serverCert), "%s", getPathServerCert());
+    }
+
+    *ppServer = bindRsslServer(&serverConfig);
+    if (!*ppServer)
+        return false;
+
+    /* --- Build client config / connect options --- */
+    TUClientConfig clientConfig;
+    clearTUClientConfig(&clientConfig);
+    clientConfig.blocking        = rsslBlocking;
+    clientConfig.connType        = clientConnType;
+    clientConfig.compressionType = compressType;
+    strncpy(clientConfig.portNo, port, sizeof(clientConfig.portNo));
+
+    if (clientConnType == RSSL_CONN_TYPE_ENCRYPTED)
+    {
+        clientConfig.encryptedProtocol = clientEncryptedProtocol;
+        snprintf(clientConfig.openSSLCAStore, sizeof(clientConfig.openSSLCAStore),
+                 "%s", getOpenSSLCAStore());
+    }
+
+    bool clientIsWebSocket = (clientConnType == RSSL_CONN_TYPE_WEBSOCKET ||
+        (clientConnType == RSSL_CONN_TYPE_ENCRYPTED && clientEncryptedProtocol == RSSL_CONN_TYPE_WEBSOCKET));
+    if (clientIsWebSocket)
+    {
+        if (wsProtocolType == RSSL_JSON_PROTOCOL_TYPE)
+            snprintf(clientConfig.wsProtocolList, sizeof(clientConfig.wsProtocolList), "rssl.json.v2");
+        else
+            snprintf(clientConfig.wsProtocolList, sizeof(clientConfig.wsProtocolList), "rssl.rwf");
+    }
+
+    RsslConnectOptions connectOpts;
+    rsslClearConnectOpts(&connectOpts);
+    connectOpts.connectionType                     = clientConnType;
+    connectOpts.connectionInfo.unified.address     = (char*)"localhost";
+    connectOpts.connectionInfo.unified.serviceName = clientConfig.portNo;
+    connectOpts.majorVersion                       = RSSL_RWF_MAJOR_VERSION;
+    connectOpts.minorVersion                       = RSSL_RWF_MINOR_VERSION;
+    connectOpts.protocolType                       = RSSL_RWF_PROTOCOL_TYPE;
+    connectOpts.tcp_nodelay                        = RSSL_TRUE;
+    connectOpts.blocking                           = rsslBlocking;
+    connectOpts.compressionType                    = compressType;
+
+    if (clientConnType == RSSL_CONN_TYPE_ENCRYPTED)
+    {
+        connectOpts.encryptionOpts.encryptionProtocolFlags = clientConfig.encryptionProtocolFlags;
+        connectOpts.encryptionOpts.encryptedProtocol       = clientEncryptedProtocol;
+        connectOpts.encryptionOpts.openSSLCAStore           = clientConfig.openSSLCAStore;
+    }
+    if (clientIsWebSocket)
+    {
+        connectOpts.wsOpts.protocols = clientConfig.wsProtocolList;
+    }
+
+    if (blocking)
+    {
+        BlockingConnectArg connectArg;
+        connectArg.connectOpts = connectOpts;
+
+        BlockingAcceptArg acceptArg;
+        acceptArg.pServer = *ppServer;
+
+        RsslThreadId connectTid, acceptTid;
+        RSSL_THREAD_START(&acceptTid,  blockingAcceptThread,  &acceptArg);
+        RSSL_THREAD_START(&connectTid, blockingConnectThread, &connectArg);
+
+        RSSL_THREAD_JOIN(connectTid);
+        RSSL_THREAD_JOIN(acceptTid);
+
+        RSSL_THREAD_DETACH(&connectTid);
+        RSSL_THREAD_DETACH(&acceptTid);
+
+        *ppClientChnl = connectArg.pChannel;
+        *ppServerChnl = acceptArg.pChannel;
+
+        if (!*ppClientChnl || !*ppServerChnl)
+            return false;
+    }
+    else
+    {
+        *ppClientChnl = rsslConnect(&connectOpts, &err);
+        if (!*ppClientChnl)
+            return false;
+
+        RsslAcceptOptions acceptOpts;
+        rsslClearAcceptOpts(&acceptOpts);
+        const int MAX_ACCEPT_TRIES = 200;
+        for (int i = 0; i < MAX_ACCEPT_TRIES && !*ppServerChnl; ++i)
+        {
+            *ppServerChnl = rsslAccept(*ppServer, &acceptOpts, &err);
+            if (!*ppServerChnl)
+                time_sleep(10);
+        }
+        if (!*ppServerChnl)
+            return false;
+
+        const int MAX_INIT_TRIES = 500;
+        RsslInProgInfo inProg;
+
+        for (int i = 0; i < MAX_INIT_TRIES; ++i)
+        {
+            bool serverDone = ((*ppServerChnl)->state == RSSL_CH_STATE_ACTIVE);
+            bool clientDone = ((*ppClientChnl)->state == RSSL_CH_STATE_ACTIVE);
+            if (serverDone && clientDone)
+                break;
+            if ((*ppServerChnl)->state == RSSL_CH_STATE_CLOSED ||
+                (*ppClientChnl)->state == RSSL_CH_STATE_CLOSED)
+                break;
+
+            if (!serverDone)
+            {
+                rsslClearInProgInfo(&inProg);
+                rsslInitChannel(*ppServerChnl, &inProg, pServerError);
+            }
+            if (!clientDone)
+            {
+                rsslClearInProgInfo(&inProg);
+                rsslInitChannel(*ppClientChnl, &inProg, pClientError);
+            }
+            time_sleep(5);
+        }
+    }
+
+    return ((*ppServerChnl)->state == RSSL_CH_STATE_ACTIVE &&
+            (*ppClientChnl)->state == RSSL_CH_STATE_ACTIVE);
+}
+
 /* =========================================================================
  * Test Fixture: RsslInitChannelTests
  * ========================================================================= */
@@ -945,11 +1117,14 @@ TEST_F(RsslInitChannelTests, NonBlockingInitReturnCodesAreNonNegative)
 
 struct InitChannelParams
 {
-    RsslConnectionTypes connType;
-    RsslConnectionTypes encryptedProtocol;
+    RsslConnectionTypes serverConnType;
+    RsslConnectionTypes serverEncryptedProtocol;
+    RsslConnectionTypes clientConnType;
+    RsslConnectionTypes clientEncryptedProtocol;
     RsslUInt8           wsProtocol;
     const char*         port;
     const char*         description;
+    RsslBool            enforceMatching;
 };
 
 class RsslInitChannelParamTests
@@ -980,18 +1155,25 @@ TEST_P(RsslInitChannelParamTests, ChannelReachesActiveState)
 {
     const InitChannelParams& p = GetParam();
 
-    if (p.connType == RSSL_CONN_TYPE_ENCRYPTED)
+    if (p.serverConnType == RSSL_CONN_TYPE_ENCRYPTED || p.clientConnType == RSSL_CONN_TYPE_ENCRYPTED)
     {
         if (!checkCertificateFiles() || !checkClientCertificateFiles())
             GTEST_SKIP() << "Skipping encrypted test: certificate files not found";
     }
+    RsslError serverError;
+    RsslError clientError;
 
-    bool ok = setupActiveChannelPair(
+    bool ok = setupActiveChannelPairEx(
         &pServer, &pSrvChnl, &pCliChnl,
         p.port,
-        p.connType, p.encryptedProtocol, p.wsProtocol,
+        p.serverConnType, p.serverEncryptedProtocol,
+        p.clientConnType, p.clientEncryptedProtocol,
+        p.wsProtocol,
         RSSL_COMP_NONE, 0,
-        false  /* non-blocking */);
+        false  /* non-blocking */,
+        p.enforceMatching,
+        &serverError,
+        &clientError);
 
     ASSERT_TRUE(ok)  << p.description << ": setup failed";
     EXPECT_EQ(RSSL_CH_STATE_ACTIVE, pSrvChnl->state) << p.description;
@@ -1002,14 +1184,217 @@ INSTANTIATE_TEST_SUITE_P(
     ConnectionTypes,
     RsslInitChannelParamTests,
     ::testing::Values(
-        InitChannelParams{ RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_SOCKET,    0,                        "15620", "TCP Socket" },
-        InitChannelParams{ RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_SOCKET,    RSSL_RWF_PROTOCOL_TYPE,   "15621", "WebSocket RWF" },
-        InitChannelParams{ RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_SOCKET,    RSSL_JSON_PROTOCOL_TYPE,  "15622", "WebSocket JSON" },
-        InitChannelParams{ RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,    0,                        "15623", "Encrypted TCP" },
-        InitChannelParams{ RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET, RSSL_RWF_PROTOCOL_TYPE,   "15624", "Encrypted WebSocket RWF" },
-        InitChannelParams{ RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET, RSSL_JSON_PROTOCOL_TYPE,  "15625", "Encrypted WebSocket JSON" }
+         InitChannelParams{ RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,      RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,     0,                         "15620", "TCP Socket" , true},
+         InitChannelParams{ RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,      RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,     0,                         "15621", "TCP Socket" , false },
+         InitChannelParams{ RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,      RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,     RSSL_RWF_PROTOCOL_TYPE,    "15622", "WebSocket RWF", true},
+         InitChannelParams{ RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,      RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,     RSSL_RWF_PROTOCOL_TYPE,    "15623", "WebSocket RWF", false},
+         InitChannelParams{ RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,      RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,     RSSL_JSON_PROTOCOL_TYPE,   "15624", "WebSocket JSON", true},
+         InitChannelParams{ RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,      RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,     RSSL_JSON_PROTOCOL_TYPE,   "15625", "WebSocket JSON", false },
+         InitChannelParams{ RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,    0,                        "15626", "Encrypted TCP", true},
+         InitChannelParams{ RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_INIT,      RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,    0,                        "15626","Encrypted TCP", false },
+         InitChannelParams{ RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET, RSSL_RWF_PROTOCOL_TYPE,   "15627", "Encrypted WebSocket RWF", true},
+         InitChannelParams{ RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_INIT,      RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET, RSSL_RWF_PROTOCOL_TYPE,   "15627", "Encrypted WebSocket RWF", false },
+         InitChannelParams{ RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET, RSSL_JSON_PROTOCOL_TYPE,  "15628", "Encrypted WebSocket JSON", true},
+         InitChannelParams{ RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_INIT,      RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET, RSSL_JSON_PROTOCOL_TYPE,  "15628", "Encrypted WebSocket JSON", false }
     )
 );
+
+/* =========================================================================
+ * Parametrised fixture: mismatched server/client connection types
+ *
+ * The server and client are configured with different connection types.
+ * enforceConnType controls whether the server enforces matching connection
+ * types; expectActive is the expected outcome of the handshake.
+ * ========================================================================= */
+
+struct InitChannelMismatchParams
+{
+    InitChannelParams   base;
+    RsslBool            enforceMatchingConType;
+    RsslBool            activeChannel;
+};
+
+class RsslInitChannelMismatchParamTests
+    : public ::testing::TestWithParam<InitChannelMismatchParams>
+{
+protected:
+    RsslServer*  pServer    = nullptr;
+    RsslChannel* pSrvChnl   = nullptr;
+    RsslChannel* pCliChnl   = nullptr;
+
+    void SetUp() override
+    {
+        RsslError err;
+        rsslInitialize(RSSL_LOCK_GLOBAL, &err);
+    }
+
+    void TearDown() override
+    {
+        RsslError err;
+        if (pCliChnl) { rsslCloseChannel(pCliChnl, &err); pCliChnl = nullptr; }
+        if (pSrvChnl) { rsslCloseChannel(pSrvChnl, &err); pSrvChnl = nullptr; }
+        if (pServer)  { rsslCloseServer(pServer,   &err); pServer  = nullptr; }
+        rsslUninitialize();
+    }
+};
+
+TEST_P(RsslInitChannelMismatchParamTests, ChannelInitResultMatchesExpectation)
+{
+    const InitChannelMismatchParams& mp = GetParam();
+    const InitChannelParams& p = mp.base;
+
+    if (p.serverConnType == RSSL_CONN_TYPE_ENCRYPTED || p.clientConnType == RSSL_CONN_TYPE_ENCRYPTED)
+    {
+        if (!checkCertificateFiles() || !checkClientCertificateFiles())
+            GTEST_SKIP() << "Skipping encrypted test: certificate files not found";
+    }
+
+    RsslError serverError;
+    RsslError clientError;
+
+    bool ok = setupActiveChannelPairEx(
+        &pServer, &pSrvChnl, &pCliChnl,
+        p.port,
+        p.serverConnType, p.serverEncryptedProtocol,
+        p.clientConnType, p.clientEncryptedProtocol,
+        p.wsProtocol,
+        RSSL_COMP_NONE, 0,
+        false  /* non-blocking */,
+        mp.enforceMatchingConType,
+        &serverError,
+        &clientError);
+
+    ASSERT_NE(nullptr, pServer) << p.description << ": server bind failed";
+
+    ASSERT_NE(nullptr, pSrvChnl);
+
+    if (mp.activeChannel)
+    {
+        EXPECT_EQ(RSSL_CH_STATE_ACTIVE, pSrvChnl->state) << p.description;
+        EXPECT_EQ(RSSL_CH_STATE_ACTIVE, pCliChnl->state) << p.description;
+    }
+    else
+    {
+        EXPECT_EQ(RSSL_CH_STATE_CLOSED, pSrvChnl->state) << p.description;
+
+        char expectedErrText[512];
+
+        if (p.serverConnType == RSSL_CONN_TYPE_ENCRYPTED)
+        {
+            snprintf(expectedErrText, sizeof(expectedErrText),
+                "server is configured to accept only encrypted protocol type (%d)",
+                static_cast<int>(p.serverEncryptedProtocol));
+        }
+        else
+        {
+            snprintf(expectedErrText, sizeof(expectedErrText),
+                "server is configured to accept only connection type (%d)",
+                static_cast<int>(p.serverConnType));
+        }
+
+        EXPECT_NE(nullptr, strstr(serverError.text, expectedErrText)) << ": unexpected error text: " << serverError.text;
+    }
+}
+
+static const InitChannelMismatchParams kMismatchedConnectionTypeParams[] = {
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,     RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,     RSSL_RWF_PROTOCOL_TYPE, "15632", "Server TCP / Client WebSocket RWF (enforced)" }, false, true  },
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,     RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,     RSSL_RWF_PROTOCOL_TYPE,"15633", "Server TCP / Client WebSocket JSON (enforced)" }, true, false},
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,     RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,     RSSL_JSON_PROTOCOL_TYPE,"15633", "Server TCP / Client WebSocket JSON (enforced)" }, true, false},
+#if defined(_WIN32)
+        /* ETA supports HTTP client connection type only on Windows platform */
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,     RSSL_CONN_TYPE_HTTP,      RSSL_CONN_TYPE_INIT,     RSSL_RWF_PROTOCOL_TYPE, "15634", "Server TCP / Client HTTP RWF (enforced)" }, true, false},
+#endif
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,     RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,     RSSL_RWF_PROTOCOL_TYPE, "15635", "Server TCP / Client Socket RWF (enforced)" }, false, true},
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_WEBSOCKET, RSSL_CONN_TYPE_INIT,     RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,     RSSL_RWF_PROTOCOL_TYPE, "15635", "Server TCP / Client Socket RWF (enforced)" }, true, false},
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_HTTP,      RSSL_CONN_TYPE_INIT,     RSSL_CONN_TYPE_SOCKET,    RSSL_CONN_TYPE_INIT,     RSSL_RWF_PROTOCOL_TYPE, "15636", "Server TCP / Client Socket RWF (enforced)" }, false, true},
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,   RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET,RSSL_JSON_PROTOCOL_TYPE,"15637", "Server TCP / Client WebSocket JSON (enforced)" }, false, true},
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,   RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET,RSSL_JSON_PROTOCOL_TYPE,"15637", "Server TCP / Client WebSocket JSON (enforced)" }, true, false},
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,   RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET,RSSL_RWF_PROTOCOL_TYPE, "15638", "Server TCP / Client WebSocket RWF (enforced)" }, false, true },
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,   RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET,RSSL_RWF_PROTOCOL_TYPE, "15638", "Server TCP / Client WebSocket RWF (enforced)" }, true, false},
+#if defined(_WIN32)
+        /* ETA supports HTTP client connection type only on Windows platform */
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,   RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_HTTP,     RSSL_RWF_PROTOCOL_TYPE, "15639", "Server TCP / Client HTTP RWF (enforced)" }, true, false },
+#endif
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET,RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,   RSSL_RWF_PROTOCOL_TYPE, "15640", "Server TCP / Client HTTP RWF (enforced)" }, false, true},
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_WEBSOCKET,RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,   RSSL_RWF_PROTOCOL_TYPE, "15640", "Server TCP / Client HTTP RWF (enforced)" }, true, false},
+        InitChannelMismatchParams{ { RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_HTTP,     RSSL_CONN_TYPE_ENCRYPTED, RSSL_CONN_TYPE_SOCKET,   RSSL_RWF_PROTOCOL_TYPE, "15641", "Server TCP / Client Socket RWF (enforced)" }, true, false}
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    MismatchedConnectionTypes,
+    RsslInitChannelMismatchParamTests,
+    ::testing::ValuesIn(kMismatchedConnectionTypeParams)
+);
+
+/* =========================================================================
+ * Test Fixture: RsslBindOptionsTest
+ *
+ * Exercises RsslBindOptions::enforceMatchingConnType by binding the server
+ * directly with rsslBind() and driving the handshake with rsslInitChannel().
+ * ========================================================================= */
+
+class RsslBindOptionsTest : public ::testing::Test
+{
+protected:
+    RsslServer*  pServer     = nullptr;
+    RsslChannel* pServerChnl = nullptr;
+    RsslChannel* pClientChnl = nullptr;
+
+    void SetUp() override
+    {
+        RsslError err;
+        rsslInitialize(RSSL_LOCK_GLOBAL, &err);
+    }
+
+    void TearDown() override
+    {
+        RsslError err;
+        if (pClientChnl) { rsslCloseChannel(pClientChnl, &err); pClientChnl = nullptr; }
+        if (pServerChnl) { rsslCloseChannel(pServerChnl, &err); pServerChnl = nullptr; }
+        if (pServer)     { rsslCloseServer(pServer,      &err); pServer     = nullptr; }
+        rsslUninitialize();
+    }
+
+    RsslServer* bindServer(const char* port, RsslConnectionTypes connType, RsslBool enforce, RsslError* err)
+    {
+        RsslBindOptions bindOpts;
+        rsslClearBindOpts(&bindOpts);
+        bindOpts.serviceName             = (char*)port;
+        bindOpts.connectionType          = connType;
+        bindOpts.serverBlocking          = RSSL_FALSE;
+        bindOpts.channelsBlocking        = RSSL_FALSE;
+        bindOpts.majorVersion            = RSSL_RWF_MAJOR_VERSION;
+        bindOpts.minorVersion            = RSSL_RWF_MINOR_VERSION;
+        bindOpts.protocolType            = RSSL_RWF_PROTOCOL_TYPE;
+        bindOpts.enforceMatchingConnType = enforce;
+        return rsslBind(&bindOpts, err);
+    }
+};
+
+/* Test: enforceMatchingConnType defaults to RSSL_FALSE */
+TEST_F(RsslBindOptionsTest, EnforceMatchingConnTypeDefaultsToFalse)
+{
+    RsslBindOptions staticOpts = RSSL_INIT_BIND_OPTS;
+    EXPECT_EQ(RSSL_FALSE, staticOpts.enforceMatchingConnType);
+    EXPECT_EQ(RSSL_CONN_TYPE_INIT, staticOpts.encryptionOpts.encryptedProtocol);
+
+    RsslBindOptions clearedOpts;
+    clearedOpts.enforceMatchingConnType = RSSL_TRUE;
+    rsslClearBindOpts(&clearedOpts);
+    EXPECT_EQ(RSSL_FALSE, clearedOpts.enforceMatchingConnType);
+    EXPECT_EQ(RSSL_CONN_TYPE_INIT, clearedOpts.encryptionOpts.encryptedProtocol);
+}
+
+/* Test: Socket server with enforcement accepts a matching encrypted client connection but encrypted protocol is not set */
+TEST_F(RsslBindOptionsTest, EnforcedSocketServerAcceptsEncryptedClientButEncryptedProtocolIsNotSet)
+{
+    const char* port = "15800";
+    RsslError err;
+    pServer = bindServer(port, RSSL_CONN_TYPE_ENCRYPTED, RSSL_TRUE, &err);
+    ASSERT_EQ(nullptr, pServer) << "rsslBind failed: " << err.text;
+    EXPECT_NE(nullptr, strstr(err.text, "Error: 0006 Encrypted protocol type -1 is not supported.")) << ": unexpected error text: " << err.text;
+}
+
 
 /* =========================================================================
  * Invalid-message injection helpers

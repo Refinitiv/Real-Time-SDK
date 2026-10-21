@@ -959,10 +959,15 @@ typedef struct {
 														ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384:!aNULL:!eNULL:!LOW:!3DES:!MD5:!EXP:!PSK:!DSS:!RC4:!SEED:!ADH:!IDEA:!3DES */
 	char*				dhParams;					/*!< Optional Diffie-Hellman parameter file.  If this is not present, RSSL will load it's default DH parameters */
 	char*				cipherSuite_TLSV1_3;		/*!< Optional OpenSSL formatted TLS 1.3 cipher suite string. */
+	RsslConnectionTypes		encryptedProtocol;			/*!< @brief Defines the protocol used for this connection. This parameter takes effect when RsslBindOptions::enforceMatchingConnType is set to RSSL_TRUE<BR>
+														RSSL_CONN_TYPE_HTTP will use the HTTP transport protocol and OpenSSL for encryption.<BR>
+														RSSL_CONN_TYPE_SOCKET will use the standard TCP transport protocol and OpenSSL for encryption.
+														RSSL_CONN_TYPE_WEBSOCKET will use the WebSocket transport protocol and OpenSSL for encryption. 
+														Default is undefined(RSSL_CONN_TYPE_INIT). */
 } RsslBindEncryptionOpts;
 
 
-#define RSSL_INIT_BIND_ENCRYPTION_OPTS { (RSSL_ENC_TLSV1_2 | RSSL_ENC_TLSV1_3), NULL, NULL, NULL, NULL, NULL}
+#define RSSL_INIT_BIND_ENCRYPTION_OPTS { (RSSL_ENC_TLSV1_2 | RSSL_ENC_TLSV1_3), NULL, NULL, NULL, NULL, NULL, RSSL_CONN_TYPE_INIT}
  
 /**
  * @brief RSSL Bind Options used in the rsslBind call.
@@ -1000,6 +1005,8 @@ typedef struct {
 	char*			componentVersion;		/*!< @brief User defined component version information */
 	RsslWSocketOpts	wsOpts;					/*!< @brief WebSocket transport options for RSSL_CONN_TYPE_WEBSOCKET */
 	RsslBindEncryptionOpts encryptionOpts;	/*!< @brief Encryption options. */
+	RsslBool		enforceMatchingConnType;/*!< @brief If RSSL_TRUE, the server only accepts client connections whose connection type matches RsslBindOptions::connectionType. If RsslBindOptions::connectionType is RSSL_CONN_TYPE_ENCRYPTED then RsslBindEncryptionOpts::encryptedProtocol must be set as desired. 
+	                                             Incoming connection requests that don't match are rejected. Default is RSSL_FALSE. */
 } RsslBindOptions;
 
 
@@ -1007,7 +1014,7 @@ typedef struct {
  * @brief RSSL Bind Options initialization
  * @see RsslBindOptions
  */
-#define RSSL_INIT_BIND_OPTS { 0, 0, RSSL_COMP_NONE, 0, RSSL_FALSE, RSSL_FALSE, RSSL_FALSE, RSSL_FALSE, RSSL_FALSE, RSSL_TRUE, RSSL_TRUE, RSSL_CONN_TYPE_SOCKET, 60, 20, 6144, 50, 50, 10, 0, RSSL_FALSE, 0, 0, 0, 0, 0, 0, RSSL_INIT_TCP_OPTS, 0, RSSL_INIT_WEBSOCKET_OPTS, RSSL_INIT_BIND_ENCRYPTION_OPTS }
+#define RSSL_INIT_BIND_OPTS { 0, 0, RSSL_COMP_NONE, 0, RSSL_FALSE, RSSL_FALSE, RSSL_FALSE, RSSL_FALSE, RSSL_FALSE, RSSL_TRUE, RSSL_TRUE, RSSL_CONN_TYPE_SOCKET, 60, 20, 6144, 50, 50, 10, 0, RSSL_FALSE, 0, 0, 0, 0, 0, 0, RSSL_INIT_TCP_OPTS, 0, RSSL_INIT_WEBSOCKET_OPTS, RSSL_INIT_BIND_ENCRYPTION_OPTS, RSSL_FALSE }
 
 /**
  * @brief Clears RSSL Bind Options 
@@ -1058,6 +1065,8 @@ RTR_C_INLINE void rsslClearBindOpts(RsslBindOptions *opts)
 	opts->encryptionOpts.encryptionProtocolFlags = (RSSL_ENC_TLSV1_2 | RSSL_ENC_TLSV1_3);
 	opts->encryptionOpts.serverCert = NULL;
 	opts->encryptionOpts.serverPrivateKey = NULL;
+	opts->encryptionOpts.encryptedProtocol = RSSL_CONN_TYPE_INIT;
+	opts->enforceMatchingConnType = RSSL_FALSE;
 }
 
 /**

@@ -38,6 +38,8 @@ typedef struct {
 
 	RsslCompTypes		compressionType;	/* Type of the compression */
 	RsslUInt32			compressionLevel;	/* The compression level. Currently only zlib supports */
+	RsslBool			enforceMatchingConnType;	/* Encodes matching connection type between server and client. */
+	RsslConnectionTypes encryptedProtocolType; /* Encrypted protocol type */
 } TUServerConfig;
 
 void clearTUServerConfig(TUServerConfig* pServerConfig);

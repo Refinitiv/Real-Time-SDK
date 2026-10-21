@@ -4070,6 +4070,7 @@ ripcSessInit ipcProcessHdr(RsslSocketChannel *rsslSocketChannel, ripcSessInProg 
 	RsslUInt8			opCode = 0;
 	RsslInt32			totalMsgLength = 0;
 	RsslQueueLink		*pLink = 0;
+	RsslConnectionTypes requestConnectionType = RSSL_CONN_TYPE_INIT;
 
 	hdrStart = rsslSocketChannel->inputBuffer->buffer + rsslSocketChannel->inputBufCursor;
 
@@ -4099,6 +4100,93 @@ ripcSessInit ipcProcessHdr(RsslSocketChannel *rsslSocketChannel, ripcSessInProg 
 		ripcDumpInFuncImpl(__FUNCTION__, hdrStart,
 			(RsslUInt32)(rsslSocketChannel->inputBuffer->length - rsslSocketChannel->inputBufCursor), rsslSocketChannel->stream,
 			rsslSocketChannel->protocolType);
+	}
+
+	if (rsslSocketChannel->isConnectionReqVerified == RSSL_FALSE)
+	{
+		if ((hdrStart[0] == 'G') && (hdrStart[1] == 'E') && (hdrStart[2] == 'T'))
+		{
+			requestConnectionType = RSSL_CONN_TYPE_WEBSOCKET;
+		}
+		else if ((hdrStart[0] == 'P') && (hdrStart[1] == 'O') &&
+			(hdrStart[2] == 'S') && (hdrStart[3] == 'T'))
+		{
+			requestConnectionType = RSSL_CONN_TYPE_HTTP;
+		}
+
+		/* Enforce the matching connection types and encrypted protocols only when the RsslBindOptions::enforceMatchingConnType is set to RSSL_TRUE */
+		if (rsslSocketChannel->server->enforceMatchingConnType)
+		{
+			if (rsslSocketChannel->server->connType == RSSL_CONN_TYPE_ENCRYPTED)
+			{
+				if ((requestConnectionType == RSSL_CONN_TYPE_WEBSOCKET && rsslSocketChannel->server->encryptedConnectionProtocol != RSSL_CONN_TYPE_WEBSOCKET) ||
+					(requestConnectionType == RSSL_CONN_TYPE_HTTP && rsslSocketChannel->server->encryptedConnectionProtocol != RSSL_CONN_TYPE_HTTP))
+				{
+					_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+						"<%s:%d> Error: 1007 Client sent an invalid encrypted protocol type (%d); server is configured to accept only encrypted protocol type (%d)\n",
+						__FILE__, __LINE__, requestConnectionType, rsslSocketChannel->server->encryptedConnectionProtocol);
+
+					return(RIPC_CONN_ERROR);
+				}
+				else if (requestConnectionType == RSSL_CONN_TYPE_INIT)
+				{
+					if (rsslSocketChannel->server->encryptedConnectionProtocol == RSSL_CONN_TYPE_WEBSOCKET ||
+						rsslSocketChannel->server->encryptedConnectionProtocol == RSSL_CONN_TYPE_HTTP)
+					{
+						rsslSocketChannel->intState = RIPC_INT_ST_COMPLETE;
+						rsslSocketChannel->mountNak = 1;
+						ipcRejectSession(rsslSocketChannel, (RsslUInt16)rsslSocketChannel->mountNak, error);
+
+						_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+						snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+							"<%s:%d> Error: 1007 Client sent an invalid encrypted protocol type; server is configured to accept only encrypted protocol type (%d)\n",
+							__FILE__, __LINE__, rsslSocketChannel->server->encryptedConnectionProtocol);
+
+						return(RIPC_CONN_ERROR);
+					}
+				}
+			}
+			else
+			{
+				if ((requestConnectionType == RSSL_CONN_TYPE_WEBSOCKET && rsslSocketChannel->server->configuredConnType != RSSL_CONN_TYPE_WEBSOCKET) ||
+					(requestConnectionType == RSSL_CONN_TYPE_HTTP && rsslSocketChannel->server->configuredConnType != RSSL_CONN_TYPE_HTTP))
+				{
+					_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+						"<%s:%d> Error: 1007 Client sent an invalid connection type (%d); server is configured to accept only connection type (%d)\n",
+						__FILE__, __LINE__, requestConnectionType, rsslSocketChannel->server->configuredConnType);
+
+					return(RIPC_CONN_ERROR);
+				}
+				else if (requestConnectionType == RSSL_CONN_TYPE_INIT)
+				{
+					if (rsslSocketChannel->server->configuredConnType == RSSL_CONN_TYPE_WEBSOCKET || rsslSocketChannel->server->configuredConnType == RSSL_CONN_TYPE_HTTP)
+					{
+						rsslSocketChannel->intState = RIPC_INT_ST_COMPLETE;
+						rsslSocketChannel->mountNak = 1;
+						ipcRejectSession(rsslSocketChannel, (RsslUInt16)rsslSocketChannel->mountNak, error);
+
+						_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+						snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+							"<%s:%d> Error: 1007 Client sent an invalid connection type; server is configured to accept only connection type (%d)\n",
+							__FILE__, __LINE__, rsslSocketChannel->server->configuredConnType);
+
+						return(RIPC_CONN_ERROR);
+					}
+				}
+			}
+		}
+
+		/* Set the following parameter as the initial connection request is verified.
+	       This method is called again to handle RIPC handshake for websocket(RWF) and HTTP connection types.
+	    */
+		rsslSocketChannel->isConnectionReqVerified = RSSL_TRUE;
+
+		if (requestConnectionType == RSSL_CONN_TYPE_WEBSOCKET || requestConnectionType == RSSL_CONN_TYPE_HTTP)
+		{
+			goto HTTPMessageHandling;
+		}
 	}
 
 	_move_u16_swap(&length, hdrStart);
@@ -4951,6 +5039,11 @@ ripcSessInit ipcProcessHdr(RsslSocketChannel *rsslSocketChannel, ripcSessInProg 
 
 	default:
 	{
+		// Fall thourgh below to handle invalid connect version.
+	}
+
+HTTPMessageHandling:
+	{
 		/* this handles the first tunneling message and determines that the session
 		has HTTP headers on the data */
 		RsslUInt16 hdrLen;
@@ -4965,13 +5058,12 @@ ripcSessInit ipcProcessHdr(RsslSocketChannel *rsslSocketChannel, ripcSessInProg 
 		char outFlags = 0;
 		RsslInt32 ackLen;
 
-		if ((hdrStart[0] == 'G') && (hdrStart[1] == 'E') && (hdrStart[2] == 'T'))
+		if (requestConnectionType == RSSL_CONN_TYPE_WEBSOCKET)
 		{
 			/* Process the WS client handshake  */
 			return (rwsValidateWebSocketRequest(rsslSocketChannel, hdrStart, cc, error));
 		}
-		else if ((hdrStart[0] == 'P') && (hdrStart[1] == 'O') && 
-		(hdrStart[2] == 'S') && (hdrStart[3] == 'T'))
+		else if (requestConnectionType == RSSL_CONN_TYPE_HTTP)
 		{
 			/* this is the HTTP version of the request - strip off the HTTP header and then
 			parse the tunnel header */
@@ -7946,6 +8038,16 @@ RsslRet rsslSocketBind(rsslServerImpl* rsslSrvrImpl, RsslBindOptions *opts, Rssl
 	/* If the connType is encrypted, initialize openSSL and copy all of the configuration parameters */
 	if (connType == RSSL_CONN_TYPE_ENCRYPTED)
 	{
+		if (opts->enforceMatchingConnType &&
+			(opts->encryptionOpts.encryptedProtocol != RSSL_CONN_TYPE_SOCKET) &&
+			(opts->encryptionOpts.encryptedProtocol != RSSL_CONN_TYPE_HTTP) &&
+			(opts->encryptionOpts.encryptedProtocol != RSSL_CONN_TYPE_WEBSOCKET))
+		{
+			_rsslSetError(error, NULL, RSSL_RET_INVALID_ARGUMENT, 0);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error: 0006 Encrypted protocol type %d is not supported.\n", __FILE__, __LINE__, opts->encryptionOpts.encryptedProtocol);
+			return RSSL_RET_FAILURE;
+		}
+
 		if (openSSLInit == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -8068,6 +8170,9 @@ RsslRet rsslSocketBind(rsslServerImpl* rsslSrvrImpl, RsslBindOptions *opts, Rssl
 		return RSSL_RET_FAILURE;
 	}
 
+	/* Keeps the configure connection type to validate the client's connection type when the RsslBindOptions::enforceMatchingConnType is set to RSSL_TRUE */
+	rsslServerSocketChannel->configuredConnType = connType;
+
 	/* if WININET tunneling, change to socket here */
 	if (connType == RSSL_CONN_TYPE_HTTP || connType == RSSL_CONN_TYPE_WEBSOCKET)
 		connType = RSSL_CONN_TYPE_SOCKET;
@@ -8091,6 +8196,7 @@ RsslRet rsslSocketBind(rsslServerImpl* rsslSrvrImpl, RsslBindOptions *opts, Rssl
 	}
 
 	rsslServerSocketChannel->connType = connType;
+	rsslServerSocketChannel->enforceMatchingConnType = opts->enforceMatchingConnType;
 	
 	rsslSrvrImpl->serverSharedSocket = opts->serverSharedSocket;
 
@@ -8125,6 +8231,8 @@ RsslRet rsslSocketBind(rsslServerImpl* rsslSrvrImpl, RsslBindOptions *opts, Rssl
 				return RSSL_RET_FAILURE;
 			}
 		}
+
+		rsslServerSocketChannel->encryptedConnectionProtocol = opts->encryptionOpts.encryptedProtocol;
 	}
 
 	//set rsslServerSocketChannel->mutex when global lock and per-channel locks enabled
