@@ -89,8 +89,10 @@ PoolBuffer* bigBufferPoolGet(BigBufferPool *pBigBufferPool, RsslUInt32 size, Rss
 			pBuffer = createBigBuffer(poolSize, size, poolIndex);
 			if (pBuffer == NULL)
 			{
+				pBigBufferPool->_currentNumBuffers--;
 				rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, 
 					RSSL_RET_FAILURE, __FILE__, __LINE__, "Unable to allocate big buffer for tunnel stream.");
+				return NULL;
 			}
 		}
 	}
@@ -98,6 +100,7 @@ PoolBuffer* bigBufferPoolGet(BigBufferPool *pBigBufferPool, RsslUInt32 size, Rss
 	{
 		rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, 
 			RSSL_RET_FAILURE, __FILE__, __LINE__, "Max number of big buffers limit reached");
+		return NULL;
 	}
 
 	return &pBuffer->_poolBuffer;

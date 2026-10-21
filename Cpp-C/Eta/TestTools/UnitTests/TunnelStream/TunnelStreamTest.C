@@ -27,6 +27,8 @@ void tunnelStreamLongNameTest(bool enableWatchlist);
 void tunnelStreamMaxMsgSizeTest(bool enableWatchlist);
 void tunnelStreamBufferUsedTest(bool enableWatchlist);
 void tunnelStreamClientClosedTest();
+void tunnelStreamFragmentationTest(bool enableWatchlist, RsslUInt32 msgLength, RsslUInt8 containerType, bool consumerToProvider);
+
 
 int main(int argc, char *argv[])
 {
@@ -97,6 +99,60 @@ TEST(TunnelStream, tunnelStreamBufferUsedTest_Watchlist)
 TEST(TunnelStream, tunnelStreamClientClosedTest_NoWatchlist)
 {
 	tunnelStreamClientClosedTest();
+}
+
+/* Message slightly larger than maxFragmentSize -> 2 fragments. */
+TEST(TunnelStream, tunnelStreamFragmentationTest_TwoFragments_Opaque_ConsToProv_NoWatchlist)
+{
+	tunnelStreamFragmentationTest(false, 6001, RSSL_DT_OPAQUE, true);
+}
+
+TEST(TunnelStream, tunnelStreamFragmentationTest_TwoFragments_Opaque_ConsToProv_Watchlist)
+{
+	tunnelStreamFragmentationTest(true, 6001, RSSL_DT_OPAQUE, true);
+}
+
+TEST(TunnelStream, tunnelStreamFragmentationTest_TwoFragments_Opaque_ProvToCons_NoWatchlist)
+{
+	tunnelStreamFragmentationTest(false, 6001, RSSL_DT_OPAQUE, false);
+}
+
+/* Exact multiple of maxFragmentSize -> last fragment is full size. */
+TEST(TunnelStream, tunnelStreamFragmentationTest_ExactMultiple_Opaque_NoWatchlist)
+{
+	tunnelStreamFragmentationTest(false, 12000, RSSL_DT_OPAQUE, true);
+}
+
+/* Max message size -> several fragments. */
+TEST(TunnelStream, tunnelStreamFragmentationTest_MaxMsgSize_Opaque_NoWatchlist)
+{
+	tunnelStreamFragmentationTest(false, 30000, RSSL_DT_OPAQUE, true);
+}
+
+TEST(TunnelStream, tunnelStreamFragmentationTest_MaxMsgSize_Opaque_ProvToCons_Watchlist)
+{
+	tunnelStreamFragmentationTest(true, 30000, RSSL_DT_OPAQUE, false);
+}
+
+/* Re-assembled RsslMsg container (decoded by the receiver before delivery). */
+TEST(TunnelStream, tunnelStreamFragmentationTest_Msg_ConsToProv_NoWatchlist)
+{
+	tunnelStreamFragmentationTest(false, 15000, RSSL_DT_MSG, true);
+}
+
+TEST(TunnelStream, tunnelStreamFragmentationTest_Msg_ProvToCons_Watchlist)
+{
+	tunnelStreamFragmentationTest(true, 15000, RSSL_DT_MSG, false);
+}
+
+TEST(TunnelStream, tunnelStreamFragmentationTest_MaxMsgSize_Msg_ConsToProv_NoWatchlist)
+{
+	tunnelStreamFragmentationTest(false, 30000, RSSL_DT_MSG, true);
+}
+
+TEST(TunnelStream, tunnelStreamFragmentationTest_MaxMsgSize_Msg_ProvToCons_Watchlist)
+{
+	tunnelStreamFragmentationTest(true, 30000, RSSL_DT_MSG, false);
 }
 
 TEST(TunnelStream, tunnelStreamGetInfo_ErrorInfoArgTest)
@@ -342,6 +398,227 @@ void tunnelStreamMsgExchangeTest(bool authenticate, bool enableWatchlist)
 	delete pEvent;
 	consumerReactor.dispatch(0);
 		
+	TestReactorComponent::closeSession(&consumer, &provider);
+	consumerReactor.close();
+	providerReactor.close();
+}
+
+void tunnelStreamFragmentationTest(bool enableWatchlist, RsslUInt32 msgLength, RsslUInt8 containerType, bool consumerToProvider)
+{
+	/* Send a message larger than maxFragmentSize so that it is fragmented by the sender
+	 * and re-assembled by the receiver. Several messages are sent back-to-back to also
+	 * verify that message IDs and re-assembly state are handled independently. */
+	const RsslUInt32 MAX_MSG_SIZE = 30000;
+	const RsslUInt32 MAX_FRAG_SIZE = 6000;
+	const int MSG_COUNT = 3;
+
+	TestReactorEvent* pEvent;
+	RsslTunnelStreamMsgEvent* pTsMsgEvent;
+	RsslTunnelStream* pConsTunnelStream;
+	RsslTunnelStream* pProvTunnelStream;
+	RsslBuffer* pBuffer;
+	RsslTunnelStreamSubmitOptions tsSubmitOpts;
+	RsslTunnelStreamGetBufferOptions tsGetBufferOptions;
+	RsslErrorInfo errorInfo;
+	RsslTunnelStreamCloseOptions tsCloseOptions;
+
+	ASSERT_TRUE(msgLength > MAX_FRAG_SIZE);
+
+	TestReactor consumerReactor = TestReactor();
+	TestReactor providerReactor = TestReactor();
+
+	Consumer consumer = Consumer(&consumerReactor);
+	RsslReactorOMMConsumerRole* pConsumerRole = &consumer.reactorRole()->ommConsumerRole;
+	RsslRDMLoginRequest loginRequest;
+	rsslInitDefaultRDMLoginRequest(&loginRequest, 1);
+	RsslRDMDirectoryRequest directoryRequest;
+	rsslInitDefaultRDMDirectoryRequest(&directoryRequest, 2);
+	pConsumerRole->pLoginRequest = &loginRequest;
+	pConsumerRole->pDirectoryRequest = &directoryRequest;
+	pConsumerRole->base.channelEventCallback = consumer.channelEventCallback;
+	pConsumerRole->loginMsgCallback = consumer.loginMsgCallback;
+	pConsumerRole->directoryMsgCallback = consumer.directoryMsgCallback;
+	pConsumerRole->dictionaryMsgCallback = consumer.dictionaryMsgCallback;
+	pConsumerRole->base.defaultMsgCallback = consumer.defaultMsgCallback;
+	pConsumerRole->watchlistOptions.enableWatchlist = enableWatchlist;
+
+	TunnelStreamProvider provider = TunnelStreamProvider(&providerReactor);
+	TunnelStreamProvider::maxMsgSize(MAX_MSG_SIZE);
+	TunnelStreamProvider::maxFragmentSize(MAX_FRAG_SIZE);
+	RsslReactorOMMProviderRole* pProviderRole = &provider.reactorRole()->ommProviderRole;
+	pProviderRole->base.channelEventCallback = provider.channelEventCallback;
+	pProviderRole->loginMsgCallback = provider.loginMsgCallback;
+	pProviderRole->directoryMsgCallback = provider.directoryMsgCallback;
+	pProviderRole->dictionaryMsgCallback = provider.dictionaryMsgCallback;
+	pProviderRole->base.defaultMsgCallback = provider.defaultMsgCallback;
+	pProviderRole->tunnelStreamListenerCallback = provider.tunnelStreamListenerCallback;
+
+	ConsumerProviderSessionOptions opts = ConsumerProviderSessionOptions();
+	opts.setupDefaultLoginStream(true);
+	opts.setupDefaultDirectoryStream(true);
+	provider.bind(&opts);
+	TestReactor::openSession(&consumer, &provider, &opts);
+
+	RsslTunnelStreamOpenOptions tsOpenOpts;
+	rsslClearTunnelStreamOpenOptions(&tsOpenOpts);
+	char name[] = "Tunnel1";
+	tsOpenOpts.name = name;
+	tsOpenOpts.statusEventCallback = consumer.tunnelStreamStatusEventCallback;
+	tsOpenOpts.defaultMsgCallback = consumer.tunnelStreamDefaultMsgCallback;
+	tsOpenOpts.classOfService.dataIntegrity.type = RDM_COS_DI_RELIABLE;
+	tsOpenOpts.classOfService.flowControl.type = RDM_COS_FC_BIDIRECTIONAL;
+	tsOpenOpts.streamId = 5;
+	tsOpenOpts.serviceId = (RsslUInt16)defaultService()->serviceId;
+	tsOpenOpts.domainType = RSSL_DMT_SYSTEM;
+	tsOpenOpts.userSpecPtr = &consumer;
+
+	OpenedTunnelStreamInfo* pOpenedTsInfo = consumer.openTunnelStream(&provider, &tsOpenOpts);
+	ASSERT_TRUE(pOpenedTsInfo != NULL);
+	pConsTunnelStream = pOpenedTsInfo->consumerTunnelStream();
+	pProvTunnelStream = pOpenedTsInfo->providerTunnelStream();
+	delete pOpenedTsInfo;
+
+	ASSERT_EQ(MAX_MSG_SIZE, pConsTunnelStream->classOfService.common.maxMsgSize);
+	ASSERT_EQ(MAX_FRAG_SIZE, pConsTunnelStream->classOfService.common.maxFragmentSize);
+	ASSERT_EQ(MAX_MSG_SIZE, pProvTunnelStream->classOfService.common.maxMsgSize);
+	ASSERT_EQ(MAX_FRAG_SIZE, pProvTunnelStream->classOfService.common.maxFragmentSize);
+
+	RsslTunnelStream* pSendTunnelStream = consumerToProvider ? pConsTunnelStream : pProvTunnelStream;
+	TestReactor* pSendReactor = consumerToProvider ? &consumerReactor : &providerReactor;
+	TestReactor* pRecvReactor = consumerToProvider ? &providerReactor : &consumerReactor;
+
+	/* Payload with a position-dependent pattern so misordered/misplaced fragments are detected. */
+	char* payload = (char*)malloc(msgLength);
+	ASSERT_TRUE(payload != NULL);
+
+	for (int msgIndex = 0; msgIndex < MSG_COUNT; ++msgIndex)
+	{
+		RsslUInt32 ui;
+		RsslUInt32 expectedLength;
+
+		for (ui = 0; ui < msgLength; ++ui)
+			payload[ui] = (char)((ui * 31 + msgIndex * 7) & 0xFF);
+
+		rsslClearTunnelStreamGetBufferOptions(&tsGetBufferOptions);
+		tsGetBufferOptions.size = msgLength;
+		pBuffer = rsslTunnelStreamGetBuffer(pSendTunnelStream, &tsGetBufferOptions, &errorInfo);
+		ASSERT_TRUE(pBuffer != NULL) << errorInfo.rsslError.text;
+		ASSERT_EQ(msgLength, pBuffer->length);
+
+		rsslClearTunnelStreamSubmitOptions(&tsSubmitOpts);
+		tsSubmitOpts.containerType = containerType;
+
+		if (containerType == RSSL_DT_MSG)
+		{
+			/* Encode a GenericMsg carrying an opaque payload that fills most of the buffer. */
+			RsslGenericMsg genericMsg;
+			RsslEncodeIterator eIter;
+			RsslBuffer body;
+
+			rsslClearGenericMsg(&genericMsg);
+			genericMsg.msgBase.streamId = 10;
+			genericMsg.msgBase.domainType = RSSL_DMT_SYSTEM;
+			genericMsg.msgBase.containerType = RSSL_DT_OPAQUE;
+			body.data = payload;
+			body.length = msgLength - 64;
+			genericMsg.msgBase.encDataBody = body;
+
+			rsslClearEncodeIterator(&eIter);
+			rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+			ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, pBuffer));
+			ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeMsg(&eIter, (RsslMsg*)&genericMsg));
+			pBuffer->length = rsslGetEncodedBufferLength(&eIter);
+			ASSERT_TRUE(pBuffer->length > MAX_FRAG_SIZE);
+		}
+		else
+		{
+			memcpy(pBuffer->data, payload, msgLength);
+			pBuffer->length = msgLength;
+		}
+
+		expectedLength = pBuffer->length;
+
+		/* Keep an exact copy of what was sent, since the buffer is released by the submit. */
+		char* sent = (char*)malloc(expectedLength);
+		ASSERT_TRUE(sent != NULL);
+		memcpy(sent, pBuffer->data, expectedLength);
+
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamSubmit(pSendTunnelStream, pBuffer, &tsSubmitOpts, &errorInfo)) << errorInfo.rsslError.text;
+
+		/* Flow control only lets as many fragments out as fit in the send window (the remote recvWindow).
+		 * TestReactor::dispatch() only dispatches its own reactor, so alternate sender and receiver:
+		 * the sender transmits a window of fragments, the receiver acknowledges them, and the sender
+		 * then reads the ack and transmits the next window. */
+		{
+			RsslUInt32 numFragments = (expectedLength + MAX_FRAG_SIZE - 1) / MAX_FRAG_SIZE;
+			RsslInt64 sendWindowSize = pSendTunnelStream->classOfService.flowControl.sendWindowSize;
+			RsslUInt32 fragmentsPerWindow = (sendWindowSize > 0) ? (RsslUInt32)(sendWindowSize / MAX_FRAG_SIZE) : numFragments;
+			RsslUInt32 rounds;
+			RsslUInt32 round;
+
+			if (fragmentsPerWindow == 0)
+				fragmentsPerWindow = 1;
+			rounds = (numFragments + fragmentsPerWindow - 1) / fragmentsPerWindow;
+
+			for (round = 1; round < rounds; ++round)
+			{
+				pSendReactor->dispatch(0, 100);
+				/* Partial re-assembly: no message event is expected yet. */
+				pRecvReactor->dispatch(0, 100);
+			}
+
+			pSendReactor->dispatch(0, 100);
+		}
+
+		/* Receiver gets exactly one re-assembled message (no event per fragment). */
+		pRecvReactor->dispatch(1);
+		pEvent = pRecvReactor->pollEvent();
+		ASSERT_TRUE(pEvent != NULL);
+
+		ASSERT_EQ(TUNNEL_STREAM_MSG, pEvent->type());
+		pTsMsgEvent = (RsslTunnelStreamMsgEvent *)pEvent->reactorEvent();
+		ASSERT_EQ(containerType, pTsMsgEvent->containerType);
+		ASSERT_TRUE(pTsMsgEvent->pRsslBuffer != NULL);
+		ASSERT_EQ(expectedLength, pTsMsgEvent->pRsslBuffer->length);
+		ASSERT_EQ(0, memcmp(pTsMsgEvent->pRsslBuffer->data, sent, expectedLength));
+
+		if (containerType == RSSL_DT_MSG)
+		{
+			/* The re-assembled buffer must decode back into the original GenericMsg. */
+			RsslDecodeIterator dIter;
+			RsslMsg decodedMsg;
+
+			rsslClearDecodeIterator(&dIter);
+			rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+			rsslSetDecodeIteratorBuffer(&dIter, pTsMsgEvent->pRsslBuffer);
+			ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMsg(&dIter, &decodedMsg));
+			ASSERT_EQ(RSSL_MC_GENERIC, decodedMsg.msgBase.msgClass);
+			ASSERT_EQ(10, decodedMsg.msgBase.streamId);
+			ASSERT_EQ(RSSL_DT_OPAQUE, decodedMsg.msgBase.containerType);
+			ASSERT_EQ(msgLength - 64, decodedMsg.msgBase.encDataBody.length);
+			ASSERT_EQ(0, memcmp(decodedMsg.msgBase.encDataBody.data, payload, msgLength - 64));
+		}
+
+		delete pEvent;
+		free(sent);
+
+		/* Let acknowledgements flow back so the send window is freed for the next message. */
+		pRecvReactor->dispatch(0);
+		pSendReactor->dispatch(0);
+	}
+
+	free(payload);
+
+	/* Tunnel stream must still be healthy after re-assembly. */
+	ASSERT_EQ(RSSL_STREAM_OPEN, pConsTunnelStream->state.streamState);
+	ASSERT_EQ(RSSL_DATA_OK, pConsTunnelStream->state.dataState);
+	ASSERT_EQ(RSSL_STREAM_OPEN, pProvTunnelStream->state.streamState);
+	ASSERT_EQ(RSSL_DATA_OK, pProvTunnelStream->state.dataState);
+
+	rsslClearTunnelStreamCloseOptions(&tsCloseOptions);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorCloseTunnelStream(pProvTunnelStream, &tsCloseOptions, &errorInfo));
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorCloseTunnelStream(pConsTunnelStream, &tsCloseOptions, &errorInfo));
+
 	TestReactorComponent::closeSession(&consumer, &provider);
 	consumerReactor.close();
 	providerReactor.close();

@@ -3206,6 +3206,36 @@ static RsslRet _tunnelStreamCallStatusEventCallback(TunnelStreamImpl *pTunnelImp
 	return RSSL_RET_SUCCESS;
 }
 
+/* Delivers a fully re-assembled message to the application. */
+static RsslRet _tunnelStreamDeliverReassembledMsg(TunnelStreamImpl *pTunnelImpl, TunnelBufferImpl *pBigBuffer, RsslUInt32 totalMsgLength, RsslUInt8 containerType, RsslErrorInfo *pErrorInfo)
+{
+	RsslRet ret;
+
+	pBigBuffer->_poolBuffer.buffer.length = totalMsgLength;
+
+	if (containerType != RSSL_DT_MSG)
+		return tunnelStreamCallMsgCallback(pTunnelImpl, &pBigBuffer->_poolBuffer.buffer, NULL, containerType, pErrorInfo);
+	else
+	{
+		RsslDecodeIterator dIter;
+		RsslMsg msg;
+
+		rsslClearDecodeIterator(&dIter);
+		rsslSetDecodeIteratorRWFVersion(&dIter, pTunnelImpl->base.classOfService.common.protocolMajorVersion,
+				pTunnelImpl->base.classOfService.common.protocolMinorVersion);
+		rsslSetDecodeIteratorBuffer(&dIter, &pBigBuffer->_poolBuffer.buffer);
+
+		if ((ret = rsslDecodeMsg(&dIter, &msg)) != RSSL_RET_SUCCESS)
+		{
+			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, ret, 
+					__FILE__, __LINE__, "Failed to decode re-assembled message.");
+			return RSSL_RET_FAILURE;
+		}
+
+		return tunnelStreamCallMsgCallback(pTunnelImpl, &pBigBuffer->_poolBuffer.buffer, &msg, containerType, pErrorInfo);
+	}
+}
+
 static RsslRet _tunnelStreamHandleFragmentedMsg(TunnelStreamImpl *pTunnelImpl, TunnelStreamData *pDataMsg, RsslBuffer *pFragmentedData, RsslErrorInfo *pErrorInfo)
 {
 	RsslRet ret = RSSL_RET_SUCCESS;
@@ -3229,40 +3259,59 @@ static RsslRet _tunnelStreamHandleFragmentedMsg(TunnelStreamImpl *pTunnelImpl, T
 
 		// copy received buffer contents
 		pBigBuffer = pFragmentationProgress->pBigBuffer;
-		memcpy(&pBigBuffer->_poolBuffer.buffer.data[pFragmentationProgress->bytesAlreadyCopied], pFragmentedData->data, pFragmentedData->length);
+
+		/* Checks to ensure that the fragmented data length does not exceed the maximum negotiated fragmentation size. */
+		if (pFragmentedData->length > pTunnelImpl->base.classOfService.common.maxFragmentSize)
+		{
+			// remove from hash table
+			rsslHashTableRemoveLink(&pTunnelImpl->_fragmentationProgressHashTable, &pFragmentationProgress->fragmentationHashLink);
+
+			// remove from queue
+			rsslQueueRemoveLink(&pTunnelImpl->_fragmentationProgressQueue, &pFragmentationProgress->fragmentationQueueLink);
+
+			// free memory
+			bigBufferPoolRelease(&pTunnelImpl->_bigBufferPool, &pBigBuffer->_poolBuffer);
+			free(pFragmentationProgress);
+
+			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_FAILURE,
+				__FILE__, __LINE__, "Received fragmented message with fragmented data larger than the negotiated maximum fragment size.");
+
+			return RSSL_RET_FAILURE;
+		}
+
+		/* Checks to ensure that the big buffer has enough space to copy fragmented data into. */
+		if (pDataMsg->totalMsgLength == pFragmentationProgress->totalMsgLength
+			&& pFragmentedData->length <= (pFragmentationProgress->totalMsgLength - pFragmentationProgress->bytesAlreadyCopied))
+		{
+			memcpy(&pBigBuffer->_poolBuffer.buffer.data[pFragmentationProgress->bytesAlreadyCopied], pFragmentedData->data, pFragmentedData->length);
+		}
+		else
+		{
+			// remove from hash table
+			rsslHashTableRemoveLink(&pTunnelImpl->_fragmentationProgressHashTable, &pFragmentationProgress->fragmentationHashLink);
+
+			// remove from queue
+			rsslQueueRemoveLink(&pTunnelImpl->_fragmentationProgressQueue, &pFragmentationProgress->fragmentationQueueLink);
+
+			// free memory
+			bigBufferPoolRelease(&pTunnelImpl->_bigBufferPool, &pBigBuffer->_poolBuffer);
+			free(pFragmentationProgress);
+
+
+			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_FAILURE,
+				__FILE__, __LINE__, "Received fragmented message with fragmented data larger than the remaining space.");
+
+			return RSSL_RET_FAILURE;
+		}
 
 		// update fragmentation progress structure
 		pFragmentationProgress->bytesAlreadyCopied += pFragmentedData->length;
 
 		// if all bytes received, call back user with re-assembled buffer and clean up
-		if (pFragmentationProgress->bytesAlreadyCopied == pDataMsg->totalMsgLength)
+		if (pFragmentationProgress->bytesAlreadyCopied == pFragmentationProgress->totalMsgLength)
 		{
-			pBigBuffer->_poolBuffer.buffer.length = pDataMsg->totalMsgLength;
-
 			// call back user
-			if (pDataMsg->containerType != RSSL_DT_MSG)
-			{
-				ret = tunnelStreamCallMsgCallback(pTunnelImpl, &pBigBuffer->_poolBuffer.buffer, NULL, pDataMsg->containerType, pErrorInfo);
-			}
-			else
-			{
-				RsslDecodeIterator dIter;
-				RsslMsg msg;
-
-				rsslClearDecodeIterator(&dIter);
-				rsslSetDecodeIteratorRWFVersion(&dIter, pTunnelImpl->base.classOfService.common.protocolMajorVersion,
-						pTunnelImpl->base.classOfService.common.protocolMinorVersion);
-				rsslSetDecodeIteratorBuffer(&dIter, &pBigBuffer->_poolBuffer.buffer);
-
-				if ((ret = rsslDecodeMsg(&dIter, &msg)) != RSSL_RET_SUCCESS)
-				{
-					rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, ret, 
-							__FILE__, __LINE__, "Failed to decode re-assembled message.");
-					return RSSL_RET_FAILURE;
-				}
-
-				ret = tunnelStreamCallMsgCallback(pTunnelImpl, &pBigBuffer->_poolBuffer.buffer, &msg, pDataMsg->containerType, pErrorInfo);
-			}
+			ret = _tunnelStreamDeliverReassembledMsg(pTunnelImpl, pBigBuffer, pFragmentationProgress->totalMsgLength, pDataMsg->containerType, pErrorInfo);
 
 			// remove from hash table
 			rsslHashTableRemoveLink(&pTunnelImpl->_fragmentationProgressHashTable, &pFragmentationProgress->fragmentationHashLink);
@@ -3282,38 +3331,95 @@ static RsslRet _tunnelStreamHandleFragmentedMsg(TunnelStreamImpl *pTunnelImpl, T
 		{
 			pFragmentationProgress = RSSL_HASH_LINK_TO_OBJECT(TunnelStreamFragmentationProgress, fragmentationHashLink, pHashLink);
 
+			// unlink previous re-assembly so it can be safely reused or freed
+			rsslHashTableRemoveLink(&pTunnelImpl->_fragmentationProgressHashTable, &pFragmentationProgress->fragmentationHashLink);
+			rsslQueueRemoveLink(&pTunnelImpl->_fragmentationProgressQueue, &pFragmentationProgress->fragmentationQueueLink);
+
 			// release previous big buffer
 			bigBufferPoolRelease(&pTunnelImpl->_bigBufferPool, &pFragmentationProgress->pBigBuffer->_poolBuffer);
 
 			// reset progress
-			pFragmentationProgress->bytesAlreadyCopied = 0;
+			clearTunnelStreamFragmentationProgress(pFragmentationProgress);
 		}
 		else
 		{
 			// create new structure to track fragmentation progress
 			pFragmentationProgress = (TunnelStreamFragmentationProgress *)malloc(sizeof(TunnelStreamFragmentationProgress));
+
+			if (pFragmentationProgress == NULL)
+			{
+				rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__,
+					"Memory allocation failed.");
+				return RSSL_RET_FAILURE;
+			}
+
 			clearTunnelStreamFragmentationProgress(pFragmentationProgress);
+		}
+
+		/* Checks to ensure that the total message length is valid. */
+		if (pDataMsg->totalMsgLength == 0 || pDataMsg->totalMsgLength > pTunnelImpl->base.classOfService.common.maxMsgSize)
+		{
+			free(pFragmentationProgress);
+
+			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_FAILURE,
+				__FILE__, __LINE__, "Received fragmented message with invalid total message length.");
+			return RSSL_RET_FAILURE;
+		}
+
+		/* Checks to ensure that the fragmented data length does not exceed the maximum negotiated fragmentation size. */
+		if (pFragmentedData->length > pTunnelImpl->base.classOfService.common.maxFragmentSize)
+		{
+			free(pFragmentationProgress);
+
+			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_FAILURE,
+				__FILE__, __LINE__, "Received fragmented message with fragmented data larger than the negotiated maximum fragment size.");
+			return RSSL_RET_FAILURE;
+		}
+
+		/* Checks to ensure that the big buffer has enough space to copy fragmented data into. */
+		if (pFragmentedData->length > pDataMsg->totalMsgLength)
+		{
+			free(pFragmentationProgress);
+
+			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_FAILURE,
+				__FILE__, __LINE__, "Received fragmented message with fragmented data larger than total message length.");
+			return RSSL_RET_FAILURE;
 		}
 
 		// create big buffer
 		pBigBuffer = (TunnelBufferImpl *)bigBufferPoolGet(&pTunnelImpl->_bigBufferPool, pDataMsg->totalMsgLength, pErrorInfo);
 		if (pBigBuffer == NULL)
 		{
-			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_BUFFER_NO_BUFFERS, 
+			free(pFragmentationProgress);
+
+			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, 
 					__FILE__, __LINE__, "Unable to acquire a big buffer.");
-			return RSSL_RET_BUFFER_NO_BUFFERS;
+			return RSSL_RET_FAILURE; // Returns RSSL_RET_FAILURE instead of RSSL_RET_BUFFER_NO_BUFFERS to close the tunnel stream.
 		}
 
 		// copy received buffer contents
 		memcpy(pBigBuffer->_poolBuffer.buffer.data, pFragmentedData->data, pFragmentedData->length);
 
+		// if the first fragment holds the whole message, deliver it now instead of waiting for more fragments
+		if (pFragmentedData->length == pDataMsg->totalMsgLength)
+		{
+			ret = _tunnelStreamDeliverReassembledMsg(pTunnelImpl, pBigBuffer, pDataMsg->totalMsgLength, pDataMsg->containerType, pErrorInfo);
+
+			bigBufferPoolRelease(&pTunnelImpl->_bigBufferPool, &pBigBuffer->_poolBuffer);
+			free(pFragmentationProgress);
+			return ret;
+		}
+
 		// update fragmentation progress structure
 		pFragmentationProgress->pBigBuffer = pBigBuffer;
 		pFragmentationProgress->bytesAlreadyCopied = pFragmentedData->length;
+		pFragmentationProgress->totalMsgLength = pDataMsg->totalMsgLength;
+		pFragmentationProgress->messageId = pDataMsg->messageId;
+
 
 		// put fragmentation progress structure into hash table indexed by message id
 		rsslHashLinkInit(&pFragmentationProgress->fragmentationHashLink);
-		rsslHashTableInsertLink(&pTunnelImpl->_fragmentationProgressHashTable, &pFragmentationProgress->fragmentationHashLink, &pDataMsg->messageId, NULL);
+		rsslHashTableInsertLink(&pTunnelImpl->_fragmentationProgressHashTable, &pFragmentationProgress->fragmentationHashLink, &pFragmentationProgress->messageId, NULL);
 
 		// also insert into fragmentation queue
 		rsslQueueAddLinkToBack(&pTunnelImpl->_fragmentationProgressQueue, &pFragmentationProgress->fragmentationQueueLink);		

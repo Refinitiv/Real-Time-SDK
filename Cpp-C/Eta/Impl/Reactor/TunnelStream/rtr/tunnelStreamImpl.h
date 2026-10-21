@@ -346,6 +346,8 @@ typedef struct
 	RsslQueueLink		fragmentationQueueLink;	/* Link for _fragmentationProgressQueue. */
 	TunnelBufferImpl	*pBigBuffer;			/* Big buffer for re-assembling the fragmented message. */
 	RsslUInt32			bytesAlreadyCopied;		/* Number of bytes already copied. */
+	RsslUInt32			totalMsgLength;			/* Total message length from the first fragment (size of pBigBuffer). */
+	RsslUInt16			messageId;				/* Message id; used as the hash table key (must outlive the received message). */
 } TunnelStreamFragmentationProgress;
 
 RTR_C_INLINE void clearTunnelStreamFragmentationProgress(TunnelStreamFragmentationProgress *pFragmentationProgress)
