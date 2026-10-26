@@ -40,6 +40,11 @@ typedef struct {
 	RsslUInt32			compressionLevel;	/* The compression level. Currently only zlib supports */
 	RsslBool			enforceMatchingConnType;	/* Encodes matching connection type between server and client. */
 	RsslConnectionTypes encryptedProtocolType; /* Encrypted protocol type */
+	char*				componentVersion;   /* Specify a component version */
+	RsslUInt32			guaranteedOutputBuffers; /* Specify guaranteed output buffer. Defaults to 5000. */
+	RsslUInt32			maxOutputBuffers; /* Specify maximum output buffer. Defaults to 5000. */
+	RsslUserCookies     userCookies; /* Specifies cookies for the server side. */
+	RsslUInt64			wsMaxFragmentSize; /* Specifies the maximum websocket fragmentation size */
 } TUServerConfig;
 
 void clearTUServerConfig(TUServerConfig* pServerConfig);
@@ -54,6 +59,8 @@ void constructTUServerConfig(
 );
 
 RsslServer* bindRsslServer(TUServerConfig* pServerConfig);
+
+RsslServer* bindRsslServer(TUServerConfig* pServerConfig, RsslError* pError);
 
 bool checkCertificateFiles();
 bool checkClientCertificateFiles();
@@ -210,6 +217,7 @@ typedef struct {
 	RsslUInt32			encryptionProtocolFlags;
 	RsslConnectionTypes	encryptedProtocol;
 	char				openSSLCAStore[64];	/* CAStore location */
+	RsslUInt64			wsMaxFragmentSize; /* Specifies the maximum websocket fragmentation size */
 } TUClientConfig;
 
 void clearTUClientConfig(TUClientConfig* pTUClientConfig);

@@ -402,6 +402,10 @@ RTR_C_ALWAYS_INLINE rsslBufferImpl *_rsslNewBuffer(rsslChannelImpl *chnl)
 				printf("removing from freeBufferList\n");
 		}
 	}
+
+	if(buffer != NULL)
+		_rsslCleanBuffer(buffer);
+
 	if (multiThread == RSSL_LOCK_GLOBAL_AND_CHANNEL)
 	  (void) RSSL_MUTEX_UNLOCK(&chnl->chanMutex);
 

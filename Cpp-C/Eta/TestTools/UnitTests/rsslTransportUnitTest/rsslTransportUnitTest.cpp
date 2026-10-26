@@ -25,6 +25,7 @@
 #include <vector>
 #include <iterator>
 #include <string>
+#include <memory>
 
 #include "gtest/gtest.h"
 #include "rtr/rsslTransport.h"
@@ -438,13 +439,13 @@ public:
 				|| connectOpts.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
 			{
 				connectOpts.wsOpts.protocols = pClientConfig->wsProtocolList;
-
 				if (pClientConfig->wsQueryParams[0])
 				{
 					connectOpts.wsOpts.queryParams.data = pClientConfig->wsQueryParams;
 					// Does not include the NULL terminator in the length
 					connectOpts.wsOpts.queryParams.length = (RsslUInt32)strlen(pClientConfig->wsQueryParams);
 				}
+				connectOpts.wsOpts.maxMsgSize = pClientConfig->wsMaxFragmentSize;
 			}
 		}
 
@@ -2002,6 +2003,8 @@ public:
 		FILE* finp = fopen(fileName, "rb");
 		if (finp == NULL)
 		{
+			delete[] testBuffer;
+			testBuffer = NULL;
 			*bufferLength = 0U;
 			*numMessagesInBuffer = 0U;
 			if (errorText != NULL && szErrorText > 0)
@@ -2428,8 +2431,8 @@ public:
 		}
 
 		// Getter - returns a test buffer
-		AbstractTransportBuffer* pTransportBuffer = AbstractTransportBufferFactory::getAbstractTransportBuffer(configIndex);
-		if (pTransportBuffer == NULL)
+		std::unique_ptr<AbstractTransportBuffer> pTransportBuffer(AbstractTransportBufferFactory::getAbstractTransportBuffer(configIndex));
+		if (pTransportBuffer == nullptr)
 		{
 			failTest = true;
 			ASSERT_TRUE(false) << "Write failed. Absent getter of test buffer. configIndex=" << configIndex;
@@ -2560,8 +2563,6 @@ public:
 			if (writeCount % 10000 <= (int)numMessagesInBuffer)
 				resetDeadlockTimer();
 		}
-
-		delete pTransportBuffer;
 
 		return;
 	}
@@ -3088,20 +3089,18 @@ RsslServer* startupServer(RsslBool blocking)
 
 }
 
-/* This function starts up the RsslServer. */
-RsslServer* bindRsslServer(TUServerConfig* pServerConfig)
+RsslServer* bindRsslServer(TUServerConfig* pServerConfig, RsslError* pError)
 {
 	RsslServer* server;
-	RsslError err;
 	RsslBindOptions bindOpts;
 
 	rsslClearBindOpts(&bindOpts);
 
-	bindOpts.guaranteedOutputBuffers = 5000;
+	bindOpts.guaranteedOutputBuffers = pServerConfig->guaranteedOutputBuffers;
 
 	bindOpts.interfaceName = (char*)"localhost";
 
-	bindOpts.maxOutputBuffers = 5000;
+	bindOpts.maxOutputBuffers = pServerConfig->maxOutputBuffers;
 	bindOpts.serviceName = pServerConfig->portNo;
 
 	bindOpts.majorVersion = RSSL_RWF_MAJOR_VERSION;
@@ -3112,6 +3111,14 @@ RsslServer* bindRsslServer(TUServerConfig* pServerConfig)
 	bindOpts.sysRecvBufSize = 0;
 	bindOpts.maxFragmentSize = pServerConfig->maxFragmentSize;
 	bindOpts.wsOpts.protocols = pServerConfig->wsProtocolList;
+	bindOpts.wsOpts.maxMsgSize = pServerConfig->wsMaxFragmentSize;
+
+	/* Specify user cookies if any */
+
+	if (pServerConfig->userCookies.numberOfCookies != 0 && pServerConfig->userCookies.cookie != NULL)
+	{
+		bindOpts.wsOpts.cookies = pServerConfig->userCookies;
+	}
 
 	bindOpts.channelsBlocking = pServerConfig->blocking;
 	bindOpts.serverBlocking = pServerConfig->blocking;
@@ -3131,15 +3138,25 @@ RsslServer* bindRsslServer(TUServerConfig* pServerConfig)
 	bindOpts.compressionType = pServerConfig->compressionType;
 	bindOpts.compressionLevel = pServerConfig->compressionLevel;
 
-	server = rsslBind(&bindOpts, &err);
+	bindOpts.componentVersion = pServerConfig->componentVersion;
 
-	if ( server == NULL )
+	server = rsslBind(&bindOpts, pError);
+
+	if (server == NULL)
 	{
 		failTest = true;
-		std::cout << "Could not start rsslServer. Port: " << pServerConfig->portNo << std::endl << "Error text: " << err.text << std::endl;
+		std::cout << "Could not start rsslServer. Port: " << pServerConfig->portNo << std::endl << "Error text: " << pError->text << std::endl;
 	}
 
 	return server;
+}
+
+/* This function starts up the RsslServer. */
+RsslServer* bindRsslServer(TUServerConfig* pServerConfig)
+{
+	RsslError err;
+
+	return bindRsslServer(pServerConfig, &err);
 }
 
 void clearTUServerConfig(TUServerConfig* pServerConfig)
@@ -3159,6 +3176,11 @@ void clearTUServerConfig(TUServerConfig* pServerConfig)
 	pServerConfig->compressionLevel = 0U;
 	pServerConfig->enforceMatchingConnType = RSSL_FALSE;
 	pServerConfig->encryptedProtocolType = RSSL_CONN_TYPE_INIT;
+	pServerConfig->componentVersion = NULL;
+	pServerConfig->guaranteedOutputBuffers = 5000;
+	pServerConfig->maxOutputBuffers = 5000;
+	pServerConfig->userCookies = { (RsslBuffer*)NULL, 0 };
+	pServerConfig->wsMaxFragmentSize = RSSL_MAX_JSON_MSG_SIZE;
 }
 
 void clearTUClientConfig(TUClientConfig* pClientConfig)
@@ -3176,6 +3198,7 @@ void clearTUClientConfig(TUClientConfig* pClientConfig)
 	snprintf(pClientConfig->openSSLCAStore, sizeof(pClientConfig->openSSLCAStore), "%s", "");
 
 	pClientConfig->compressionType = RSSL_COMP_NONE;
+	pClientConfig->wsMaxFragmentSize = RSSL_MAX_JSON_MSG_SIZE;
 }
 
 void constructTUServerConfig(
@@ -3470,6 +3493,7 @@ protected:
 	virtual void TearDown()
 	{
 		RsslError err;
+		shutdownTest = true;
 		rsslCloseServer(server, &err);
 		rsslUninitialize();
 		server = NULL;
@@ -4811,6 +4835,7 @@ protected:
 	virtual void TearDown()
 	{
 		RsslError err;
+		shutdownTest = true;
 		rsslCloseServer(connectionA.pServer, &err);
 		rsslCloseServer(connectionB.pServer, &err);
 
@@ -5759,6 +5784,7 @@ protected:
 	virtual void TearDown()
 	{
 		RsslError err;
+		shutdownTest = true;
 		rsslCloseServer(connectionA.pServer, &err);
 
 		rsslUninitialize();
@@ -6843,13 +6869,29 @@ protected:
 
 	virtual void TearDown()
 	{
-		rsslCloseServer(server, &err);
+		shutdownTest = true;
+		closeServerChannel();
+		closeClientChannel();
+		if (server != NULL)
+			rsslCloseServer(server, &err);
 		rsslUninitialize();
 		server = NULL;
-		serverChannel = NULL;
-		clientChannel = NULL;
 		RSSL_MUTEX_DESTROY(&readLock);
 		resetDeadlockTimer();
+	}
+
+	void closeServerChannel()
+	{
+		if (serverChannel != NULL)
+			rsslCloseChannel(serverChannel, &err);
+		serverChannel = NULL;
+	}
+
+	void closeClientChannel()
+	{
+		if (clientChannel != NULL)
+			rsslCloseChannel(clientChannel, &err);
+		clientChannel = NULL;
 	}
 
 	void startupServerAndConections(RsslBool blocking)
@@ -6899,6 +6941,8 @@ TEST_F(AllLockTests, NonBlockingTwoWayClientServer)
 	int readCount;
 
 	startupServerAndConections(RSSL_FALSE);
+	if (HasFatalFailure())
+		return;
 
 	serverReadOpts.pThreadId = &serverReadThread;
 	serverReadOpts.pChnl = serverChannel;
@@ -6927,7 +6971,7 @@ TEST_F(AllLockTests, NonBlockingTwoWayClientServer)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < (MAX_MSG_WRITE_COUNT * 2) && !failTest);
 	
-	ASSERT_FALSE(failTest) << "Test Failed!";
+	EXPECT_FALSE(failTest) << "Test Failed!";
 	
 	shutdownTest = true;
 
@@ -6936,8 +6980,8 @@ TEST_F(AllLockTests, NonBlockingTwoWayClientServer)
 	RSSL_THREAD_JOIN(clientReadThread);
 	RSSL_THREAD_JOIN(serverReadThread);
 
-	rsslCloseChannel(serverChannel, &err);
-	rsslCloseChannel(clientChannel, &err);
+	closeServerChannel();
+	closeClientChannel();
 
 }
 
@@ -6955,6 +6999,8 @@ TEST_F(AllLockTests, NonBlockingTwoWayClientServerPing)
 	int readCount;
 
 	startupServerAndConections(RSSL_FALSE);
+	if (HasFatalFailure())
+		return;
 
 	serverReadOpts.pThreadId = &serverReadThread;
 	serverReadOpts.pChnl = serverChannel;
@@ -6989,7 +7035,7 @@ TEST_F(AllLockTests, NonBlockingTwoWayClientServerPing)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < (MAX_MSG_WRITE_COUNT * 2) && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test Failed!";
+	EXPECT_FALSE(failTest) << "Test Failed!";
 
 	shutdownTest = true;
 
@@ -7000,8 +7046,8 @@ TEST_F(AllLockTests, NonBlockingTwoWayClientServerPing)
 	RSSL_THREAD_JOIN(clientReadThread);
 	RSSL_THREAD_JOIN(serverReadThread);
 
-	rsslCloseChannel(serverChannel, &err);
-	rsslCloseChannel(clientChannel, &err);
+	closeServerChannel();
+	closeClientChannel();
 
 }
 
@@ -7016,6 +7062,8 @@ TEST_F(AllLockTests, NonBlockingClientTwoWriterServerTwoReader)
 	int readCount;
 
 	startupServerAndConections(RSSL_FALSE);
+	if (HasFatalFailure())
+		return;
 
 	serverReadOpts1.pThreadId = &serverReadThread1;
 	serverReadOpts1.pChnl = serverChannel;
@@ -7045,19 +7093,19 @@ TEST_F(AllLockTests, NonBlockingClientTwoWriterServerTwoReader)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < (MAX_MSG_WRITE_COUNT * 2) && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 	
 	shutdownTest = true;
 
 	RSSL_THREAD_JOIN(clientWriteThread1);
 	RSSL_THREAD_JOIN(clientWriteThread2);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 	
 	RSSL_THREAD_JOIN(serverReadThread1);
 	RSSL_THREAD_JOIN(serverReadThread2);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 }
 
@@ -7073,6 +7121,8 @@ TEST_F(AllLockTests, NonBlockingClientTwoReaderServerTwoWriter)
 	int readCount;
 
 	startupServerAndConections(RSSL_FALSE);
+	if (HasFatalFailure())
+		return;
 
 	serverWriteOpts1.pThreadId = &serverWriteThread1;
 	serverWriteOpts1.pChnl = serverChannel;
@@ -7102,18 +7152,18 @@ TEST_F(AllLockTests, NonBlockingClientTwoReaderServerTwoWriter)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < (MAX_MSG_WRITE_COUNT * 2) && !failTest);
 	
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 	
 	shutdownTest = true;
 	
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 	
 	RSSL_THREAD_JOIN(serverWriteThread1);
 	RSSL_THREAD_JOIN(serverWriteThread2);
 	RSSL_THREAD_JOIN(clientReadThread1);
 	RSSL_THREAD_JOIN(clientReadThread2);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 }
 
 /*  Test runs two writer threads on the server, and two reader threads on the client, and 
@@ -7128,6 +7178,8 @@ TEST_F(AllLockTests, NonBlockingClientTwoWriterServerTwoReaderPing)
 	int readCount;
 
 	startupServerAndConections(RSSL_FALSE);
+	if (HasFatalFailure())
+		return;
 
 	serverReadOpts1.pThreadId = &serverReadThread1;
 	serverReadOpts1.pChnl = serverChannel;
@@ -7160,7 +7212,7 @@ TEST_F(AllLockTests, NonBlockingClientTwoWriterServerTwoReaderPing)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < (MAX_MSG_WRITE_COUNT * 2) && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 
@@ -7168,12 +7220,12 @@ TEST_F(AllLockTests, NonBlockingClientTwoWriterServerTwoReaderPing)
 	RSSL_THREAD_JOIN(clientWriteThread2);
 	RSSL_THREAD_JOIN(clientPingThread);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 
 	RSSL_THREAD_JOIN(serverReadThread1);
 	RSSL_THREAD_JOIN(serverReadThread2);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 }
 
@@ -7190,6 +7242,8 @@ TEST_F(AllLockTests, NonBlockingClientTwoReaderServerTwoWriterPing)
 	int readCount;
 
 	startupServerAndConections(RSSL_FALSE);
+	if (HasFatalFailure())
+		return;
 
 	serverWriteOpts1.pThreadId = &serverWriteThread1;
 	serverWriteOpts1.pChnl = serverChannel;
@@ -7222,11 +7276,11 @@ TEST_F(AllLockTests, NonBlockingClientTwoReaderServerTwoWriterPing)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < (MAX_MSG_WRITE_COUNT * 2) && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 	RSSL_THREAD_JOIN(serverWriteThread1);
 	RSSL_THREAD_JOIN(serverWriteThread2);
@@ -7234,7 +7288,7 @@ TEST_F(AllLockTests, NonBlockingClientTwoReaderServerTwoWriterPing)
 	RSSL_THREAD_JOIN(clientReadThread1);
 	RSSL_THREAD_JOIN(clientReadThread2);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 }
 
 /*  Multiple reader client threads from a single writer server. Once the writer threads 
@@ -7249,6 +7303,8 @@ TEST_F(AllLockTests, NonBlockingClientTwoReaderServerWriter)
 	int readCount;
 
 	startupServerAndConections(RSSL_FALSE);
+	if (HasFatalFailure())
+		return;
 
 	serverWriteOpts.pThreadId = &serverWriteThread;
 	serverWriteOpts.pChnl = serverChannel;
@@ -7275,18 +7331,18 @@ TEST_F(AllLockTests, NonBlockingClientTwoReaderServerWriter)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < MAX_MSG_WRITE_COUNT && !failTest);
 	
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 	
 	shutdownTest = true;
 
 	RSSL_THREAD_JOIN(serverWriteThread);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 	RSSL_THREAD_JOIN(clientReadThread1);
 	RSSL_THREAD_JOIN(clientReadThread2);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 }
 
 /* Multiple reader server threads from a single writer client. Once the writer threads 
@@ -7301,6 +7357,8 @@ TEST_F(AllLockTests, NonBlockingClientWriterServerTwoReader)
 	int readCount;
 
 	startupServerAndConections(RSSL_FALSE);
+	if (HasFatalFailure())
+		return;
 
 	clientWriteOpts.pThreadId = &clientWriteThread;
 	clientWriteOpts.pChnl = clientChannel;
@@ -7328,18 +7386,18 @@ TEST_F(AllLockTests, NonBlockingClientWriterServerTwoReader)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < MAX_MSG_WRITE_COUNT && !failTest);
 	
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 	
 	shutdownTest = true;
 	
 	RSSL_THREAD_JOIN(clientWriteThread);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 	
 	RSSL_THREAD_JOIN(serverReadThread1);
 	RSSL_THREAD_JOIN(serverReadThread2);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 }
 
@@ -7356,6 +7414,8 @@ TEST_F(AllLockTests, NonBlockingClientTwoReaderServerWriterPing)
 	int readCount;
 
 	startupServerAndConections(RSSL_FALSE);
+	if (HasFatalFailure())
+		return;
 
 	serverWriteOpts.pThreadId = &serverWriteThread;
 	serverWriteOpts.pChnl = serverChannel;
@@ -7385,19 +7445,19 @@ TEST_F(AllLockTests, NonBlockingClientTwoReaderServerWriterPing)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < MAX_MSG_WRITE_COUNT && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 
 	RSSL_THREAD_JOIN(serverWriteThread);
 	RSSL_THREAD_JOIN(serverPingThread);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 	RSSL_THREAD_JOIN(clientReadThread1);
 	RSSL_THREAD_JOIN(clientReadThread2);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 }
 
 /*  Multiple reader server threads from a single writer client, and with a pinging thread.
@@ -7414,6 +7474,8 @@ TEST_F(AllLockTests, NonBlockingClientWriterServerTwoReaderPing)
 	int readCount;
 
 	startupServerAndConections(RSSL_FALSE);
+	if (HasFatalFailure())
+		return;
 
 	clientWriteOpts.pThreadId = &clientWriteThread;
 	clientWriteOpts.pChnl = clientChannel;
@@ -7444,19 +7506,19 @@ TEST_F(AllLockTests, NonBlockingClientWriterServerTwoReaderPing)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < MAX_MSG_WRITE_COUNT && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 
 	RSSL_THREAD_JOIN(clientWriteThread);
 	RSSL_THREAD_JOIN(clientPingThread);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 
 	RSSL_THREAD_JOIN(serverReadThread1);
 	RSSL_THREAD_JOIN(serverReadThread2);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 }
 
@@ -7473,6 +7535,8 @@ TEST_F(AllLockTests, BlockingClientTwoWriterServerTwoReader)
 	int readCount;
 
 	startupServerAndConections(RSSL_TRUE);
+	if (HasFatalFailure())
+		return;
 
 	serverReadOpts1.pThreadId = &serverReadThread1;
 	serverReadOpts1.pChnl = serverChannel;
@@ -7502,19 +7566,19 @@ TEST_F(AllLockTests, BlockingClientTwoWriterServerTwoReader)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < (MAX_MSG_WRITE_COUNT * 2) && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 
 	RSSL_THREAD_JOIN(clientWriteThread1);
 	RSSL_THREAD_JOIN(clientWriteThread2);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 	
 	RSSL_THREAD_JOIN(serverReadThread1);
 	RSSL_THREAD_JOIN(serverReadThread2);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 }
 
 /*	Test kicks off two writer threads on the client and two reader threads on the server. Once
@@ -7529,6 +7593,8 @@ TEST_F(AllLockTests, BlockingClientTwoReaderServerTwoWriter)
 	int readCount;
 
 	startupServerAndConections(RSSL_TRUE);
+	if (HasFatalFailure())
+		return;
 
 	serverWriteOpts1.pThreadId = &serverWriteThread1;
 	serverWriteOpts1.pChnl = serverChannel;
@@ -7558,19 +7624,19 @@ TEST_F(AllLockTests, BlockingClientTwoReaderServerTwoWriter)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < (MAX_MSG_WRITE_COUNT * 2) && !failTest);
 	
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 	
 	RSSL_THREAD_JOIN(serverWriteThread1);
 	RSSL_THREAD_JOIN(serverWriteThread2);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 	
 	RSSL_THREAD_JOIN(clientReadThread1);
 	RSSL_THREAD_JOIN(clientReadThread2);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 }
 
 /*  Test runs two writer threads on the server, and two reader threads on the client, and
@@ -7585,6 +7651,8 @@ TEST_F(AllLockTests, BlockingClientTwoWriterServerTwoReaderPing)
 	int readCount;
 
 	startupServerAndConections(RSSL_TRUE);
+	if (HasFatalFailure())
+		return;
 
 	serverReadOpts1.pThreadId = &serverReadThread1;
 	serverReadOpts1.pChnl = serverChannel;
@@ -7617,7 +7685,7 @@ TEST_F(AllLockTests, BlockingClientTwoWriterServerTwoReaderPing)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < (MAX_MSG_WRITE_COUNT * 2) && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 
@@ -7625,12 +7693,12 @@ TEST_F(AllLockTests, BlockingClientTwoWriterServerTwoReaderPing)
 	RSSL_THREAD_JOIN(clientWriteThread2);
 	RSSL_THREAD_JOIN(clientPingThread);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 
 	RSSL_THREAD_JOIN(serverReadThread1);
 	RSSL_THREAD_JOIN(serverReadThread2);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 }
 
@@ -7647,6 +7715,8 @@ TEST_F(AllLockTests, BlockingClientTwoReaderServerTwoWriterPing)
 	int readCount;
 
 	startupServerAndConections(RSSL_TRUE);
+	if (HasFatalFailure())
+		return;
 
 	serverWriteOpts1.pThreadId = &serverWriteThread1;
 	serverWriteOpts1.pChnl = serverChannel;
@@ -7679,11 +7749,11 @@ TEST_F(AllLockTests, BlockingClientTwoReaderServerTwoWriterPing)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < (MAX_MSG_WRITE_COUNT * 2) && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 	RSSL_THREAD_JOIN(serverWriteThread1);
 	RSSL_THREAD_JOIN(serverWriteThread2);
@@ -7691,7 +7761,7 @@ TEST_F(AllLockTests, BlockingClientTwoReaderServerTwoWriterPing)
 	RSSL_THREAD_JOIN(clientReadThread1);
 	RSSL_THREAD_JOIN(clientReadThread2);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 }
 
 /*  Multiple reader client threads from a single writer server. Once the writer threads
@@ -7706,6 +7776,8 @@ TEST_F(AllLockTests, BlockingClientTwoReaderServerWriter)
 	int readCount;
 
 	startupServerAndConections(RSSL_TRUE);
+	if (HasFatalFailure())
+		return;
 
 	serverWriteOpts.pThreadId = &serverWriteThread;
 	serverWriteOpts.pChnl = serverChannel;
@@ -7732,18 +7804,18 @@ TEST_F(AllLockTests, BlockingClientTwoReaderServerWriter)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < MAX_MSG_WRITE_COUNT && !failTest);
 	
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 
 	RSSL_THREAD_JOIN(serverWriteThread);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 	RSSL_THREAD_JOIN(clientReadThread1);
 	RSSL_THREAD_JOIN(clientReadThread2);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 }
 
 /*  Multiple reader server threads from a single writer client. Once the writer threads
@@ -7758,6 +7830,8 @@ TEST_F(AllLockTests, BlockingClientWriterServerTwoReader)
 	int readCount;
 
 	startupServerAndConections(RSSL_TRUE);
+	if (HasFatalFailure())
+		return;
 
 	clientWriteOpts.pThreadId = &clientWriteThread;
 	clientWriteOpts.pChnl = clientChannel;
@@ -7784,18 +7858,18 @@ TEST_F(AllLockTests, BlockingClientWriterServerTwoReader)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < MAX_MSG_WRITE_COUNT && !failTest);
 	
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 	
 	shutdownTest = true;
 
 	RSSL_THREAD_JOIN(clientWriteThread);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 
 	RSSL_THREAD_JOIN(serverReadThread1);
 	RSSL_THREAD_JOIN(serverReadThread2);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 }
 
 /*  Multiple reader client threads from a single writer server, and with a pinging thread.
@@ -7811,6 +7885,8 @@ TEST_F(AllLockTests, BlockingClientTwoReaderServerWriterPing)
 	int readCount;
 
 	startupServerAndConections(RSSL_TRUE);
+	if (HasFatalFailure())
+		return;
 
 	serverWriteOpts.pThreadId = &serverWriteThread;
 	serverWriteOpts.pChnl = serverChannel;
@@ -7840,19 +7916,19 @@ TEST_F(AllLockTests, BlockingClientTwoReaderServerWriterPing)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < MAX_MSG_WRITE_COUNT && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 
 	RSSL_THREAD_JOIN(serverWriteThread);
 	RSSL_THREAD_JOIN(serverPingThread);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 	RSSL_THREAD_JOIN(clientReadThread1);
 	RSSL_THREAD_JOIN(clientReadThread2);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 }
 
 /*  Multiple reader server threads from a single writer client, and with a pinging thread.
@@ -7869,6 +7945,8 @@ TEST_F(AllLockTests, BlockingClientWriterServerTwoReaderPing)
 	int readCount;
 
 	startupServerAndConections(RSSL_TRUE);
+	if (HasFatalFailure())
+		return;
 
 	clientWriteOpts.pThreadId = &clientWriteThread;
 	clientWriteOpts.pChnl = clientChannel;
@@ -7899,19 +7977,19 @@ TEST_F(AllLockTests, BlockingClientWriterServerTwoReaderPing)
 		RSSL_MUTEX_UNLOCK(&readLock);
 	} while (readCount < MAX_MSG_WRITE_COUNT && !failTest);
 
-	ASSERT_FALSE(failTest) << "Test failed.";
+	EXPECT_FALSE(failTest) << "Test failed.";
 
 	shutdownTest = true;
 
 	RSSL_THREAD_JOIN(clientWriteThread);
 	RSSL_THREAD_JOIN(clientPingThread);
 
-	rsslCloseChannel(clientChannel, &err);
+	closeClientChannel();
 
 	RSSL_THREAD_JOIN(serverReadThread1);
 	RSSL_THREAD_JOIN(serverReadThread2);
 
-	rsslCloseChannel(serverChannel, &err);
+	closeServerChannel();
 
 }
 
@@ -7931,6 +8009,7 @@ protected:
 
 	virtual void SetUp()
 	{
+		server = NULL;
 		writeMsgs = 1;
 		threadsCreated = false;
 		shutdownTest = false;
@@ -7956,6 +8035,11 @@ protected:
 		} 
 		rsslUninitialize();
 		server = NULL;
+
+		for (int i = 0; i < MAX_THREADS; ++i)
+		{
+			RSSL_MUTEX_DESTROY(&readLock[i]);
+		}
 		resetDeadlockTimer();
 	}
 };
@@ -8617,7 +8701,7 @@ protected:
 		pServer = rsslBind(&bindOpts, &err);
 
 		ASSERT_NE(pServer, static_cast<RsslServer*>(NULL)) << "Server creation failed! " << err.text;
-		ASSERT_NE(pServer->socketId, 0) << "The server socket should be not Null";
+		ASSERT_NE(pServer->socketId, RIPC_INVALID_SOCKET) << "The server socket should be valid";
 	}
 
 	void testSocketOpt(int optname, bool isExpectedResultTrue, const char* sockOptName)
@@ -8792,6 +8876,7 @@ protected:
 
 		pServer = NULL;
 		pServerChannel = NULL;
+		clientSocket = RIPC_INVALID_SOCKET;
 
 		rsslInitialize(RSSL_LOCK_GLOBAL, &err);
 
@@ -8808,7 +8893,7 @@ protected:
 		pServer = rsslBind(&bindOpts, &err);
 
 		ASSERT_NE(pServer, static_cast<RsslServer*>(NULL)) << "Server creation failed! " << err.text;
-		ASSERT_NE(pServer->socketId, 0) << "The server socket should be not Null";
+		ASSERT_NE(pServer->socketId, RIPC_INVALID_SOCKET) << "The server socket should be valid";
 	}
 
 	virtual void TearDown()
@@ -8821,6 +8906,11 @@ protected:
 		if (pServer != NULL)
 		{
 			rsslCloseServer(pServer, &err);
+		}
+		if (clientSocket != RIPC_INVALID_SOCKET)
+		{
+			sock_close(clientSocket);
+			clientSocket = RIPC_INVALID_SOCKET;
 		}
 
 		rsslUninitialize();
@@ -9784,6 +9874,11 @@ protected:
 		int					sockRet;
 		int					flag = 1;
 
+		server = RIPC_INVALID_SOCKET;
+		serverSocket = RIPC_INVALID_SOCKET;
+		pClientChannel = NULL;
+
+
 		rsslInitialize(RSSL_LOCK_GLOBAL, &error);
 
 		selectTime.tv_sec = 0L;
@@ -9817,11 +9912,16 @@ protected:
 			rsslCloseChannel(pClientChannel, &err);
 		}
 
+		pClientChannel = NULL;
+
 		if (server != RIPC_INVALID_SOCKET)
 			sock_close(server);
+		server = RIPC_INVALID_SOCKET;
 
 		if (serverSocket != RIPC_INVALID_SOCKET)
 			sock_close(serverSocket);
+		serverSocket = RIPC_INVALID_SOCKET;
+
 
 		rsslUninitialize();
 		resetDeadlockTimer();
@@ -10524,6 +10624,9 @@ protected:
 	virtual void SetUp()
 	{
 		RsslError err;
+		pClientChannel = NULL;
+		pServerChannel = NULL;
+		pServer = NULL;
 		rsslInitialize(RSSL_LOCK_GLOBAL_AND_CHANNEL, &err);
 	}
 
@@ -10544,6 +10647,9 @@ protected:
 		{
 			rsslCloseServer(pServer, &err);
 		}
+		pClientChannel = NULL;
+		pServerChannel = NULL;
+		pServer = NULL;
 
 		rsslUninitialize();
 		resetDeadlockTimer();

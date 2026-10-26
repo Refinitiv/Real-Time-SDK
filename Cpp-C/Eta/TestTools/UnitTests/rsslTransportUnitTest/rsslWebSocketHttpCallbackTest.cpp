@@ -95,8 +95,8 @@ static bool setupJsonV2ChannelPair(
     bindOpts.minorVersion             = RSSL_RWF_MINOR_VERSION;
     bindOpts.channelsBlocking         = RSSL_FALSE;
     bindOpts.serverBlocking           = RSSL_FALSE;
-    bindOpts.guaranteedOutputBuffers  = 5000;
-    bindOpts.maxOutputBuffers         = 5000;
+    bindOpts.guaranteedOutputBuffers  = 100;
+    bindOpts.maxOutputBuffers         = 100;
 
     if(serverCookies)
         bindOpts.wsOpts.cookies = *serverCookies;
@@ -122,7 +122,7 @@ static bool setupJsonV2ChannelPair(
     copts.minorVersion                       = RSSL_RWF_MINOR_VERSION;
     copts.tcp_nodelay                        = RSSL_TRUE;
     copts.blocking                           = RSSL_FALSE;
-    copts.guaranteedOutputBuffers            = 500;
+    copts.guaranteedOutputBuffers            = 100;
     copts.userSpecPtr                        = pClientUserSpec;
 
     if(clientCookies)
@@ -228,7 +228,7 @@ static bool setupJsonV2ChannelPair(
 }
 
 /* -----------------------------------------------------------------------
- * Base test fixture - RSSL_LOCK_GLOBAL, rssl.json.v2 WebSocket channel.
+ * Base test fixture – RSSL_LOCK_GLOBAL, rssl.json.v2 WebSocket channel.
  * --------------------------------------------------------------------- */
 class RsslWebSocketHttpCallbackTests : public ::testing::Test
 {
@@ -586,11 +586,11 @@ TEST_F(RsslWebSocketHttpCallbackTests, HttpCallback_with_client_request_memoryal
     memset(rsslError.text, 0, MAX_RSSL_ERROR_TEXT);
 
     const char* text = "Failed to allocate memory for HTTP headers";
-    memcpy(rsslError.text, text, strlen(text));
+    strncpy(rsslError.text, text, strlen(text) + 1);
 
     RsslWebSocketHttpCallbackTests::pHttpCallbackError = &rsslError;
 
-    g_customMallocAllocationFailedCount = 27;
+    g_customMallocAllocationFailedCount = 34;
 
     /* Expect the setupChannelPair() method to return FALSE from the memory allocation failure.*/
     ASSERT_FALSE(setupChannelPair("16202", NULL, NULL,
@@ -617,11 +617,11 @@ TEST_F(RsslWebSocketHttpCallbackTests, HttpCallback_with_server_response_memorya
     memset(rsslError.text, 0, MAX_RSSL_ERROR_TEXT);
 
     const char* text = "Failed to allocate memory for HTTP headers";
-    memcpy(rsslError.text, text, strlen(text));
+    strncpy(rsslError.text, text, strlen(text) + 1);
 
     RsslWebSocketHttpCallbackTests::pHttpCallbackError = &rsslError;
 
-    g_customMallocAllocationFailedCount = 35;
+    g_customMallocAllocationFailedCount = 146;
 
     /* Expect the setupChannelPair() method to return FALSE from the memory allocation failure.*/
     ASSERT_FALSE(setupChannelPair("16203", NULL, NULL, NULL,

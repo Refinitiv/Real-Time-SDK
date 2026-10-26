@@ -42,8 +42,11 @@ RTR_C_ALWAYS_INLINE void* _rsslReallocDefault(char *buf, size_t origSize, size_t
 	void *newBuf=malloc(newSize);
 	if (newBuf)
 	{
-		memcpy(newBuf, buf, origSize);
-		free(buf);
+		if (buf)
+		{
+			memcpy(newBuf, buf, origSize);
+			free(buf);
+		}
 	}
 	return (newBuf);
 }

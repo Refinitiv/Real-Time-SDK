@@ -309,7 +309,8 @@ static bool setupActiveChannelPairEx(
     serverConfig.connType         = serverConnType;
     serverConfig.compressionType  = compressType;
     serverConfig.compressionLevel = compressLevel;
-    strncpy(serverConfig.portNo, port, sizeof(serverConfig.portNo));
+    strncpy(serverConfig.portNo, port, sizeof(serverConfig.portNo) - 1);
+    serverConfig.portNo[sizeof(serverConfig.portNo) - 1] = '\0';
     snprintf(serverConfig.wsProtocolList, sizeof(serverConfig.wsProtocolList),
              "rssl.json.v2, rssl.rwf, tr_json2");
 
@@ -332,7 +333,8 @@ static bool setupActiveChannelPairEx(
     clientConfig.blocking        = rsslBlocking;
     clientConfig.connType        = clientConnType;
     clientConfig.compressionType = compressType;
-    strncpy(clientConfig.portNo, port, sizeof(clientConfig.portNo));
+    strncpy(clientConfig.portNo, port, sizeof(clientConfig.portNo) - 1);
+    clientConfig.portNo[sizeof(clientConfig.portNo) - 1] = '\0';
 
     if (clientConnType == RSSL_CONN_TYPE_ENCRYPTED)
     {

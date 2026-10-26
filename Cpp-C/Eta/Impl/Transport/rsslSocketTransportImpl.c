@@ -3916,7 +3916,7 @@ static RsslRet ipcGetSocketRow(RsslSocketChannel *rsslSocketChannel, RsslError *
 
 	len = (int)sizeof(CSADDR_INFO)+128;
 
-	chnlInfo = malloc(len+128);
+	chnlInfo = _rsslMalloc(len+128);
 	if (chnlInfo == NULL) {
 		_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 		snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> ipcGetSocketRow() Error: 1001 Could not allocate memory for the Channel Info.\n", __FILE__, __LINE__);
@@ -3942,7 +3942,7 @@ static RsslRet ipcGetSocketRow(RsslSocketChannel *rsslSocketChannel, RsslError *
 		return RSSL_RET_FAILURE;
 	}
 
-	tcpTable = (PMIB_TCPTABLE)malloc(size);
+	tcpTable = (PMIB_TCPTABLE)_rsslMalloc(size);
 	if(tcpTable == NULL){
 		_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 		snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> ipcGetSocketRow() Error: 1001 Could not allocate memory for the TCP Table.\n", __FILE__, __LINE__);
@@ -4061,7 +4061,7 @@ _DEBUG_TRACE_CONN("read WS Header: conType %d proTyp: %d\n",
 
 ripcSessInit ipcProcessHdr(RsslSocketChannel *rsslSocketChannel, ripcSessInProg *inProg, RsslError *error, RsslInt32 cc)
 {
-	RsslUInt32			version_number;
+	RsslUInt32			version_number = 0;
 	RsslInt32			i;
 	ripcSocketOption	opts;
 	char 				*hdrStart;
@@ -4726,7 +4726,7 @@ ripcSessInit ipcProcessHdr(RsslSocketChannel *rsslSocketChannel, ripcSessInProg 
 							{
 								_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 								snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-									"<%s:%d> Error: 1001 Could not allocate buffer memory for LZ compression\n",
+									"<%s:%d> Error: 1001 Could not allocate temporary buffer memory for LZ compression.\n",
 									__FILE__, __LINE__);
 
 								return(RIPC_CONN_ERROR);
@@ -4736,7 +4736,7 @@ ripcSessInit ipcProcessHdr(RsslSocketChannel *rsslSocketChannel, ripcSessInProg 
 							{
 								_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 								snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-									"<%s:%d> Error: 1001 Could not allocate buffer memory for LZ decompression\n",
+									"<%s:%d> Error: 1001 Could not allocate temporary buffer memory for LZ decompression.\n",
 									__FILE__, __LINE__);
 								return(RIPC_CONN_ERROR);
 							}
@@ -4760,11 +4760,12 @@ ripcSessInit ipcProcessHdr(RsslSocketChannel *rsslSocketChannel, ripcSessInProg 
 					}
 					else
 						rsslSocketChannel->curInputBuf = rtr_smplcDupMsg(gblInputBufs, rsslSocketChannel->inputBuffer);
+
 					if (rsslSocketChannel->curInputBuf == 0)
 					{
 						_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 						snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-							"<%s:%d> Error: 1001 Could not allocate compression buffer memory\n",
+							"<%s:%d> Error: 1001 Could not allocate input buffer memory\n",
 							__FILE__, __LINE__);
 
 						return(RIPC_CONN_ERROR);
@@ -7804,7 +7805,7 @@ ripcSessInit ipcWaitAck(RsslSocketChannel *rsslSocketChannel, ripcSessInProg *in
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-				"<%s:%d> Error: 1001 Could not compression allocate buffer memory.\n",
+				"<%s:%d> Error: 1001 Could not allocate compression buffer memory.\n",
 				__FILE__, __LINE__);
 
 			return(RIPC_CONN_ERROR);
@@ -7818,7 +7819,7 @@ ripcSessInit ipcWaitAck(RsslSocketChannel *rsslSocketChannel, ripcSessInProg *in
 	{
 		_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 		snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-			"<%s:%d> Error: 1001 Could not allocate compression buffer memory.\n",
+			"<%s:%d> Error: 1001 Could not allocate input buffer memory.\n",
 			__FILE__, __LINE__);
 
 		return(RIPC_CONN_ERROR);
@@ -7843,7 +7844,7 @@ ripcSessInit ipcWaitAck(RsslSocketChannel *rsslSocketChannel, ripcSessInProg *in
 	{
 		_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 		snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-			"<%s:%d> Error: 1001 Could not allocate buffer memory\n",
+			"<%s:%d> Error: 1001 Could not allocate buffer memory.\n",
 			__FILE__, __LINE__);
 
 		return(RIPC_CONN_ERROR);
@@ -8253,16 +8254,19 @@ RsslRet rsslSocketBind(rsslServerImpl* rsslSrvrImpl, RsslBindOptions *opts, Rssl
 	}
 
 	tempLen = (RsslInt32)(strlen(opts->serviceName) + 1);
-	rsslServerSocketChannel->serverName = (char*)strcpy((char*)_rsslMalloc(tempLen), opts->serviceName);
+
+	rsslServerSocketChannel->serverName = (char*)_rsslMalloc(tempLen);
 	if (rsslServerSocketChannel->serverName == 0)
 	{
 		_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
-		snprintf(error->text, MAX_RIPC_ERROR_TEXT, "<%s:%d> Error: 1001 Failed to allocate or copy serverName. System errno: (%d)\n",
+		snprintf(error->text, MAX_RIPC_ERROR_TEXT, "<%s:%d> Error: 1001 Failed to allocate memory for serverName. System errno: (%d)\n",
 			__FILE__, __LINE__, errno);
 		transFuncs[rsslServerSocketChannel->connType].shutdownSrvrError(rsslSrvrImpl);
 		relRsslServerSocketChannel(rsslServerSocketChannel);
 		return RSSL_RET_FAILURE;
 	}
+
+	strcpy(rsslServerSocketChannel->serverName, opts->serviceName);
 
 	/* Keeps the configure connection type to validate the client's connection type when the RsslBindOptions::enforceMatchingConnType is set to RSSL_TRUE */
 	rsslServerSocketChannel->configuredConnType = connType;
@@ -8356,6 +8360,9 @@ RsslRet rsslSocketBind(rsslServerImpl* rsslSrvrImpl, RsslBindOptions *opts, Rssl
 				snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error: 1001 Failed to initialize shared buffer pool.\n",
 					__FILE__, __LINE__);
 				transFuncs[rsslServerSocketChannel->connType].shutdownSrvrError(rsslSrvrImpl);
+
+				/* RsslServer object does not directly keep hold of the shared buffer pool, so remove one reference count.*/
+				rtrBufferPoolDropRef(serverPool);
 				relRsslServerSocketChannel(rsslServerSocketChannel);
 				return RSSL_RET_FAILURE;
 			}
@@ -8403,6 +8410,21 @@ RsslRet rsslSocketBind(rsslServerImpl* rsslSrvrImpl, RsslBindOptions *opts, Rssl
 	{
 		rsslSrvrImpl->connOptsCompVer.componentVersion.length = (RsslUInt32)strlen(opts->componentVersion);
 		rsslSrvrImpl->connOptsCompVer.componentVersion.data = _rsslMalloc(rsslSrvrImpl->connOptsCompVer.componentVersion.length);
+
+		if (rsslSrvrImpl->connOptsCompVer.componentVersion.data == 0)
+		{
+			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+				"<%s:%d> Error: 1001 Failed to allocate memory for componentVersion. System errno: (%d)\n",
+				__FILE__, __LINE__, errno);
+			sock_close(rsslServerSocketChannel->stream);
+
+			/* RsslServer object does not directly keep hold of the shared buffer pool, so remove one reference count.*/
+			rtrBufferPoolDropRef(serverPool);
+			relRsslServerSocketChannel(rsslServerSocketChannel);
+			return RSSL_RET_FAILURE;
+		}
+
 		MemCopyByInt(rsslSrvrImpl->connOptsCompVer.componentVersion.data, opts->componentVersion, rsslSrvrImpl->connOptsCompVer.componentVersion.length);
 	}
 
@@ -8410,12 +8432,10 @@ RsslRet rsslSocketBind(rsslServerImpl* rsslSrvrImpl, RsslBindOptions *opts, Rssl
 	{
 		if (rwsInitServerOptions(rsslServerSocketChannel, &(opts->wsOpts), error) == RSSL_RET_FAILURE)	
 		{
-			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
-			snprintf(error->text+strlen(error->text), MAX_RSSL_ERROR_TEXT,
-				"<%s:%d> Error: 1001 Failed to Init WS Server struct. System errno: (%d)\n",
-				__FILE__, __LINE__, errno);
-
 			transFuncs[rsslServerSocketChannel->connType].shutdownSrvrError(rsslSrvrImpl);
+
+			/* RsslServer object does not directly keep hold of the shared buffer pool, so remove one reference count.*/
+			rtrBufferPoolDropRef(serverPool);
 			relRsslServerSocketChannel(rsslServerSocketChannel);
 
 			return RSSL_RET_FAILURE;
@@ -8478,7 +8498,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 	if (opts->hostName)
 	{
 		tempLen = (RsslInt32)strlen(opts->hostName) + 1;
-		rsslSocketChannel->hostName = (char*) strcpy((char*)_rsslMalloc(tempLen), opts->hostName);
+		rsslSocketChannel->hostName = (char*)_rsslMalloc(tempLen);
 		if (rsslSocketChannel->hostName == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -8489,11 +8509,13 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
+
+		strcpy(rsslSocketChannel->hostName, opts->hostName);
 	}
 	else if (opts->connectionInfo.unified.address)
 	{
 		tempLen = (RsslInt32)(strlen(opts->connectionInfo.unified.address) + 1);
-		rsslSocketChannel->hostName = (char*) strcpy((char*)_rsslMalloc(tempLen), opts->connectionInfo.unified.address);
+		rsslSocketChannel->hostName = (char*)_rsslMalloc(tempLen);
 		if (rsslSocketChannel->hostName == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -8504,12 +8526,14 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
+
+		strcpy(rsslSocketChannel->hostName, opts->connectionInfo.unified.address);
 	}
 
 	if (opts->serviceName)
 	{
 		tempLen = (RsslInt32)(strlen(opts->serviceName) + 1);
-		rsslSocketChannel->serverName = (char*) strcpy((char*)_rsslMalloc(tempLen), opts->serviceName);
+		rsslSocketChannel->serverName = _rsslMalloc(tempLen);
 		if (rsslSocketChannel->serverName == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -8520,11 +8544,13 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
+
+		strcpy(rsslSocketChannel->serverName, opts->serviceName);
 	}
 	else if (opts->connectionInfo.unified.serviceName)
 	{
 		tempLen = (RsslInt32)(strlen(opts->connectionInfo.unified.serviceName) + 1);
-		rsslSocketChannel->serverName = (char*) strcpy((char*)_rsslMalloc(tempLen), opts->connectionInfo.unified.serviceName);
+		rsslSocketChannel->serverName = (char*)_rsslMalloc(tempLen);
 		if (rsslSocketChannel->serverName == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -8535,12 +8561,14 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
+
+		strcpy(rsslSocketChannel->serverName, opts->connectionInfo.unified.serviceName);
 	}
 
 	if ((opts->connectionInfo.unified.interfaceName && opts->connectionInfo.unified.interfaceName[0] != '\0'))
 	{
 		tempLen = (RsslInt32)(strlen(opts->connectionInfo.unified.interfaceName) + 1);
-		rsslSocketChannel->interfaceName = (char*) strcpy((char*)_rsslMalloc(tempLen), opts->connectionInfo.unified.interfaceName);
+		rsslSocketChannel->interfaceName = (char*)_rsslMalloc(tempLen);
 		if (rsslSocketChannel->interfaceName == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -8551,12 +8579,14 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
+
+		strcpy(rsslSocketChannel->interfaceName, opts->connectionInfo.unified.interfaceName);
 	}
 
 	if ((opts->objectName) && (opts->objectName[0] != '\0'))
 	{
 		tempLen = (RsslInt32)(strlen(opts->objectName) + 1);
-		rsslSocketChannel->objectName = (char*) strcpy((char*)_rsslMalloc(tempLen), opts->objectName);
+		rsslSocketChannel->objectName = (char*)_rsslMalloc(tempLen);
 		if (rsslSocketChannel->objectName == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -8567,6 +8597,8 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
+
+		strcpy(rsslSocketChannel->objectName, opts->objectName);
 	}
 	rsslSocketChannel->blocking = opts->blocking;
 	rsslSocketChannel->compression = opts->compressionType;
@@ -8915,11 +8947,6 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 
 		if (rwsInitSessionOptions(rsslSocketChannel, &(opts->wsOpts), error) == RSSL_RET_FAILURE)	
 		{
-			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
-			snprintf(error->text+strlen(error->text), MAX_RSSL_ERROR_TEXT,
-				"<%s:%d> Error: 1001 Failed to allocate session or copy WS Opts. System errno: (%d)\n",
-				__FILE__, __LINE__, errno);
-
 			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
@@ -8948,7 +8975,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 	if (opts->proxyOpts.proxyHostName && (opts->proxyOpts.proxyHostName[0] != '\0'))
 	{
 		tempLen = (RsslInt32)(strlen(opts->proxyOpts.proxyHostName) + 1);
-		rsslSocketChannel->proxyHostName = (char*)strcpy((char*)_rsslMalloc(tempLen), opts->proxyOpts.proxyHostName);
+		rsslSocketChannel->proxyHostName = (char*)_rsslMalloc(tempLen);
 		if (rsslSocketChannel->proxyHostName == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -8960,10 +8987,12 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 			return RSSL_RET_FAILURE;
 		}
 
+		strcpy(rsslSocketChannel->proxyHostName, opts->proxyOpts.proxyHostName);
+
 		if (opts->proxyOpts.proxyPort && (opts->proxyOpts.proxyPort[0] != '\0'))
 		{
 			tempLen = (RsslInt32)(strlen(opts->proxyOpts.proxyPort) + 1);
-			rsslSocketChannel->proxyPort = (char*)strcpy((char*)_rsslMalloc(tempLen), opts->proxyOpts.proxyPort);
+			rsslSocketChannel->proxyPort = (char*)_rsslMalloc(tempLen);
 			if (rsslSocketChannel->proxyPort == 0)
 			{
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -8974,12 +9003,14 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 				ripcRelSocketChannel(rsslSocketChannel);
 				return RSSL_RET_FAILURE;
 			}
+
+			strcpy(rsslSocketChannel->proxyPort, opts->proxyOpts.proxyPort);
 		}
 
 		if (opts->proxyOpts.proxyUserName && (opts->proxyOpts.proxyUserName[0] != '\0'))
 		{
 			tempLen = (RsslInt32)(strlen(opts->proxyOpts.proxyUserName) + 1);
-			rsslSocketChannel->curlOptProxyUser = (char*)strcpy((char*)_rsslMalloc(tempLen), opts->proxyOpts.proxyUserName);
+			rsslSocketChannel->curlOptProxyUser = (char*)_rsslMalloc(tempLen);
 			if (rsslSocketChannel->curlOptProxyUser == 0)
 			{
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -8990,12 +9021,14 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 				ripcRelSocketChannel(rsslSocketChannel);
 				return RSSL_RET_FAILURE;
 			}
+
+			strcpy(rsslSocketChannel->curlOptProxyUser, opts->proxyOpts.proxyUserName);
 		}
 
 		if (opts->proxyOpts.proxyPasswd && (opts->proxyOpts.proxyPasswd[0] != '\0'))
 		{
 			tempLen = (RsslInt32)(strlen(opts->proxyOpts.proxyPasswd) + 1);
-			rsslSocketChannel->curlOptProxyPasswd = (char*)strcpy((char*)_rsslMalloc(tempLen), opts->proxyOpts.proxyPasswd);
+			rsslSocketChannel->curlOptProxyPasswd = (char*)_rsslMalloc(tempLen);
 			if (rsslSocketChannel->curlOptProxyPasswd == 0)
 			{
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -9006,12 +9039,14 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 				ripcRelSocketChannel(rsslSocketChannel);
 				return RSSL_RET_FAILURE;
 			}
+
+			strcpy(rsslSocketChannel->curlOptProxyPasswd, opts->proxyOpts.proxyPasswd);
 		}
 
 		if (opts->proxyOpts.proxyDomain && (opts->proxyOpts.proxyDomain[0] != '\0'))
 		{
 			tempLen = (RsslInt32)(strlen(opts->proxyOpts.proxyDomain) + 1);
-			rsslSocketChannel->curlOptProxyDomain = (char*)strcpy((char*)_rsslMalloc(tempLen), opts->proxyOpts.proxyDomain);
+			rsslSocketChannel->curlOptProxyDomain = (char*)_rsslMalloc(tempLen);
 			if (rsslSocketChannel->curlOptProxyDomain == 0)
 			{
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
@@ -9022,6 +9057,8 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 				ripcRelSocketChannel(rsslSocketChannel);
 				return RSSL_RET_FAILURE;
 			}
+
+			strcpy(rsslSocketChannel->curlOptProxyDomain, opts->proxyOpts.proxyDomain);
 		}
 
 		rsslSocketChannel->proxyConnectionTimeout = opts->proxyOpts.proxyConnectionTimeout;
@@ -10264,8 +10301,6 @@ RSSL_RSSL_SOCKET_IMPL_FAST(RsslBuffer*) rsslSocketRead(rsslChannelImpl* rsslChnl
 			/* first fragment in a fragmented message */
 			rsslAssemblyBuf = (rsslAssemblyBuffer*)_rsslMalloc(sizeof(rsslAssemblyBuffer));
 
-			
-
 			if (rsslAssemblyBuf)
 			{
 				_rsslCleanAssemblyBuffer(rsslAssemblyBuf);
@@ -10288,7 +10323,7 @@ RSSL_RSSL_SOCKET_IMPL_FAST(RsslBuffer*) rsslSocketRead(rsslChannelImpl* rsslChnl
 					_rsslFree(rsslAssemblyBuf);
 
 				_rsslSetError(error, &rsslChnlImpl->Channel, RSSL_RET_BUFFER_NO_BUFFERS, 0);
-				snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error: 0005 rsslSocketRead() Cannot allocate memory of size %d for read buffer.\n", __FILE__, __LINE__, ripcFragSize);
+				snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error: 0005 rsslSocketRead() Cannot allocate memory of size %d for read assembly buffer.\n", __FILE__, __LINE__, ripcFragSize);
 				*readRet = RSSL_RET_FAILURE;
 				return NULL;
 			}
@@ -10998,6 +11033,15 @@ RSSL_RSSL_SOCKET_IMPL_FAST(rsslBufferImpl*) rsslSocketGetBuffer(rsslChannelImpl 
 					"<%s:%d> Error: 0016 rsslSocketGetBuffer() Cannot allocate memory of size %d for buffer.\n", __FILE__, __LINE__, size);
 			/* return ripc buffer */
 			ipcReleaseDataBuffer(rsslSocketChannel, ipcBuf, error);
+
+			/* Returns rsslBufferImpl back to the pool. */
+			IPC_MUTEX_LOCK(rsslSocketChannel);
+
+			_rsslCleanBuffer(rsslBufImpl);
+			rsslInitQueueLink(&(rsslBufImpl->link1));
+			rsslQueueAddLinkToBack(&(rsslChnlImpl->freeBufferList), &(rsslBufImpl->link1));
+
+			IPC_MUTEX_UNLOCK(rsslSocketChannel);
 
 			return NULL;
 		}
@@ -12033,12 +12077,14 @@ RsslInt32 ipcInitialize(RsslInt32 numServers, RsslInt32 numClients, RsslInitiali
 		if (initOpts->initConfig && initOpts->initConfigSize)
 		{
 			transOpts.initConfigSize = initOpts->initConfigSize;
-			transOpts.initConfig = malloc(transOpts.initConfigSize);
+			transOpts.initConfig = _rsslMalloc(transOpts.initConfigSize);
 			if (transOpts.initConfig == 0)
 			{
+				error->channel = NULL;
 				error->rsslErrorId = RSSL_RET_FAILURE;
+				error->sysError = errno;
 				snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Error: 1001 malloc failed.\n", __FILE__, __LINE__);
+					"<%s:%d> Error: 1001 Failed to allocate memory for initConfig.\n", __FILE__, __LINE__);
 
 				ret = RSSL_RET_FAILURE;
 				goto ripcinitend;
@@ -12109,13 +12155,15 @@ RsslInt32 ipcInitialize(RsslInt32 numServers, RsslInt32 numClients, RsslInitiali
 		{
 			libsslNameLen = (u8)strlen(initOpts->jitOpts.libsslName) + 1; // Include null character
 			libcryptoNameLen = (u8)strlen(initOpts->jitOpts.libcryptoName) + 1; // Include null character
-			transOpts.jitOpts.libsslName = (char*)malloc(libsslNameLen);
-			transOpts.jitOpts.libcryptoName = (char*)malloc(libcryptoNameLen);
+			transOpts.jitOpts.libsslName = (char*)_rsslMalloc(libsslNameLen);
+			transOpts.jitOpts.libcryptoName = (char*)_rsslMalloc(libcryptoNameLen);
 			if (transOpts.jitOpts.libsslName == 0 || transOpts.jitOpts.libcryptoName == 0)
 			{
+				error->channel = NULL;
 				error->rsslErrorId = RSSL_RET_FAILURE;
+				error->sysError = errno;
 				snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Error: 1001 malloc failed.\n",
+					"<%s:%d> Error: 1001 Error: 1001 Failed to allocate memory for libsslName and libcryptoName.\n",
 					__FILE__, __LINE__);
 
 				ret = RSSL_RET_FAILURE;
@@ -12129,12 +12177,14 @@ RsslInt32 ipcInitialize(RsslInt32 numServers, RsslInt32 numClients, RsslInitiali
 		if (initOpts->jitOpts.libcurlName != 0)
 		{
 			libcurlNameLen = (u8)strlen(initOpts->jitOpts.libcurlName) + 1;  // Include null charcter
-			transOpts.jitOpts.libcurlName = (char*)malloc(libcurlNameLen);
+			transOpts.jitOpts.libcurlName = (char*)_rsslMalloc(libcurlNameLen);
 			if (transOpts.jitOpts.libcurlName == 0)
 			{
+				error->channel = NULL;
 				error->rsslErrorId = RSSL_RET_FAILURE;
+				error->sysError = errno;
 				snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Error: 1001 malloc failed.\n",
+					"<%s:%d> Error: 1001 Failed to allocate memory for libcurlName.\n",
 					__FILE__, __LINE__);
 
 				ret = RSSL_RET_FAILURE;
@@ -12148,7 +12198,9 @@ RsslInt32 ipcInitialize(RsslInt32 numServers, RsslInt32 numClients, RsslInitiali
 
 		if ((gblInputBufs = rtr_smplcAllocatePool(poolMutex)) == 0)
 		{
+			error->channel = NULL;
 			error->rsslErrorId = RSSL_RET_FAILURE;
+			error->sysError = errno;
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 				"<%s:%d> Error: 1001 ipcInitialize() rtr_smplcAllocatePool() failed.\n",
 				__FILE__, __LINE__);

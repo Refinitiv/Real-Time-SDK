@@ -7,7 +7,7 @@
  */
 
 #include <stdio.h>
-#include <malloc.h>
+#include "rtr/rsslAlloc.h"
 
 #include "rtr/cutilsmplcbuffer.h"
 
@@ -20,7 +20,7 @@ rtr_msgb_t *rtr_smplcIntAllocD(rtr_bufferpool_t *pool, size_t size)
 	void		*memory;
 	rtr_msgb_t	*mblk=0;
 	rtr_datab_t	*dblk;
-	memory = malloc(sizeof(rtr_datab_t) + sizeof(rtr_msgb_t) + rtr_cbufferCppOverhead + size);
+	memory = _rsslMalloc(sizeof(rtr_datab_t) + sizeof(rtr_msgb_t) + rtr_cbufferCppOverhead + size);
 	if (memory)
 	{
 		dblk = (rtr_datab_t*)memory;
@@ -62,7 +62,7 @@ rtr_msgb_t *rtr_smplcIntAllocD(rtr_bufferpool_t *pool, size_t size)
 rtr_msgb_t *rtr_smplcIntAllocM(rtr_bufferpool_t *pool)
 {
 	rtr_msgb_t	*mblk;
-	mblk = (rtr_msgb_t*)malloc(sizeof(rtr_msgb_t) + rtr_cbufferCppOverhead);
+	mblk = (rtr_msgb_t*)_rsslMalloc(sizeof(rtr_msgb_t) + rtr_cbufferCppOverhead);
 	if (mblk)
 	{
 		mblk->nextMsg = 0;
@@ -214,7 +214,7 @@ rtr_bufferpool_t *rtr_smplcAllocatePool(RsslMutex *mutex)
 {
 	rtr_bufferpool_t *retpool;
 
-	retpool = (rtr_bufferpool_t*)malloc(sizeof(rtr_bufferpool_t));
+	retpool = (rtr_bufferpool_t*)_rsslMalloc(sizeof(rtr_bufferpool_t));
 	if (retpool)
 	{
 		retpool->maxBufs = -1;

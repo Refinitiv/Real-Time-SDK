@@ -319,7 +319,7 @@ protected:
 /* Set the channel state to CLOSED then call rsslRead; must not crash. */
 TEST_F(RsslSocketReadTests, ReadOnClosedChannelStateFails)
 {
-    ASSERT_TRUE(setupReadChannelPair("15300", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17300", &pServer, &pServerChnl, &pClientChnl));
 
     pClientChnl->state = RSSL_CH_STATE_CLOSED;
 
@@ -343,7 +343,7 @@ TEST_F(RsslSocketReadTests, ReadOnClosedChannelStateFails)
 
 TEST_F(RsslSocketReadTests, BasicReadRoundTripSucceeds)
 {
-    ASSERT_TRUE(setupReadChannelPair("15301", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17301", &pServer, &pServerChnl, &pClientChnl));
 
     RsslError err;
     const RsslUInt32 payLen = 64;
@@ -377,7 +377,7 @@ TEST_F(RsslSocketReadTests, BasicReadRoundTripSucceeds)
 
 TEST_F(RsslSocketReadTests, Issue6_ReadOutArgsOnFirstPackedRead)
 {
-    ASSERT_TRUE(setupReadChannelPair("15302", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17302", &pServer, &pServerChnl, &pClientChnl));
 
     RsslError err;
     /* Send a packed message from client (3 sub-messages of 40 bytes each). */
@@ -443,7 +443,7 @@ TEST_F(RsslSocketReadTests, Issue6_ReadOutArgsOnFirstPackedRead)
  * to read it. */
 TEST_F(RsslSocketReadTests, Issue1_ZeroSubMessageLengthInPackedFrameHandledGracefully)
 {
-    ASSERT_TRUE(setupReadChannelPair("15303", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17303", &pServer, &pServerChnl, &pClientChnl));
 
     /* Craft a 3-byte RIPC frame header with IPC_PACKING flag (0x12):
      *   [0..1]  total length = 5 (header 3 + sub-msg prefix 2)
@@ -484,7 +484,7 @@ TEST_F(RsslSocketReadTests, Issue1_ZeroSubMessageLengthInPackedFrameHandledGrace
 
 TEST_F(RsslSocketReadTests, Issue1_OversizedSubMessageLengthRejected)
 {
-    ASSERT_TRUE(setupReadChannelPair("15304", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17304", &pServer, &pServerChnl, &pClientChnl));
 
     /* Packed frame:
      *   [0..1]  total = 7 (3-byte header + 2-byte prefix + 2 payload bytes)
@@ -536,7 +536,7 @@ TEST_F(RsslSocketReadTests, Issue1_OversizedSubMessageLengthRejected)
 TEST_F(RsslSocketReadTests, Issue9_FragIdReuseReadServerDoesNotCrash)
 {
     const RsslUInt32 fragSize = 512;
-    ASSERT_TRUE(setupReadChannelPair("15307", &pServer, &pServerChnl, &pClientChnl,
+    ASSERT_TRUE(setupReadChannelPair("17307", &pServer, &pServerChnl, &pClientChnl,
                                      RSSL_COMP_NONE, 0, fragSize));
 
     RsslError err;
@@ -632,7 +632,7 @@ TEST_F(RsslSocketReadTests, Issue9_FragIdReuseReadServerDoesNotCrash)
 TEST_F(RsslSocketReadTests, Issue3_BulkQueueThenFlushWithDuplicateFragIds)
 {
     const RsslUInt32 fragSize = 256;
-    ASSERT_TRUE(setupReadChannelPair("15308", &pServer, &pServerChnl, &pClientChnl,
+    ASSERT_TRUE(setupReadChannelPair("17308", &pServer, &pServerChnl, &pClientChnl,
                                      RSSL_COMP_NONE, 0, fragSize));
 
     RsslError err;
@@ -674,7 +674,7 @@ TEST_F(RsslSocketReadTests, Issue3_BulkQueueThenFlushWithDuplicateFragIds)
 TEST_F(RsslSocketReadTests, Issue9_TwoWrapCyclesStressFragIdHashTable)
 {
     const RsslUInt32 fragSize = 300;
-    ASSERT_TRUE(setupReadChannelPair("15309", &pServer, &pServerChnl, &pClientChnl,
+    ASSERT_TRUE(setupReadChannelPair("17309", &pServer, &pServerChnl, &pClientChnl,
                                      RSSL_COMP_NONE, 0, fragSize));
 
     RsslError err;
@@ -752,7 +752,7 @@ static RSSL_THREAD_DECLARE(concurrentReadThreadFn, pArg)
 
 TEST_F(RsslSocketReadTests, Issue5_ConcurrentReadsOnSameChannelDoNotCrash)
 {
-    ASSERT_TRUE(setupReadChannelPair("15311", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17311", &pServer, &pServerChnl, &pClientChnl));
 
     /* Write a burst of small messages so both reader threads have data. */
     RsslError err;
@@ -800,7 +800,7 @@ TEST_F(RsslSocketReadTests, RapidOpenWriteReadCloseCyclesDoNotLeak)
         RsslChannel* pSrC = nullptr;
         RsslChannel* pClC = nullptr;
 
-        if (!setupReadChannelPair("15312", &pSrv, &pSrC, &pClC))
+        if (!setupReadChannelPair("17312", &pSrv, &pSrC, &pClC))
             continue;
 
         RsslBuffer* pBuf = rsslGetBuffer(pClC, 64, RSSL_FALSE, &err);
@@ -839,7 +839,7 @@ TEST_F(RsslSocketReadTests, RapidOpenWriteReadCloseCyclesDoNotLeak)
 
 TEST_F(RsslSocketReadTests, PackedMultiSubMessageRoundTripDoesNotCrash)
 {
-    ASSERT_TRUE(setupReadChannelPair("15313", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17313", &pServer, &pServerChnl, &pClientChnl));
 
     RsslError err;
     const RsslUInt32 bufLen = 512;
@@ -902,7 +902,7 @@ TEST_F(RsslSocketReadTests, PackedMultiSubMessageRoundTripDoesNotCrash)
 TEST_F(RsslSocketReadTests, LargeFragmentedMessageRoundTripDoesNotCrash)
 {
     const RsslUInt32 fragSize = 512;
-    ASSERT_TRUE(setupReadChannelPair("15314", &pServer, &pServerChnl, &pClientChnl,
+    ASSERT_TRUE(setupReadChannelPair("17314", &pServer, &pServerChnl, &pClientChnl,
                                      RSSL_COMP_NONE, 0, fragSize));
 
     RsslError err;
@@ -951,7 +951,7 @@ TEST_F(RsslSocketReadTests, LargeFragmentedMessageRoundTripDoesNotCrash)
 
 TEST_F(RsslSocketReadTests, CompressedZlibReadRoundTripDoesNotCrash)
 {
-    ASSERT_TRUE(setupReadChannelPair("15315", &pServer, &pServerChnl, &pClientChnl,
+    ASSERT_TRUE(setupReadChannelPair("17315", &pServer, &pServerChnl, &pClientChnl,
                                      RSSL_COMP_ZLIB, 1));
 
     RsslError err;
@@ -999,7 +999,7 @@ TEST_F(RsslSocketReadTests, CompressedZlibReadRoundTripDoesNotCrash)
 
 TEST_F(RsslSocketReadTests, ReadExOutArgsPopulatedAfterSuccessfulRead)
 {
-    ASSERT_TRUE(setupReadChannelPair("15316", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17316", &pServer, &pServerChnl, &pClientChnl));
 
     RsslError err;
     const RsslUInt32 payLen = 128;
@@ -1037,7 +1037,7 @@ TEST_F(RsslSocketReadTests, ReadExOutArgsPopulatedAfterSuccessfulRead)
 
 TEST_F(RsslSocketReadTests, TruncatedIpcHeaderReturnsWouldBlock)
 {
-    ASSERT_TRUE(setupReadChannelPair("15317", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17317", &pServer, &pServerChnl, &pClientChnl));
 
     /* Inject just 1 byte (partial RIPC length MSB). */
     unsigned char partialHdr[] = { 0x00 };
@@ -1062,7 +1062,7 @@ TEST_F(RsslSocketReadTests, TruncatedIpcHeaderReturnsWouldBlock)
 
 TEST_F(RsslSocketReadTests, MalformedOversizedLengthFieldRejectedGracefully)
 {
-    ASSERT_TRUE(setupReadChannelPair("15318", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17318", &pServer, &pServerChnl, &pClientChnl));
 
     /* Frame with length = 0xFFFF which exceeds default maxMsgSize (6144). */
     unsigned char frame[] = {
@@ -1090,7 +1090,7 @@ TEST_F(RsslSocketReadTests, MalformedOversizedLengthFieldRejectedGracefully)
 
 TEST_F(RsslSocketReadTests, InvalidIpcOpcodeRejectedGracefully)
 {
-    ASSERT_TRUE(setupReadChannelPair("15319", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17319", &pServer, &pServerChnl, &pClientChnl));
 
     /* 3-byte frame with opcode = 0x00 (neither IPC_DATA nor IPC_COMP_DATA). */
     unsigned char frame[] = { 0x00, 0x03, 0x00 };
@@ -1116,7 +1116,7 @@ TEST_F(RsslSocketReadTests, InvalidIpcOpcodeRejectedGracefully)
 
 TEST_F(RsslSocketReadTests, FloodReadOnIdleChannelDoesNotCrash)
 {
-    ASSERT_TRUE(setupReadChannelPair("15320", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17320", &pServer, &pServerChnl, &pClientChnl));
 
     RsslError err;
     int wouldBlock = 0;
@@ -1150,7 +1150,7 @@ TEST_F(RsslSocketReadTests, FloodReadOnIdleChannelDoesNotCrash)
 
 TEST_F(RsslSocketReadTests, ReadAfterPeerCloseReturnsFailureGracefully)
 {
-    ASSERT_TRUE(setupReadChannelPair("15321", &pServer, &pServerChnl, &pClientChnl));
+    ASSERT_TRUE(setupReadChannelPair("17321", &pServer, &pServerChnl, &pClientChnl));
 
     /* Close the client side; the server socket will receive EOF/RST. */
     RsslError err;
@@ -1178,7 +1178,7 @@ TEST_F(RsslSocketReadTests, ReadAfterPeerCloseReturnsFailureGracefully)
 TEST_F(RsslSocketReadTests, Issue4_CompletedFirstFragmentAssemblyBufferFreedSafely)
 {
     const RsslUInt32 fragSize = 512;
-    ASSERT_TRUE(setupReadChannelPair("15322", &pServer, &pServerChnl, &pClientChnl,
+    ASSERT_TRUE(setupReadChannelPair("17322", &pServer, &pServerChnl, &pClientChnl,
                                      RSSL_COMP_NONE, 0, fragSize));
 
     RsslError err;

@@ -323,6 +323,7 @@ RTR_C_INLINE void rsslClearRsslServerSocketChannel(RsslServerSocketChannel *rssl
 	memset((void*)rsslServerSocketChannel, 0, sizeof(RsslServerSocketChannel));
 	rsslServerSocketChannel->link1.prev = prevlink1;
 	rsslServerSocketChannel->link1.next = nextlink1;
+	rsslServerSocketChannel->stream = RIPC_INVALID_SOCKET;
 	rsslServerSocketChannel->compressionSupported = RSSL_COMP_NONE;
 	rsslServerSocketChannel->protocolType = 0; // RIPC_RWF_PROTOCOL_TYPE;
 	rsslServerSocketChannel->encryptionProtocolFlags = (RSSL_ENC_TLSV1_2 | RSSL_ENC_TLSV1_3);

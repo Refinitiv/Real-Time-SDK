@@ -768,7 +768,7 @@ int ipcConnected(RsslSocket fd)
 void *ipcNewSrvrConn(void *srvr, RsslSocket fd,
 								int *initComplete, void* userSpecPtr, RsslError *error)
 {
-	ripcSocketSession* sess = (ripcSocketSession*)malloc(sizeof(ripcSocketSession));
+	ripcSocketSession* sess = (ripcSocketSession*)_rsslMalloc(sizeof(ripcSocketSession));
 
 	if (sess == NULL)
 	{
@@ -787,7 +787,7 @@ void *ipcNewSrvrConn(void *srvr, RsslSocket fd,
 
 void *ipcNewClientConn(RsslSocket fd, int *initComplete, void* userSpecPtr, RsslError* error )
 {
-	ripcSocketSession* sess = (ripcSocketSession*)malloc(sizeof(ripcSocketSession));
+	ripcSocketSession* sess = (ripcSocketSession*)_rsslMalloc(sizeof(ripcSocketSession));
 
 	if (sess == NULL)
 	{
@@ -1301,7 +1301,11 @@ void ipcSrvrShutdownError(rsslServerImpl* srvr)
 		{
 			RsslSocket serverFD = (RsslSocket)(pRsslServerSocketChannel->stream);
 
-			sock_close(serverFD);
+			if (serverFD != RIPC_INVALID_SOCKET)
+			{
+				sock_close(serverFD);
+				pRsslServerSocketChannel->stream = RIPC_INVALID_SOCKET;
+			}
 		}
 	}
 }

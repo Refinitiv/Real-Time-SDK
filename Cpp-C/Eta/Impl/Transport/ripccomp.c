@@ -26,7 +26,12 @@ static void *zlibCompInit(RsslInt32 compressionLevel, int useInit2, RsslError *e
 	z_stream *zs=(z_stream*)_rsslMalloc(sizeof(z_stream));
 
 	if (zs == 0)
+	{
+		snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+			"<%s:%d> Error: 1001 Could not allocate memory for z_stream to compress.\n",
+			__FILE__, __LINE__);
 		return 0;
+	}
 
 	zs->zalloc = 0;
 	zs->zfree = 0;
@@ -70,7 +75,12 @@ static void *zlibDecompInit(int useInit2, RsslError *error)
 	z_stream *zs = (z_stream*)_rsslMalloc(sizeof(z_stream));
 
 	if (zs == 0)
+	{
+		snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+			"<%s:%d> Error: 1001 Could not allocate memory for z_stream to decompress.\n",
+			__FILE__, __LINE__);
 		return 0;
+	}
 
 	zs->zalloc = 0;
 	zs->zfree = 0;

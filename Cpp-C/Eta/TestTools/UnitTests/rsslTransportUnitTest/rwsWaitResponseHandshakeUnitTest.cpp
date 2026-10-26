@@ -637,7 +637,7 @@ TEST_F(RwsWaitResponseHandshakeTests, UnsupportedSubProtocol)
     ripcSessInit result = rwsWaitResponseHandshake(pChannel, &inProgress, &error);
 
     EXPECT_EQ(result, RIPC_CONN_ERROR) << "Expected RIPC_CONN_ERROR for unsupported sub-protocol";
-    EXPECT_TRUE(strstr(error.text, "Error with protocol response ") != NULL) << "Error message should mention unsupported protocol";
+    EXPECT_TRUE(strstr(error.text, "Unknown protocol received: \'unknown.protocol\'") != NULL) << "Error message should mention unsupported protocol";
 }
 
 /*

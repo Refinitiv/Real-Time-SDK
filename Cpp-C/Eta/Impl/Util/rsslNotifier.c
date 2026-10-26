@@ -7,6 +7,7 @@
  */
 
 #include "rtr/rsslNotifier.h"
+#include "rtr/rsslAlloc.h"
 #include <stdlib.h>
 
 /* On windows, select is used for notification.
@@ -67,18 +68,22 @@ RSSL_API void *rsslNotifierEventGetObject(RsslNotifierEvent *pEvent)
 
 RSSL_API RsslNotifier *rsslCreateNotifier(int maxEventsHint)
 {
-	RsslNotifierImpl *pNotifierImpl = (RsslNotifierImpl*)malloc(sizeof(RsslNotifierImpl));
+	RsslNotifierImpl *pNotifierImpl = (RsslNotifierImpl*)_rsslMalloc(sizeof(RsslNotifierImpl));
+
+	if (pNotifierImpl == NULL)
+		return NULL;
+
 	memset(pNotifierImpl, 0, sizeof(RsslNotifierImpl));
 
 	pNotifierImpl->_maxEvents = maxEventsHint;
-	pNotifierImpl->_events = (RsslNotifierEventImpl**)malloc(maxEventsHint * sizeof(RsslNotifierEventImpl**));
+	pNotifierImpl->_events = (RsslNotifierEventImpl**)_rsslMalloc(maxEventsHint * sizeof(RsslNotifierEventImpl**));
 	if (pNotifierImpl->_events == NULL)
 	{
 		rsslDestroyNotifier(&pNotifierImpl->base);
 		return NULL;
 	}
 
-	pNotifierImpl->base.notifiedEvents = (RsslNotifierEvent**)malloc(maxEventsHint * sizeof(RsslNotifierEvent**));
+	pNotifierImpl->base.notifiedEvents = (RsslNotifierEvent**)_rsslMalloc(maxEventsHint * sizeof(RsslNotifierEvent**));
 	if (pNotifierImpl->base.notifiedEvents == NULL)
 	{
 		rsslDestroyNotifier(&pNotifierImpl->base);
@@ -86,7 +91,7 @@ RSSL_API RsslNotifier *rsslCreateNotifier(int maxEventsHint)
 	}
 
 #ifndef WIN32
-	pNotifierImpl->_pollFds = (struct pollfd*)malloc(maxEventsHint * sizeof(struct pollfd));
+	pNotifierImpl->_pollFds = (struct pollfd*)_rsslMalloc(maxEventsHint * sizeof(struct pollfd));
 	if (pNotifierImpl->_pollFds == NULL)
 	{
 		rsslDestroyNotifier(&pNotifierImpl->base);

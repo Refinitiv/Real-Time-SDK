@@ -455,13 +455,11 @@ static int _addNewHeaderLine(rwsHttpHdr_t *httpHdr)
 	if (httpHdr == 0)
 		return (-1);
 
-	hdrLn = (headerLine_t *)realloc((void*)(httpHdr->lines),(httpHdr->total+1)*sizeof(struct headerLine));
+	hdrLn = (headerLine_t *)_rsslRealloc((void*)(httpHdr->lines), httpHdr->total * sizeof(struct headerLine),(httpHdr->total+1)*sizeof(struct headerLine));
 	if (!hdrLn)
 		return (-1);
 
 	httpHdr->lines = hdrLn;
-	hdrLn = &httpHdr->lines[httpHdr->total];
-
 	httpHdr->total++;
 
 	return httpHdr->total;
@@ -673,7 +671,7 @@ static RsslRet deepCopyCookies(RsslUserCookies* outCookies, RsslUserCookies *inC
 		if (outCookies->cookie == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
-			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Unable to allocate memory for cookies", __FILE__, __LINE__);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error: 1001 Unable to allocate memory for cookies.", __FILE__, __LINE__);
 			return RSSL_RET_FAILURE;
 		}
 
@@ -693,8 +691,12 @@ static RsslRet deepCopyCookies(RsslUserCookies* outCookies, RsslUserCookies *inC
 
 				_rsslFree(outCookies->cookie);
 
+				/* Set to NULL as the cookies is freed */
+				outCookies->cookie = NULL;
+				outCookies->numberOfCookies = 0;
+
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
-				snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Unable to allocate memory for cookies", __FILE__, __LINE__);
+				snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error: 1001 Unable to allocate memory for cookie data.", __FILE__, __LINE__);
 				return RSSL_RET_FAILURE;
 			}
 			memset((void*)outCookies->cookie[line].data, 0, (size_t)(inCookies->cookie[line].length + 1));
@@ -744,7 +746,7 @@ rwsSubProtocol_t rwsValidateSubProtocolResponse(rwsSession_t * wsSess, RsslBuffe
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT, 
-									"<%s:%d> Failed to allocate memory for protocolName.", 
+									"<%s:%d> Error 1001: Failed to allocate memory for protocolName.", 
 									__FUNCTION__,__LINE__);
 			return (RWS_SP_NONE);
 		}
@@ -796,7 +798,7 @@ rwsSubProtocol_t rwsValidateSubProtocolRequest(rwsSession_t * wsSess, const char
 		pStr = (char*)strdup(srvrList);
 		if (pStr == NULL)
 		{
-			_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
+			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 				"<%s:%d>: Failed to allocate memory for Server sub-protocol list.\n", __FUNCTION__, __LINE__);
 			return RWS_SP_NONE;
@@ -852,7 +854,7 @@ rwsSubProtocol_t rwsValidateSubProtocolRequest(rwsSession_t * wsSess, const char
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT, 
-									"<%s:%d> Failed to allocate memory for protocolName.", 
+									"<%s:%d> Error 1001: Failed to allocate memory for protocolName.", 
 									__FUNCTION__,__LINE__);
 			
 			/* Overrides the setting value to indicate failure. */
@@ -895,6 +897,7 @@ char * rwsSetSubProtocols(const char *protocols, RsslBool deprecate, RsslBool is
 	pProtList = (char*)_rsslMalloc((sizeof(char)*pLen) + rwsSubProtocols[1].oldProtocolName.length + 20);
 	if (pProtList == 0)
 	{
+		_rsslFree(pStr);
 		_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 		snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 			"<%s:%d> Failed to allocate memory for protocolList.",
@@ -1178,6 +1181,7 @@ rtr_msgb_t *checkSizeAndRealloc(rtr_msgb_t* bufferObj, size_t additionalLength, 
 		snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 			"<%s:%d> Unsupported overall length for fragmented message",
 			__FILE__, __LINE__);
+		rtr_smplcFreeMsg(bufferObj);
 		return(0);
 	}
 
@@ -1198,6 +1202,7 @@ rtr_msgb_t *checkSizeAndRealloc(rtr_msgb_t* bufferObj, size_t additionalLength, 
 				snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 					"<%s:%d> Buffer size overflow in fragmented buffer resize",
 					__FUNCTION__, __LINE__);
+				rtr_smplcFreeMsg(bufferObj);
 				return 0;
 			}
 
@@ -1216,6 +1221,7 @@ rtr_msgb_t *checkSizeAndRealloc(rtr_msgb_t* bufferObj, size_t additionalLength, 
 				snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 					"<%s:%d> Buffer size overflow in fragmented buffer resize",
 					__FUNCTION__, __LINE__);
+				rtr_smplcFreeMsg(bufferObj);
 				return 0;
 			}
 
@@ -1234,6 +1240,7 @@ rtr_msgb_t *checkSizeAndRealloc(rtr_msgb_t* bufferObj, size_t additionalLength, 
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 					"<%s:%d> Unsupported overall length for fragmented message",
 					__FILE__,__LINE__);
+			rtr_smplcFreeMsg(bufferObj);
 			return(0);
 		}
 
@@ -1243,6 +1250,8 @@ rtr_msgb_t *checkSizeAndRealloc(rtr_msgb_t* bufferObj, size_t additionalLength, 
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 					"<%s:%d> Could not allocate memory for session's reassembly/decompress buffer",
 					__FILE__,__LINE__);
+
+			rtr_smplcFreeMsg(bufferObj);
 			return(0);
 		}
 	
@@ -1269,6 +1278,7 @@ rtr_msgb_t *doubleSizeAndRealloc(rtr_msgb_t* bufferObj, size_t readLength, size_
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 				"<%s:%d> Buffer size overflow in buffer resize",
 				__FUNCTION__, __LINE__);
+			rtr_smplcFreeMsg(bufferObj);
 			return 0;
 		}
 		tempBufferObj = ipcAllocGblMsg(bufferObj->maxLength * 2);
@@ -1286,6 +1296,8 @@ rtr_msgb_t *doubleSizeAndRealloc(rtr_msgb_t* bufferObj, size_t readLength, size_
 		snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 			"<%s:%d> Could not allocate memory for session's reassembly/decompress buffer",
 			__FILE__, __LINE__);
+
+		rtr_smplcFreeMsg(bufferObj);
 		return(0);
 	}
 		
@@ -1375,7 +1387,7 @@ RsslInt32 rwsReadHttpHeader(char *data, RsslInt32 datalen, RsslInt32 startOffset
 			if (_addNewHeaderLine(httpHdr) < 0)
 			{
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
-				snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Failed to allocate memory to add HTTP a header", __FILE__, __LINE__);
+				snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error 1001: Failed to allocate memory to add HTTP a header", __FILE__, __LINE__);
 				return (-1);
 			}
 
@@ -1383,7 +1395,11 @@ RsslInt32 rwsReadHttpHeader(char *data, RsslInt32 datalen, RsslInt32 startOffset
 			if (line == 0)
 			{
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
-				snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Failed to allocate memory to parse HTTP a header", __FILE__, __LINE__);
+				snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error 1001: Failed to allocate memory to parse HTTP a header", __FILE__, __LINE__);
+
+				/* Clears the new header's field and value to properly cleanup rwsHttpHdr_t later */
+				httpHdr->lines[httpHdr->total - 1].data = NULL;
+
 				return (-1);
 			}
 
@@ -1587,7 +1603,7 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Failed to allocate memory for rwsSession struct.", __FUNCTION__,__LINE__);
+					"<%s:%d> Error 1001: Failed to allocate memory for rwsSession struct.", __FUNCTION__,__LINE__);
 			return(-1);
 		}
 		_DEBUG_TRACE_INIT("rwsSession 0x%p *0x%p\n", 
@@ -1749,7 +1765,7 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 					{
 						_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 						snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-								"<%s:%d> Failed to allocate memory for Sec-Websocket-Key value.", 
+								"<%s:%d> Error 1001: Failed to allocate memory for Sec-Websocket-Key value.", 
 								__FUNCTION__,__LINE__);
 						return(-1);
 					}
@@ -1799,9 +1815,6 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 				wsSess->protocol = rwsValidateSubProtocolRequest(wsSess, wsSess->server->protocolList, pValue, 0, error);
 				if (error->rsslErrorId == RSSL_RET_FAILURE)
 				{
-					_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
-					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-						"<%s:%d> Unable to read sub-protocol Request ", __FUNCTION__,__LINE__);
 					return (-1);
 				}
 				_DEBUG_TRACE_PARSE_HTTP("SubProtocol set '%s' (%d)\n", 
@@ -1877,7 +1890,7 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 				{
 					_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-								"<%s:%d> Failed to allocate memory for Host token value.", 
+								"<%s:%d> Error 1001: Failed to allocate memory for Host token value.", 
 								__FUNCTION__,__LINE__);
 					return(-1);
 				}
@@ -1888,7 +1901,7 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 				{
 					_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-								"<%s:%d> Failed to allocate memory for hostname token value.", 
+								"<%s:%d> Error 1001: Failed to allocate memory for HostName token value.", 
 								__FUNCTION__,__LINE__);
 					return(-1);
 				}
@@ -1906,7 +1919,7 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 					{
 						_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 						snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-									"<%s:%d> Failed to allocate memory for port token value.", 
+									"<%s:%d> Error 1001: Failed to allocate memory for Port token value.", 
 									__FUNCTION__,__LINE__);
 						return(-1);
 					}
@@ -1931,7 +1944,7 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 				{
 					_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-						"<%s:%d> Failed to allocate memory for Origin value.",
+						"<%s:%d> Error 1001: Failed to allocate memory for Origin value.",
 						__FUNCTION__, __LINE__);
 					return(-1);
 				}
@@ -2001,7 +2014,7 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 								{
 									_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 									snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-											"<%s:%d> Failed to allocate memory for authentication token.", 
+											"<%s:%d> Error 1001: Failed to allocate memory for authentication token.", 
 											__FUNCTION__,__LINE__);
 									return(-1);
 								}
@@ -2033,7 +2046,7 @@ RsslInt32 rwsReadOpeningHandshake(char *data, RsslInt32 datalen, RsslInt32 start
 				{
 					_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 					snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-							"<%s:%d> Failed to allocate memory for User-Agent string.", 
+							"<%s:%d> Error 1001: Failed to allocate memory for User-Agent string.", 
 							__FUNCTION__,__LINE__);
 					return(-1);
 				}
@@ -2174,7 +2187,7 @@ RsslInt32 rwsReadResponseHandshake(RsslSocketChannel * rsslSocketChannel, char *
 					{
 						_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 						snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-							"<%s:%d> Failed to allocate memory for Sec-Websocket-Key value.", 
+							"<%s:%d> Error 1001: Failed to allocate memory for Sec-Websocket-Key value.", 
 							__FUNCTION__,__LINE__);
 						return(-1);
 					}
@@ -2234,9 +2247,6 @@ RsslInt32 rwsReadResponseHandshake(RsslSocketChannel * rsslSocketChannel, char *
 				wsSess->protocol = rwsValidateSubProtocolResponse(wsSess, pValue, 0, error);
 				if (wsSess->protocol == RWS_SP_NONE)
 				{
-					_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
-					snprintf((error->text), MAX_RSSL_ERROR_TEXT,
-								"<%s:%d> Error with protocol response ", __FUNCTION__,__LINE__);
 					return(-400);
 				}
 			}
@@ -2397,7 +2407,7 @@ ripcSessInit rwsSendOpeningHandshake(RsslSocketChannel *rsslSocketChannel, ripcS
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Failed to allocate memory for rwsSession struct.", __FUNCTION__,__LINE__);
+					"<%s:%d> Error 1001: Failed to allocate memory for rwsSession struct.", __FUNCTION__,__LINE__);
 			return(-1);
 		}
 		_DEBUG_TRACE_INIT("rwsSession 0x%p *0x%p\n", 
@@ -2467,7 +2477,7 @@ ripcSessInit rwsSendOpeningHandshake(RsslSocketChannel *rsslSocketChannel, ripcS
 		if (wsSess->keyNonce.data == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
-			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error allocating memory for client key token, Sec-Websocket-Key token value.", __FUNCTION__, __LINE__);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error 1001: Could not allocate memory for client key token, Sec-Websocket-Key token value.", __FUNCTION__, __LINE__);
 			return(-1);
 		}
 		wsSess->keyNonce.length = (RsslUInt32)strlen(wsSess->keyNonce.data);
@@ -2478,7 +2488,7 @@ ripcSessInit rwsSendOpeningHandshake(RsslSocketChannel *rsslSocketChannel, ripcS
 		if (wsSess->keyAccept.data == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
-			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error allocating memory expected client token in Sec-Websocket-Accept field.", __FUNCTION__, __LINE__);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error 1001: Could not allocate memory expected client token in Sec-Websocket-Accept field.", __FUNCTION__, __LINE__);
 			return(-1);
 		}
 		wsSess->keyAccept.length = (RsslUInt32)strlen(wsSess->keyAccept.data);
@@ -2692,6 +2702,16 @@ ripcSessInit rwsWaitResponseHandshake(RsslSocketChannel * rsslSocketChannel, rip
 			rsslSocketChannel->maxMsgSize = (RsslUInt32)(wsSess->maxMsgSize + RWS_MAX_HEADER_SIZE);
 			/* Initialize the input buffer */
 			rsslSocketChannel->inputBuffer = ipcAllocGblMsg((rsslSocketChannel->maxMsgSize * rsslSocketChannel->readSize));
+
+			if (rsslSocketChannel->inputBuffer == 0)
+			{
+				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+				snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+					"<%s:%d> Error: 1001 Could not allocate memory for session's input buffer",
+					__FILE__, __LINE__);
+
+				return(RIPC_CONN_ERROR);
+			}
 		}
 
 		MemCopyByInt(rsslSocketChannel->inputBuffer->buffer, (pBuf + httpHeaderLen), putback);
@@ -2834,6 +2854,16 @@ ripcSessInit rwsWaitResponseHandshake(RsslSocketChannel * rsslSocketChannel, rip
 			rsslSocketChannel->maxMsgSize = (RsslUInt32)(wsSess->maxMsgSize + RWS_MAX_HEADER_SIZE);
 			/* Initialize the input buffer */
 			rsslSocketChannel->inputBuffer = ipcAllocGblMsg((size_t)rsslSocketChannel->maxMsgSize * (size_t)rsslSocketChannel->readSize);
+
+			if (rsslSocketChannel->inputBuffer == 0)
+			{
+				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+				snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+					"<%s:%d> Error: 1001 Could not allocate memory for session's input buffer",
+					__FILE__, __LINE__);
+
+				return(RIPC_CONN_ERROR);
+			}
 		}
 
 		estimatedMaxPayload = rsslSocketChannel->maxMsgSize * rsslSocketChannel->numInputBufs * 100;
@@ -2844,7 +2874,7 @@ ripcSessInit rwsWaitResponseHandshake(RsslSocketChannel * rsslSocketChannel, rip
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-				"<%s:%d> Could not allocate memory for session's reassembly buffer",
+				"<%s:%d> Error: 1001 Could not allocate memory for session's reassembly buffer",
 				__FILE__, __LINE__);
 
 			return(RIPC_CONN_ERROR);
@@ -2866,7 +2896,7 @@ ripcSessInit rwsWaitResponseHandshake(RsslSocketChannel * rsslSocketChannel, rip
 			{
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 				snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Error: 1001 Could not compression allocate buffer memory.\n",
+					"<%s:%d> Error: 1001 Could not allocate compression buffer memory.\n",
 					__FILE__, __LINE__);
 
 				return(RIPC_CONN_ERROR);
@@ -2895,7 +2925,7 @@ ripcSessInit rwsWaitResponseHandshake(RsslSocketChannel * rsslSocketChannel, rip
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-				"<%s:%d> Error: 1001 Could not allocate compression buffer memory.\n",
+				"<%s:%d> Error: 1001 Could not allocate current buffer memory.\n",
 				__FILE__, __LINE__);
 
 			return(RIPC_CONN_ERROR);
@@ -3027,7 +3057,7 @@ RsslInt32 rwsSendResponseHandshake(RsslSocketChannel *rsslSocketChannel, rwsSess
 		if (wsSess->keyAccept.data == 0)
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
-			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error allocating memory for response field, Sec-Websocket-Accept value.", __FUNCTION__, __LINE__);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> Error 1001: Could not allocate memory for response field, Sec-Websocket-Accept value.", __FUNCTION__, __LINE__);
 			return(-1);
 		}
 
@@ -3128,7 +3158,7 @@ ripcSessInit rwsAcceptWebSocket(RsslSocketChannel *rsslSocketChannel, RsslError 
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text,MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Could not allocate memory for session's output buffer",
+					"<%s:%d> Error 1001: Could not allocate memory for session's output buffer.",
 						__FILE__,__LINE__);
 
 			return(RIPC_CONN_ERROR);
@@ -3150,7 +3180,7 @@ ripcSessInit rwsAcceptWebSocket(RsslSocketChannel *rsslSocketChannel, RsslError 
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-				"<%s:%d> Could not allocate memory for session's reassembly buffer",
+				"<%s:%d> Error: 1001 Could not allocate memory for session's reassembly buffer",
 				__FILE__, __LINE__);
 
 			return(RIPC_CONN_ERROR);
@@ -3166,6 +3196,16 @@ ripcSessInit rwsAcceptWebSocket(RsslSocketChannel *rsslSocketChannel, RsslError 
 		}
 
 		rsslSocketChannel->curInputBuf = ipcDupGblMsg(rsslSocketChannel->inputBuffer);
+		if (rsslSocketChannel->curInputBuf == 0)
+		{
+			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
+				"<%s:%d> Error 1001: Could not allocate memory for session's current input buffer.",
+				__FILE__, __LINE__);
+
+			return(RIPC_CONN_ERROR);
+		}
+
 		rsslSocketChannel->guarBufPool = rtr_dfltcAllocatePool(
 											rsslSocketChannel->server->maxGuarMsgs, 
 											rsslSocketChannel->server->maxGuarMsgs, 10, 
@@ -3177,7 +3217,7 @@ ripcSessInit rwsAcceptWebSocket(RsslSocketChannel *rsslSocketChannel, RsslError 
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text,MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Could not allocate memory for session's output buffer",
+					"<%s:%d> Error 1001: Could not allocate memory for session's output buffer",
 						__FILE__,__LINE__);
 			
 			return(RIPC_CONN_ERROR);
@@ -3884,7 +3924,7 @@ void handleWebSocketMessages(RsslSocketChannel* rsslSocketChannel, RsslRet* read
 				{
 					_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 					snprintf((error->text), MAX_RSSL_ERROR_TEXT,
-						"<%s:%d> Failed to resize reassemblyBuffer while processing WS_CONT frame",
+						"<%s:%d> Error 1001: Failed to resize reassemblyBuffer while processing WS_CONT frame",
 						__FUNCTION__, __LINE__);
 					*readret = RSSL_RET_FAILURE;
 					return;
@@ -3923,7 +3963,7 @@ void handleWebSocketMessages(RsslSocketChannel* rsslSocketChannel, RsslRet* read
 					_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 					snprintf((error->text),
 						MAX_RSSL_ERROR_TEXT,
-						"<%s:%d> Failed to resize reassemblyBuffer while processing the first fragmentation",
+						"<%s:%d> Error 1001: Failed to resize reassemblyBuffer while processing the first fragmentation",
 						__FUNCTION__, __LINE__);
 					*readret = RSSL_RET_FAILURE;
 					return;
@@ -3961,7 +4001,7 @@ void handleWebSocketMessages(RsslSocketChannel* rsslSocketChannel, RsslRet* read
 			{
 				_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 				snprintf((error->text), MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Failed to resize for reassemblyBuffer while processing the last WS_CONT frame",
+					"<%s:%d> Error 1001: Failed to resize for reassemblyBuffer while processing the last WS_CONT frame",
 					__FUNCTION__, __LINE__);
 				*readret = RSSL_RET_FAILURE;
 				return;
@@ -4006,7 +4046,7 @@ void handleWebSocketMessages(RsslSocketChannel* rsslSocketChannel, RsslRet* read
 						{
 							_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 							snprintf((error->text), MAX_RSSL_ERROR_TEXT,
-								"<%s:%d> Resizing the fragmentation decompressed buffer failed for WS frame in reassembly ",
+								"<%s:%d> Error 1001: Resizing the fragmentation decompressed buffer failed for WS frame in reassembly ",
 								__FUNCTION__, __LINE__);
 							*readret = RSSL_RET_FAILURE;
 							return;
@@ -4050,7 +4090,7 @@ void handleWebSocketMessages(RsslSocketChannel* rsslSocketChannel, RsslRet* read
 								{
 									_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 									snprintf((error->text), MAX_RSSL_ERROR_TEXT,
-										"<%s:%d> Resizing the the fragmentation decompressed buffer failed for WS frame in reassembly ",
+										"<%s:%d> Error 1001: Resizing the the fragmentation decompressed buffer failed for WS frame in reassembly ",
 										__FUNCTION__, __LINE__);
 									*readret = RSSL_RET_FAILURE;
 									return;
@@ -4164,7 +4204,7 @@ void handleWebSocketMessages(RsslSocketChannel* rsslSocketChannel, RsslRet* read
 								{
 									_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 									snprintf((error->text), MAX_RSSL_ERROR_TEXT,
-										"<%s:%d> Resizing the reassembly buffer failed for WS frame in reassembly ",
+										"<%s:%d> Error 1001: Resizing the reassembly buffer failed for WS frame in reassembly ",
 										__FUNCTION__, __LINE__);
 									*readret = RSSL_RET_FAILURE;
 									return;
@@ -6505,7 +6545,7 @@ RsslRet rwsInitSessionOptions(RsslSocketChannel *rsslSocketChannel, RsslWSocketO
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Failed to allocate memory for rwsSession struct.", __FUNCTION__,__LINE__);
+					"<%s:%d> Error: 1001 Failed to allocate memory for rwsSession struct.", __FUNCTION__,__LINE__);
 			return RSSL_RET_FAILURE;
 		}
 		_DEBUG_TRACE_INIT("rwsSession 0x%p *0x%p\n", 
@@ -6572,7 +6612,7 @@ RsslRet rwsInitSessionOptions(RsslSocketChannel *rsslSocketChannel, RsslWSocketO
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-					"<%s:%d>: Failed sub-protocols list init\n", __FUNCTION__, __LINE__);
+					"<%s:%d> Error: 1001 Failed to initialize sub-protocols list.\n", __FUNCTION__, __LINE__);
 			return RSSL_RET_FAILURE;
 		}
 	}
@@ -6591,7 +6631,7 @@ RsslRet rwsInitServerOptions(RsslServerSocketChannel *rsslServerSocketChannel, R
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-					"<%s:%d> Failed to allocate memory for rwsServer struct.", __FUNCTION__,__LINE__);
+					"<%s:%d> Error: 1001 Failed to allocate memory for rwsServer struct.", __FUNCTION__,__LINE__);
 			return RSSL_RET_FAILURE;
 		}
 		_DEBUG_TRACE_INIT("rwsServer 0x%p *0x%p\n", 
@@ -6613,7 +6653,7 @@ RsslRet rwsInitServerOptions(RsslServerSocketChannel *rsslServerSocketChannel, R
 		{
 			_rsslSetError(error, NULL, RSSL_RET_FAILURE, errno);
 			snprintf((error->text), MAX_RSSL_ERROR_TEXT,
-					"<%s:%d>: Failed sub-protocols list init\n", __FUNCTION__, __LINE__);
+					"<%s:%d> Error: 1001 Failed to initialize sub-protocols list.\n", __FUNCTION__, __LINE__);
 			return RSSL_RET_FAILURE;
 		}
 	}

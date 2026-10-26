@@ -7,7 +7,7 @@
  */
 
 #include <stdio.h>
-#include <malloc.h>
+#include "rtr/rsslAlloc.h"
 
 #include "rtr/cutildfltcbuffer.h"
 
@@ -133,7 +133,7 @@ static int rtr_dfltcIncreasePool( rtr_dfltcbufferpool_t *pool, int bufs )
 
 	while (numBufs < bufs)
 	{
-		memory = malloc(sizeof(rtr_datab_t) + sizeof(rtr_msgb_t) + rtr_cbufferCppOverhead + pool->bufpool.maxBufSize);
+		memory = _rsslMalloc(sizeof(rtr_datab_t) + sizeof(rtr_msgb_t) + rtr_cbufferCppOverhead + pool->bufpool.maxBufSize);
 		if (memory)
 		{
 			dblk = (rtr_datab_t*)memory;
@@ -201,7 +201,7 @@ static int rtr_dfltcIncreaseMblks( rtr_dfltcbufferpool_t *pool, int bufs )
 	if ( bytesNeeded < (sizeof(rtr_msgb_t) + sizeof(RsslQueueLink)) )
 		return(-1);
 
-	memory = malloc(bytesNeeded);
+	memory = _rsslMalloc(bytesNeeded);
 	if (memory)
 	{
 		/* the mblock list is a queue header followed by an rtr_msgb_t structure, then the memory for the block
@@ -930,7 +930,7 @@ rtr_dfltcbufferpool_t *rtr_dfltcAllocPool(	int init_bufs, int max_bufs,int incre
 {
 	rtr_dfltcbufferpool_t *retpool;
 
-	retpool = (rtr_dfltcbufferpool_t*)malloc(sizeof(rtr_dfltcbufferpool_t));
+	retpool = (rtr_dfltcbufferpool_t*)_rsslMalloc(sizeof(rtr_dfltcbufferpool_t));
 	if (retpool)
 	{
 		rsslInitQueue(&(retpool->freeList));

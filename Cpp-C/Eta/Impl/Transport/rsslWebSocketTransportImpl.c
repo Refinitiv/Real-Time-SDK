@@ -293,7 +293,7 @@ char* increaseSizeAndRealloc(char* pOldDataBuffer, RsslUInt32 originalBufferLeng
 	char* ptempBuffer = NULL;
 	if (newSize > 0)
 	{
-		ptempBuffer = (char*)malloc(newSize);
+		ptempBuffer = (char*)_rsslMalloc(newSize);
 	}
 
 	if (ptempBuffer == NULL)
@@ -824,9 +824,18 @@ RSSL_RSSL_SOCKET_IMPL_FAST(rsslBufferImpl*) rsslWebSocketGetBuffer(rsslChannelIm
 		{
 			_rsslSetError(error, &rsslChnlImpl->Channel, RSSL_RET_BUFFER_NO_BUFFERS, 0);
 			snprintf(error->text, MAX_RSSL_ERROR_TEXT,
-				"<%s:%d> Error: 0016 rsslSocketGetBuffer() Cannot allocate memory of size %d for buffer.\n", __FILE__, __LINE__, size);
+				"<%s:%d> Error: 0016 rsslWebSocketGetBuffer() Cannot allocate memory for fragmentation of size %d for buffer.\n", __FILE__, __LINE__, size);
 			/* return ripc buffer */
 			ipcReleaseDataBuffer(rsslSocketChannel, ipcBuf, error);
+
+			/* Returns rsslBufferImpl back to the pool. */
+			IPC_MUTEX_LOCK(rsslSocketChannel);
+
+			_rsslCleanBuffer(rsslBufImpl);
+			rsslInitQueueLink(&(rsslBufImpl->link1));
+			rsslQueueAddLinkToBack(&(rsslChnlImpl->freeBufferList), &(rsslBufImpl->link1));
+
+			IPC_MUTEX_UNLOCK(rsslSocketChannel);
 
 			return NULL;
 		}

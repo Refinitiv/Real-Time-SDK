@@ -252,7 +252,10 @@ rsslChannelImpl *_rsslNewChannel()
 		}
 	}
 
-	RTR_ATOMIC_SET(chnl->isBeingClosed, 0);
+	if (chnl)
+	{
+		RTR_ATOMIC_SET(chnl->isBeingClosed, 0);
+	}
 
 	mutexFuncs.staticMutexUnlock();
 
@@ -280,8 +283,11 @@ rsslServerImpl *_rsslNewServer()
 		}
 	}
 
-	srvr->serverCountersInfo.countOfFreeServerList = rsslQueueGetElementCount(&freeServerList);
-	srvr->serverCountersInfo.countOfActiveServerList = rsslQueueGetElementCount(&activeServerList);
+	if (srvr)
+	{
+		srvr->serverCountersInfo.countOfFreeServerList = rsslQueueGetElementCount(&freeServerList);
+		srvr->serverCountersInfo.countOfActiveServerList = rsslQueueGetElementCount(&activeServerList);
+	}
 
 	mutexFuncs.staticMutexUnlock();
 	return srvr;
@@ -1069,7 +1075,7 @@ RsslRet rsslInitComponentVersion(rsslChannelImpl *rsslChnlImpl, RsslError *error
 		if ((rsslChnlImpl->componentVer.componentVersion.data = _rsslMalloc(length + RSSL_ComponentVersionEnd_Len + Rssl_ComponentVersionPlatform_Len + Rssl_Bits_Len + rsslLinkTypeLen)) == NULL)
 		{
 			_rsslSetError(error, chnl, RSSL_RET_FAILURE, 0);
-			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> rsslInitChannel() Error: 0005 Memory allocation failed", __FILE__, __LINE__);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> rsslInitChannel() Error: 0005 Memory allocation failed for component version.", __FILE__, __LINE__);
 			rsslChnlImpl->Channel.state = RSSL_CH_STATE_CLOSED;
 			return RSSL_RET_FAILURE;
 		}
@@ -1106,7 +1112,7 @@ RsslRet rsslInitComponentVersion(rsslChannelImpl *rsslChnlImpl, RsslError *error
 		if ((rsslChnlImpl->componentVer.componentVersion.data = _rsslMalloc(totalLength)) == NULL)
 		{
 			_rsslSetError(error, chnl, RSSL_RET_FAILURE, 0);
-			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> rsslInitChannel() Error: 0005 Memory allocation failed", __FILE__, __LINE__);
+			snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> rsslInitChannel() Error: 0005 Memory allocation failed for component version.", __FILE__, __LINE__);
 			rsslChnlImpl->Channel.state = RSSL_CH_STATE_CLOSED;
 			return RSSL_RET_FAILURE;
 		}
@@ -1437,7 +1443,7 @@ RsslChannel* rsslConnect(RsslConnectOptions *opts, RsslError *error)
 	{
 		/* error */
 		_rsslSetError(error, NULL, RSSL_RET_FAILURE, 0);
-		snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> rsslConnect() Error: 0005 could not allocate memory for new channel\n", __FILE__, __LINE__);
+		snprintf(error->text, MAX_RSSL_ERROR_TEXT, "<%s:%d> rsslConnect() Error: 0005 Could not allocate memory for new channel\n", __FILE__, __LINE__);
 
 		return NULL;
 	}
@@ -1646,7 +1652,13 @@ RsslRet rsslInitChannel(RsslChannel *chnl, RsslInProgInfo *inProg, RsslError *er
 	/* if we have connected component versioning, bridge it through on channel here */
 	if ((!rsslChnlImpl->componentVer.componentVersion.length) && (!rsslChnlImpl->componentVer.componentVersion.data))
 	{
-		if (rsslInitComponentVersion(rsslChnlImpl, error) != RSSL_RET_SUCCESS) return RSSL_RET_FAILURE;
+		if (rsslInitComponentVersion(rsslChnlImpl, error) != RSSL_RET_SUCCESS)
+		{
+			if (multiThread == RSSL_LOCK_GLOBAL_AND_CHANNEL)
+				RTR_ATOMIC_DECREMENT(rsslChnlImpl->activeThreadCount);
+
+			return RSSL_RET_FAILURE;
+		}
 	}
 
 	ret = ((*(rsslChnlImpl->channelFuncs->initChannel))(rsslChnlImpl, inProg, error));
@@ -2792,6 +2804,10 @@ RsslRet rsslUninitialize()
 	{
 		RTR_ATOMIC_SET(initialized,0);
 		_rsslCleanUp();
+
+		/* Allow the next rsslInitialize to select mutex functions matching its locking type */
+		RTR_ATOMIC_SET(initMutexFucs,0);
+
 		rsslUnloadTransport();
 
 #ifndef NO_ETA_CPU_BIND
