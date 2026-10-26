@@ -265,6 +265,8 @@ provider-TracePing-001: Alters Provider to trace Ping messages. Add option -xpin
 
 provider-ExtConn-001: Alters Provider to support 32 connections.
 
+provider-EnforceConnType-001: Alter Provider to include option for testing enforceMatchingConnection.
+
 Module:  VA Provider 
 -----------------
 
