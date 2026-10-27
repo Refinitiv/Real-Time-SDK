@@ -146,6 +146,8 @@ import com.refinitiv.eta.valueadd.domainrep.rdm.directory.Service;
  * <li>-aid Specifies the Application ID.
  * <li>-rtt enables rtt support by a consumer. If provider make distribution of RTT messages, consumer will return back them. In another case, consumer will ignore them.
  * <li>-pl Specifies the list of supported protocols
+ * <li>-httpHdr If specified, http header and query parameter data will be accessible through callback function
+ * <li>-queryParams Specifies a raw, percent-encoded WebSocket query without the leading '?' (for example, 'key1=value1&key1=value2')
  * <li>-jsonEnumExpand If specified, expand all enumerated values with a JSON protocol
  * </ul>
  *
@@ -492,6 +494,8 @@ public class Consumer implements ResponseCallback, HttpCallback
             CommandLine.parseArgs(new String[] { "-mp", defaultItemName });
         }
 
+        final String webSocketQueryParams = CommandLine.value("queryParams");
+
         // display product version information
         System.out.println(Codec.queryVersion().toString());
         System.out.println("Consumer initializing...");
@@ -579,7 +583,7 @@ public class Consumer implements ResponseCallback, HttpCallback
                     _tunnelingConnectOpts.encryptionOptions().connectionType(ConnectionTypes.HTTP);
                 else if (subProtocol.equals("websocket")) {
                     _tunnelingConnectOpts.encryptionOptions().connectionType(ConnectionTypes.WEBSOCKET);
-                    channelSession.getConnectOptions().wSocketOpts().protocols(CommandLine.value("pl"));
+                    applyWebSocketOptions(_tunnelingConnectOpts, webSocketQueryParams);
                 }
             }
         }
@@ -591,7 +595,7 @@ public class Consumer implements ResponseCallback, HttpCallback
             setHTTPconfiguration(_tunnelingConnectOpts);
         } else if (connectionType.equals("websocket")) {
             channelSession.setConnectionType(ConnectionTypes.WEBSOCKET);
-            channelSession.getConnectOptions().wSocketOpts().protocols(CommandLine.value("pl"));
+            applyWebSocketOptions(channelSession.getConnectOptions(), webSocketQueryParams);
         }
 
         // build tunneling and credentials config and pass to channelSession
@@ -1392,6 +1396,16 @@ public class Consumer implements ResponseCallback, HttpCallback
         channelSession.uninit(error);
     }
 
+    private void applyWebSocketOptions(ConnectOptions connectOptions, String queryParams)
+    {
+        connectOptions.wSocketOpts().protocols(CommandLine.value("pl"));
+        connectOptions.wSocketOpts().queryParams(queryParams);
+        if (CommandLine.booleanValue("httpHdr"))
+        {
+            connectOptions.wSocketOpts().httpCallback(this);
+        }
+    }
+
     private static void addCommandLineArgs()
     {
         CommandLine.programName("Consumer");
@@ -1435,6 +1449,8 @@ public class Consumer implements ResponseCallback, HttpCallback
         CommandLine.addOption("rtt", false, "Enables RTT feature.");
         CommandLine.addOption("encryptedConnectionType", "", "Specifies the encrypted connection type that will be used by the consumer.  Possible values are 'Socket', or 'http'");
         CommandLine.addOption("pl", DEFAULT_WS_PROTOCOL, "Specifies the list of protocols supported by the application");
+        CommandLine.addOption("httpHdr", false, "If specified, http header and query parameter data will be accessible through callback function");
+        CommandLine.addOption("queryParams", "", "Specifies a raw, percent-encoded WebSocket query without the leading '?' (for example, 'key1=value1&key1=value2')");
         CommandLine.addOption("jsonEnumExpand", false, "If specified, expand all enumerated values with a JSON protocol");
         CommandLine.addOption("spTLSv1.2", "Specifies for the application to be able to use TLS version 1.2. Default enables both TLS versions 1.2 and 1.3.");
         CommandLine.addOption("spTLSv1.3", "Specifies for the application to be able to use TLS version 1.3. Default enables both TLS versions 1.2 and 1.3.");
@@ -1460,6 +1476,14 @@ public class Consumer implements ResponseCallback, HttpCallback
             cookies.forEach((key, value) -> System.out.printf("%s: %s\n", key, value));
         } else {
             System.out.println("HTTP cookies is empty.");
+        }
+
+        final String queryParameters = httpMessage.getQueryParameters();
+        System.out.println("HTTP query data:");
+        if (Objects.nonNull(queryParameters) && !queryParameters.isEmpty()) {
+            System.out.println(queryParameters);
+        } else {
+            System.out.println("HTTP query is empty.");
         }
     }
 

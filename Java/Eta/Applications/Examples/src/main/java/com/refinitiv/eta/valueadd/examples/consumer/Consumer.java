@@ -1992,14 +1992,15 @@ public class Consumer implements ConsumerCallback, ReactorAuthTokenEventCallback
 
 		if (chnlInfo.shouldEnableEncrypted)
 		{
-			for (int i = 0; i < chnlInfo.connectionArg.consumerHostnames().size(); i++) {
-				ConnectOptions cOpt = chnlInfo.connectOptions.connectionList().get(i).connectOptions();
+			for (ReactorConnectInfo connectInfo : chnlInfo.connectOptions.connectionList()) {
+				ConnectOptions cOpt = connectInfo.connectOptions();
 				cOpt.connectionType(ConnectionTypes.ENCRYPTED);
 				cOpt.encryptionOptions().connectionType(consumerCmdLineParser.encryptedConnectionType());
 
 				if (consumerCmdLineParser.encryptedConnectionType() == ConnectionTypes.WEBSOCKET)
 				{
 					cOpt.wSocketOpts().protocols(consumerCmdLineParser.protocolList());
+					cOpt.wSocketOpts().queryParams(chnlInfo.connectionArg.queryParams());
 				}
 
 				setEncryptedConfiguration(cOpt);
@@ -2007,9 +2008,12 @@ public class Consumer implements ConsumerCallback, ReactorAuthTokenEventCallback
 		}
 		else if (chnlInfo.shouldEnableWebsocket)
 		{
-			ConnectOptions cOpt = chnlInfo.connectOptions.connectionList().get(0).connectOptions();
-			cOpt.connectionType(ConnectionTypes.WEBSOCKET);
-			cOpt.wSocketOpts().protocols(consumerCmdLineParser.protocolList());
+			for (ReactorConnectInfo connectInfo : chnlInfo.connectOptions.connectionList()) {
+				ConnectOptions cOpt = connectInfo.connectOptions();
+				cOpt.connectionType(ConnectionTypes.WEBSOCKET);
+				cOpt.wSocketOpts().protocols(consumerCmdLineParser.protocolList());
+				cOpt.wSocketOpts().queryParams(chnlInfo.connectionArg.queryParams());
+			}
 		}
 		else if (chnlInfo.shouldEnableHttp)
 		{

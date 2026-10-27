@@ -547,6 +547,8 @@ public class EmaFileConfigJunitTests extends TestCase
 		//XML contains "rssl.json.v2, rssl.rwf" but space will be removed after XML parsing.
 		strValue = JUnitTestConnect.configGetStringValue(testConfig, ConsChannelVal, JUnitTestConnect.ConfigGroupTypeChannel, JUnitTestConnect.WsProtocols);
 		TestUtilities.checkResult("WsProtocols == rssl.json.v2,rssl.rwf", "rssl.json.v2, rssl.rwf".contentEquals(strValue));
+		strValue = JUnitTestConnect.configGetStringValue(testConfig, ConsChannelVal, JUnitTestConnect.ConfigGroupTypeChannel, JUnitTestConnect.WsQueryParams);
+		TestUtilities.checkResult("WsQueryParams preserves the raw query", "UUID=12345&UUID=67890&=empty&flag&name=%C4%83".contentEquals(strValue));
 
 		// Checks ChannelType == RSSL_CONN_TYPE_ENCRYPTED and EncryptedProtocolType == RSSL_WEBSOCKET values from Channel_12
 		ConsChannelVal = "Channel_12";
@@ -559,6 +561,8 @@ public class EmaFileConfigJunitTests extends TestCase
 		TestUtilities.checkResult("Host == localhost", chanHost.contentEquals("localhost"));
 		chanPort = JUnitTestConnect.configGetChanPort(testConfig, ConsChannelVal);
 		TestUtilities.checkResult("Port == 14012", chanPort.contentEquals("14012"));
+		strValue = JUnitTestConnect.configGetStringValue(testConfig, ConsChannelVal, JUnitTestConnect.ConfigGroupTypeChannel, JUnitTestConnect.WsQueryParams);
+		TestUtilities.checkResult("Encrypted WsQueryParams preserves the raw query", "token=a%2Fb&region=us-east-1".contentEquals(strValue));
 
 		// Checks Server with ServerType == WEBSOCKET (should be parsed as SOCKET).
 		ConsChannelVal = "Server_3";
@@ -1947,7 +1951,7 @@ public class EmaFileConfigJunitTests extends TestCase
 
 			elementList.add(EmaFactory.createElementEntry().ascii("DefaultConsumer", "Consumer_1"));
 
-			innerElementList.add(EmaFactory.createElementEntry().ascii("Channel", "Channel_1"));
+			innerElementList.add(EmaFactory.createElementEntry().ascii("ChannelSet", "Channel_1, Channel_2"));
 			innerElementList.add(EmaFactory.createElementEntry().ascii("Dictionary", "Dictionary_1"));
 			innerElementList.add(EmaFactory.createElementEntry().intValue("ItemCountHint", 5000));
 			innerElementList.add(EmaFactory.createElementEntry().intValue("ServiceCountHint", 2000));
@@ -2003,9 +2007,18 @@ public class EmaFileConfigJunitTests extends TestCase
 			innerElementList.add(EmaFactory.createElementEntry().intValue("DirectWrite", 1));
 			innerElementList.add(EmaFactory.createElementEntry().intValue("InitializationTimeout", 66));
 			innerElementList.add(EmaFactory.createElementEntry().ascii("WsProtocols", "rssl.rwf, tr_json2"));
+			innerElementList.add(EmaFactory.createElementEntry().ascii("WsQueryParams", "id=1&id=2&=empty&flag&name=%C4%83"));
 			innerElementList.add(EmaFactory.createElementEntry().intValue("WsMaxMsgSize", 100500));
 
 			innerMap.add(EmaFactory.createMapEntry().keyAscii( "Channel_1", MapEntry.MapAction.ADD, innerElementList));
+			innerElementList.clear();
+
+			innerElementList.add(EmaFactory.createElementEntry().ascii("ChannelType", "ChannelType::RSSL_ENCRYPTED"));
+			innerElementList.add(EmaFactory.createElementEntry().ascii("EncryptedProtocolType", "EncryptedProtocolType::RSSL_WEBSOCKET"));
+			innerElementList.add(EmaFactory.createElementEntry().ascii("Host", "localhost"));
+			innerElementList.add(EmaFactory.createElementEntry().ascii("Port", "14003"));
+			innerElementList.add(EmaFactory.createElementEntry().ascii("WsQueryParams", "token=a%2Fb&region=us-east-1"));
+			innerMap.add(EmaFactory.createMapEntry().keyAscii( "Channel_2", MapEntry.MapAction.ADD, innerElementList));
 			innerElementList.clear();
 
 			elementList.add(EmaFactory.createElementEntry().map( "ChannelList", innerMap ));
@@ -2134,8 +2147,17 @@ public class EmaFileConfigJunitTests extends TestCase
 			// Check WebSocket attributes
 			strValue = JUnitTestConnect.activeConfigGetStringValue(cons, JUnitTestConnect.ConfigGroupTypeChannel, JUnitTestConnect.WsProtocols, 0);
 			TestUtilities.checkResult("WsProtocols == tr_json2", strValue.contentEquals("rssl.rwf, tr_json2"));
+			strValue = JUnitTestConnect.activeConfigGetStringValue(cons, JUnitTestConnect.ConfigGroupTypeChannel, JUnitTestConnect.WsQueryParams, 0);
+			TestUtilities.checkResult("WsQueryParams preserves the raw query", strValue.contentEquals("id=1&id=2&=empty&flag&name=%C4%83"));
 			intValue = JUnitTestConnect.activeConfigGetIntLongValue(cons, JUnitTestConnect.ConfigGroupTypeChannel, JUnitTestConnect.WsMaxMsgSize, 0);
 			TestUtilities.checkResult("WsMaxMsgSize == 100500", intValue == 100500);
+
+			channelConnType = JUnitTestConnect.activeConfigGetIntLongValue(cons, JUnitTestConnect.ConfigGroupTypeChannel, JUnitTestConnect.ChannelType, 1);
+			TestUtilities.checkResult("Channel_2 type == ChannelType::RSSL_ENCRYPTED", channelConnType == ChannelTypeEncrypted);
+			int encryptedProtocolType = JUnitTestConnect.activeConfigGetIntLongValue(cons, JUnitTestConnect.ConfigGroupTypeChannel, JUnitTestConnect.EncryptedProtocolType, 1);
+			TestUtilities.checkResult("Channel_2 encrypted protocol == ChannelType::RSSL_WEBSOCKET", encryptedProtocolType == ChannelTypeWebSocket);
+			strValue = JUnitTestConnect.activeConfigGetStringValue(cons, JUnitTestConnect.ConfigGroupTypeChannel, JUnitTestConnect.WsQueryParams, 1);
+			TestUtilities.checkResult("Encrypted WsQueryParams preserves the raw query", strValue.contentEquals("token=a%2Fb&region=us-east-1"));
 
 			intValue = JUnitTestConnect.activeConfigGetIntLongValue(cons, JUnitTestConnect.ConfigGroupTypeChannel, JUnitTestConnect.CompressionType, 0);
 			TestUtilities.checkResult("CompressionType == CompressionType::ZLib", intValue == CompressionTypeZLib);

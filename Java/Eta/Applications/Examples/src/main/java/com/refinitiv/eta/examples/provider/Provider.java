@@ -714,5 +714,13 @@ public class Provider implements ReceivedMsgCallback, HttpCallback
         } else {
             System.out.println("HTTP cookies is empty.");
         }
+
+        final String queryParameters = httpMessage.getQueryParameters();
+        System.out.println("HTTP query data:");
+        if (Objects.nonNull(queryParameters) && !queryParameters.isEmpty()) {
+            System.out.println(queryParameters);
+        } else {
+            System.out.println("HTTP query is empty.");
+        }
     }
 }

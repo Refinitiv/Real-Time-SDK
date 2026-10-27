@@ -870,6 +870,13 @@ public class ChannelSession
         copts.encryptionOptions().SecurityProvider(connectOptions.encryptionOptions().SecurityProvider());
         copts.encryptionOptions().KeyManagerAlgorithm(connectOptions.encryptionOptions().KeyManagerAlgorithm());
         copts.encryptionOptions().TrustManagerAlgorithm(connectOptions.encryptionOptions().TrustManagerAlgorithm());
+        if (connectOptions.encryptionOptions().connectionType() == ConnectionTypes.WEBSOCKET)
+        {
+            copts.wSocketOpts().protocols(connectOptions.wSocketOpts().protocols());
+            copts.wSocketOpts().maxMsgSize(connectOptions.wSocketOpts().maxMsgSize());
+            copts.wSocketOpts().httpCallback(connectOptions.wSocketOpts().httpCallback());
+            copts.wSocketOpts().queryParams(connectOptions.wSocketOpts().queryParams());
+        }
     }
 
     /**

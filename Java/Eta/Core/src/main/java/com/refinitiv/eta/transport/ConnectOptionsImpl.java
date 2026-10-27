@@ -8,8 +8,6 @@
 
 package com.refinitiv.eta.transport;
 
-import com.refinitiv.eta.transport.WSocketOptsImpl;
-
 class ConnectOptionsImpl implements ConnectOptions
 {
     private String _componentVersion;
@@ -83,8 +81,7 @@ class ConnectOptionsImpl implements ConnectOptions
         _tunneling.clear();
         _encryptionOpts.clear();
         _credentials.clear();
-        _wsocketOpts.protocols("");
-        _wsocketOpts.maxMsgSize(61440);
+        _wsocketOpts.clear();
     }
 
     @Override

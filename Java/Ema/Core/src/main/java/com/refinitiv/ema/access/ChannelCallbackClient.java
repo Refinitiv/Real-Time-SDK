@@ -1040,7 +1040,8 @@ class ChannelCallbackClient<T> implements ReactorChannelEventCallback
 				|| (channelCfg.rsslConnectionType == ConnectionTypes.ENCRYPTED && channelCfg.encryptedProtocolType == ConnectionTypes.WEBSOCKET)) {
 			cfgParameters
 					.append("WsMaxMsgSize ").append(channelCfg.wsMaxMsgSize).append(OmmLoggerClient.CR)
-					.append("WsProtocols ").append(channelCfg.wsProtocols).append(OmmLoggerClient.CR);
+					.append("WsProtocols ").append(channelCfg.wsProtocols).append(OmmLoggerClient.CR)
+					.append("WsQueryParams ").append(channelCfg.wsQueryParams).append(OmmLoggerClient.CR);
 		}
 
 		StringBuilder tempBlder = _baseImpl.strBuilder();
@@ -1231,6 +1232,7 @@ class ChannelCallbackClient<T> implements ReactorChannelEventCallback
 		if (reactorConnectInfo.connectOptions().connectionType() == ConnectionTypes.WEBSOCKET
 				|| reactorConnectInfo.connectOptions().encryptionOptions().connectionType() == ConnectionTypes.WEBSOCKET) {
 			reactorConnectInfo.connectOptions().wSocketOpts().protocols(channelConfig.wsProtocols);
+			reactorConnectInfo.connectOptions().wSocketOpts().queryParams(channelConfig.wsQueryParams);
 			reactorConnectInfo.connectOptions().wSocketOpts().maxMsgSize(channelConfig.wsMaxMsgSize);
 		}
 

@@ -170,6 +170,7 @@ class ConfigManager
 	public static final int EncryptedProtocolType = 211;
 	public static final int WsProtocols = 212;
 	public static final int WsMaxMsgSize = 213;
+	public static final int WsQueryParams = 214;
 
 	// Channel: Multicast
 	public static final int ChannelDisconnectOnGap = 300;
@@ -465,6 +466,7 @@ class ConfigManager
 		ChannelTagDict.add( "Location",ChannelLocation );
 		ChannelTagDict.add( "EncryptedProtocolType", EncryptedProtocolType);
 		ChannelTagDict.add("WsProtocols", WsProtocols);
+		ChannelTagDict.add("WsQueryParams", WsQueryParams);
 		ChannelTagDict.add("WsMaxMsgSize", WsMaxMsgSize);
 
 		// ConnectionTypes.MCAST
@@ -845,6 +847,7 @@ class ConfigManager
 			"ProxyHost",
 			"ProxyPort",
 			"WsProtocols",
+			"WsQueryParams",
 			"WarmStandbyChannelSet",
 			"WarmStandbyChannelName",
 			"StartingActiveServer",

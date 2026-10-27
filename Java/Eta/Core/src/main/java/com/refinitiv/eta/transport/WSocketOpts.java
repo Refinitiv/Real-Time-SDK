@@ -38,7 +38,7 @@ public interface WSocketOpts
 	 */
 	void maxMsgSize(long maxMsgSize);
 	
-	/*
+	/**
 	 * The maximum message size for reading/sending messages on WebSocket client.
 	 * 
 	 * @return the maximum message size
@@ -57,5 +57,23 @@ public interface WSocketOpts
 	 */
 	HttpCallback httpCallback();
 
+	/**
+	 * Specifies the raw query to append to the WebSocket handshake URI.
+	 * The query must be percent-encoded as necessary and must not include the leading {@code ?}.
+	 *
+	 * @param queryParams the raw, percent-encoded query
+	 */
+	void queryParams(String queryParams);
+
+	/**
+	 * Returns the raw query appended to the WebSocket handshake URI.
+	 *
+	 * @return the configured raw, percent-encoded query
+	 */
+	String queryParams();
+
+	/**
+	 * Clears the WebSocket transport options and restores their default values.
+	 */
 	void clear();
 }

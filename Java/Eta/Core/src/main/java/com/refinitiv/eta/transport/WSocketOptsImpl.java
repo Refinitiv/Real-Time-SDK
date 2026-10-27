@@ -13,6 +13,7 @@ class WSocketOptsImpl implements WSocketOpts {
 	private String _protocolList = "";
 	private long _maxMsgSize = 61440;
 	private HttpCallback _httpCallback;
+	private String _queryParams = "";
 
 	@Override
 	public void protocols(String protocolList) {
@@ -44,18 +45,33 @@ class WSocketOptsImpl implements WSocketOpts {
 		return _httpCallback;
 	}
 
+	@Override
+	public void queryParams(String queryParams)
+	{
+		_queryParams = queryParams == null ? "" : queryParams;
+	}
+
+	@Override
+	public String queryParams()
+	{
+		return _queryParams;
+	}
+
 	void copy(WSocketOptsImpl destOpts)
 	{
 		destOpts.protocols(_protocolList);
 		destOpts.maxMsgSize(_maxMsgSize);
 		destOpts.httpCallback(_httpCallback);
+		destOpts.queryParams(_queryParams);
 	}
 
 	@Override
-	public void clear() {
+	public void clear()
+	{
 		this._protocolList = "";
 		_maxMsgSize = 61440L;
 		_httpCallback = null;
+		_queryParams = "";
 	}
 
 	@Override
@@ -64,6 +80,7 @@ class WSocketOptsImpl implements WSocketOpts {
         return "WSocketOpts" + "\n" + 
                "\t\tprotocols: " + _protocolList + 
                "\t\tmaxMsgSize: " + _maxMsgSize +
-               "\t\thttpCallback: " + (_httpCallback != null);
+			   "\t\thttpCallback: " + (_httpCallback != null) +
+			   "\t\tqueryParams: " + _queryParams;
     }
 }

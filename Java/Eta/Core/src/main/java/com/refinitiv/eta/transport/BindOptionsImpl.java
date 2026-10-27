@@ -134,8 +134,7 @@ class BindOptionsImpl implements BindOptions
         _tcpOpts.tcpNoDelay(false);
         _sysRecvBufSize = 0;
         _groupAddress = null;
-        _wsocketOpts.protocols("");
-        _wsocketOpts.maxMsgSize(61440);
+        _wsocketOpts.clear();
         _encryptionOptions.clear();
     }
 

@@ -1313,6 +1313,13 @@
                             </xs:complexType>
                           </xs:element>
 
+                          <xs:element name="WsQueryParams" minOccurs="0" maxOccurs="1">
+                            <!-- a raw, percent-encoded WebSocket query without the leading '?' -->
+                            <xs:complexType>
+                              <xs:attribute name="value" type="xs:string" use="required" />
+                            </xs:complexType>
+                          </xs:element>
+
                         </xs:all>
                       </xs:complexType>
                     </xs:element> <!-- end Channel -->

@@ -18,6 +18,7 @@ public class ConnectionArg
 	int connectionType; /* type of the connection */
 	int encryptedConnectionType; /* Encrypted protocol for this connection */
 	String service; /* name of service to request items from on this connection */
+	private String queryParams = ""; /* raw WebSocket query, without the leading '?' */
 	
 	/* non-segmented connection */
 	String hostname; /* hostname of provider to connect to */
@@ -109,6 +110,26 @@ public class ConnectionArg
 	public int encryptedConnectionType()
 	{
 		return encryptedConnectionType;
+	}
+
+	/**
+	 * Returns the raw WebSocket query for this connection.
+	 *
+	 * @return the raw query without the leading question mark, or an empty string
+	 */
+	public String queryParams()
+	{
+		return queryParams;
+	}
+
+	/**
+	 * Sets the raw, pre-encoded WebSocket query for this connection.
+	 *
+	 * @param queryParams the raw query without the leading question mark
+	 */
+	public void queryParams(String queryParams)
+	{
+		this.queryParams = queryParams == null ? "" : queryParams;
 	}
 
 	/**

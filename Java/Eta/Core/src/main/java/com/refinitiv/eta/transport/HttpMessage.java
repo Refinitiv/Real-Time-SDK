@@ -30,6 +30,8 @@ public class HttpMessage {
 
     private Map<String, String> cookies;
 
+    private String queryParameters;
+
     private Buffer data;
 
     private Object userSpecObject;
@@ -42,6 +44,7 @@ public class HttpMessage {
         httpResponseConnectionInfo = new HttpResponseConnectionInfo();
         httpHeaders = new ArrayList<>();
         cookies = new HashMap<>();
+        queryParameters = "";
         data = CodecFactory.createBuffer();
     }
 
@@ -117,6 +120,24 @@ public class HttpMessage {
      */
     public void setCookies(Map<String, String> cookies) {
         this.cookies = cookies;
+    }
+
+    /**
+     * Returns the raw, percent-encoded query of HttpMessage without the leading {@code ?}.
+     *
+     * @return the raw query
+     */
+    public String getQueryParameters() {
+        return queryParameters;
+    }
+
+    /**
+     * Sets the raw, percent-encoded query of HttpMessage without the leading {@code ?}.
+     *
+     * @param queryParameters the raw query
+     */
+    public void setQueryParameters(String queryParameters) {
+        this.queryParameters = queryParameters == null ? "" : queryParameters;
     }
 
     /**

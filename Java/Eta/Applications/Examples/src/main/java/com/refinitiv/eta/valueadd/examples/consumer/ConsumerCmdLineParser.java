@@ -398,6 +398,22 @@ class ConsumerCmdLineParser implements CommandLineParser
 					protocolList = args[++argsCount];
 					++argsCount;
 				}
+				else if ("-queryParams".equals(args[argsCount]))
+				{
+					List<ConnectionArg> connections = connectionArgsParser.connectionList();
+					if (connections.isEmpty())
+					{
+						System.out.println("\nWebSocket query parameters must be specified after a connection.");
+						return false;
+					}
+					if (argsCount + 1 >= args.length)
+					{
+						System.out.println("\nMissing value for -queryParams.");
+						return false;
+					}
+					connections.get(connections.size() - 1).queryParams(args[++argsCount]);
+					++argsCount;
+				}
 				else if ("-sendJsonConvError".equals(args[argsCount]))
 				{
 					sendJsonConvError = true;
@@ -863,6 +879,7 @@ class ConsumerCmdLineParser implements CommandLineParser
 						   "\n     -tsAuth (optional) causes consumer to request authentication when opening a tunnel stream. This applies to both basic tunnel streams and those for queue messaging.\n" +
 						   "\n     -tsDomain (optional) specifes the domain a consumer uses when opening a tunnel stream. This applies to both basic tunnel streams and those for queue messaging.\n" +
 						   "\n -pl protocol list (defaults to rssl.rwf, tr_json2, rssl.json.v2)\n" +
+						   "\n -queryParams <query string> sets the preceding connection's raw, percent-encoded WebSocket query without the leading '?'. Applies to all its endpoints, including encrypted WebSocket connections.\n" +
 						   "\n -uname changes the username used when logging into the provider(required for V1 password credential logins)\n" +
 						   "\n -passwd changes the password used when logging into the provider(required for V1 password credential logins)\n" +
 						   "\n -clientId specifies a unique ID for application making the request to LDP token service, also known as AppKey generated using an AppGenerator for V1 password credentials. For V2 client credentials, this is the service account.(required for V1 password credential and V2 client credential logins)\n" +

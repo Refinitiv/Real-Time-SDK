@@ -20,6 +20,7 @@ import org.junit.rules.TestName;
 
 import java.net.URI;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -136,6 +137,7 @@ public class HttpWebSocketConfigurationJUnit {
     public void beforeTest() {
         httpWebSocketConfiguration.clear();
         webSocketSession = httpWebSocketConfiguration.getWsSession();
+        webSocketOptions.clear();
         webSocketSession.setWebSocketOpts(webSocketOptions);
 
         System.out.println(">>>>>>>>>>>>>>>>>>>>  " + testName.getMethodName() + " Test <<<<<<<<<<<<<<<<<<<<<<<");
@@ -347,6 +349,193 @@ public class HttpWebSocketConfigurationJUnit {
         assertTrue(clientSession.isConnectionUpgrade());
     }
 
+    @Test
+    public void givenRawQuery_whenExecuteHandshake_thenRequestUriContainsUnchangedQuery() {
+        final WebSocketHandler clientHandler = new WebSocketHandlerImpl();
+        clientHandler.initialize();
+
+        final WebSocketSession clientSession = clientHandler.getWsSession();
+        final WSocketOpts clientOptions = new WSocketOptsImpl();
+        final String queryParams = "id=1&id=2&=value&flag&empty=&name=%C4%83&symbols=!$'()*+,;=:@/?";
+
+        clientSession.setWebSocketOpts(clientOptions);
+        clientSession.setWebSocketUri(URI.create("/WebSocket"));
+        clientSession.setRecoveryVersion(1);
+        clientSession.setHost("server.example.com");
+        clientSession.getWsSessionKey().data(WS_KEY_EXAMPLE);
+        clientOptions.protocols(ALL_SUPPORTED_PROTOCOLS);
+        clientOptions.queryParams(queryParams);
+
+        final ByteBuffer dataBuffer = ByteBuffer.allocate(REQUEST_RESPONSE_BUFFER_SIZE);
+        int returnCode = clientHandler.createRequestHandshake(dataBuffer, error);
+
+        assertEquals(error.text(), TransportReturnCodes.SUCCESS, returnCode);
+        assertEquals("/WebSocket?" + queryParams,
+                clientSession.getHandshakeOpeningRequest().getHttpRequestConnectionInfo().getConnectionUri());
+
+        final WebSocketHandler serverHandler = new WebSocketHandlerImpl();
+        serverHandler.initialize();
+        final WebSocketSession serverSession = serverHandler.getWsSession();
+        serverSession.setWebSocketOpts(new WSocketOptsImpl());
+        serverSession.getWebSocketOpts().protocols(ALL_SUPPORTED_PROTOCOLS);
+
+        returnCode = serverHandler.readOpeningHandshake(dataBuffer, dataBuffer.limit(), 0, error);
+
+        assertEquals(error.text(), TransportReturnCodes.SUCCESS, returnCode);
+        assertEquals("GET /WebSocket?" + queryParams + " HTTP/1.1",
+                serverSession.getHandshakeOpeningRequest().getHttpRequestConnectionInfo().getConnectionLine());
+        assertEquals("/WebSocket?" + queryParams,
+                serverSession.getHandshakeOpeningRequest().getHttpRequestConnectionInfo().getConnectionUri());
+    }
+
+    @Test
+    public void givenRawQueryAndProviderCallback_whenReadOpeningHandshake_thenCallbackContainsUnchangedQuery() {
+        final WebSocketHandler clientHandler = new WebSocketHandlerImpl();
+        final WebSocketHandler serverHandler = new WebSocketHandlerImpl();
+        clientHandler.initialize();
+        serverHandler.initialize();
+
+        final WebSocketSession clientSession = clientHandler.getWsSession();
+        clientSession.setWebSocketOpts(new WSocketOptsImpl());
+        final WebSocketSession serverSession = serverHandler.getWsSession();
+        serverSession.setWebSocketOpts(new WSocketOptsImpl());
+
+        final String queryParams = "client%20id=abc%20123&client%20id=second&=empty&flag&token%2Btype=%2B%2F%3D%25";
+
+        clientSession.applyOriginSending();
+        clientSession.setWebSocketUri(URI.create("/WebSocket"));
+        clientSession.setOrigin("http://example.com");
+        clientSession.setRecoveryVersion(1);
+        clientSession.setHost("server.example.com");
+        clientSession.getWsSessionKey().data(WS_KEY_EXAMPLE);
+        clientSession.getWebSocketOpts().protocols(ALL_SUPPORTED_PROTOCOLS);
+        clientSession.getWebSocketOpts().queryParams(queryParams);
+
+        serverSession.getWebSocketOpts().protocols(ALL_SUPPORTED_PROTOCOLS);
+        serverSession.getWebSocketOpts().httpCallback((httpMessage, callbackError) -> {
+            assertEquals("/WebSocket?" + queryParams,
+                    httpMessage.getHttpRequestConnectionInfo().getConnectionUri());
+            assertEquals(queryParams, httpMessage.getQueryParameters());
+        });
+
+        final ByteBuffer dataBuffer = ByteBuffer.allocate(REQUEST_RESPONSE_BUFFER_SIZE);
+        int returnCode = clientHandler.createRequestHandshake(dataBuffer, error);
+        assertEquals(error.text(), TransportReturnCodes.SUCCESS, returnCode);
+
+        returnCode = serverHandler.readOpeningHandshake(dataBuffer, dataBuffer.limit(), 0, error);
+        assertEquals(error.text(), TransportReturnCodes.SUCCESS, returnCode);
+    }
+
+    @Test
+    public void givenQueryParameters_whenCopyAndClearOptions_thenValuesAreDeepCopiedAndReset() {
+        final WSocketOptsImpl sourceOptions = new WSocketOptsImpl();
+        final WSocketOptsImpl copiedOptions = new WSocketOptsImpl();
+        final String queryParams = "UUID=12345&UUID=67890&authToken=token-value";
+
+        sourceOptions.protocols(ALL_SUPPORTED_PROTOCOLS);
+        sourceOptions.queryParams(queryParams);
+        sourceOptions.copy(copiedOptions);
+
+        assertEquals(queryParams, copiedOptions.queryParams());
+
+        sourceOptions.clear();
+
+        assertEquals("", sourceOptions.queryParams());
+        assertNull(sourceOptions.httpCallback());
+        assertEquals(queryParams, copiedOptions.queryParams());
+
+        final ConnectOptionsImpl connectOptions = new ConnectOptionsImpl();
+        final HttpCallback callback = (httpMessage, error) -> {};
+        connectOptions.wSocketOpts().queryParams(queryParams);
+        connectOptions.wSocketOpts().httpCallback(callback);
+
+        connectOptions.clear();
+
+        assertEquals("", connectOptions.wSocketOpts().queryParams());
+        assertNull(connectOptions.wSocketOpts().httpCallback());
+    }
+
+    @Test
+    public void givenNullQueryParameters_whenApplyingOptions_thenPreviousValuesAreCleared() {
+        final WSocketOptsImpl socketOptions = new WSocketOptsImpl();
+
+        socketOptions.queryParams("UUID=12345&region=us-east-1");
+        socketOptions.queryParams(null);
+
+        assertEquals("", socketOptions.queryParams());
+    }
+
+    @Test
+    public void givenEmptyQueryParameters_whenApplyingOptions_thenPreviousValuesAreCleared() {
+        final WSocketOptsImpl socketOptions = new WSocketOptsImpl();
+
+        socketOptions.queryParams("UUID=12345&region=us-east-1");
+        socketOptions.queryParams("");
+
+        assertEquals("", socketOptions.queryParams());
+    }
+
+    @Test
+    public void givenInvalidRawQueries_whenCreatingHandshake_thenValidationFails() {
+        final String[] invalidQueries = {
+                "name=John Smith",
+                "name=Ján",
+                "name=%",
+                "name=%1",
+                "name=%GG",
+                "name=value#fragment",
+                "name=value\r\nInjected=true",
+                "name=[value]"
+        };
+
+        for (String invalidQuery : invalidQueries) {
+            final WebSocketHandler clientHandler = new WebSocketHandlerImpl();
+            clientHandler.initialize();
+            final WebSocketSession clientSession = clientHandler.getWsSession();
+            clientSession.setWebSocketOpts(new WSocketOptsImpl());
+            clientSession.setWebSocketUri(URI.create("/WebSocket"));
+            clientSession.getWebSocketOpts().protocols(ALL_SUPPORTED_PROTOCOLS);
+            clientSession.getWebSocketOpts().queryParams(invalidQuery);
+
+            error.clear();
+            final int returnCode = clientHandler.createRequestHandshake(
+                    ByteBuffer.allocate(REQUEST_RESPONSE_BUFFER_SIZE), error);
+
+            assertEquals(invalidQuery, TransportReturnCodes.FAILURE, returnCode);
+            assertFalse(invalidQuery, error.text().isEmpty());
+        }
+    }
+
+    @Test
+    public void givenInvalidRawQueries_whenReadingHandshake_thenProviderRejectsRequest() {
+        final String[] invalidQueries = {
+                "name=%GG",
+                "name=Ján",
+                "name=value#fragment",
+                "name=[value]"
+        };
+
+        for (String invalidQuery : invalidQueries) {
+            final WebSocketHandler serverHandler = new WebSocketHandlerImpl();
+            serverHandler.initialize();
+            serverHandler.getWsSession().setWebSocketOpts(new WSocketOptsImpl());
+            serverHandler.getWsSession().getWebSocketOpts().protocols(ALL_SUPPORTED_PROTOCOLS);
+
+            final String request = REQUEST_HANDSHAKE_VALID_TEST1.replace(
+                    "GET /websocket HTTP/1.1", "GET /websocket?" + invalidQuery + " HTTP/1.1");
+            final byte[] requestBytes = request.getBytes(StandardCharsets.UTF_8);
+            final ByteBuffer dataBuffer = ByteBuffer.allocate(requestBytes.length);
+            dataBuffer.put(requestBytes);
+
+            error.clear();
+            final int returnCode = serverHandler.readOpeningHandshake(
+                    dataBuffer, requestBytes.length, 0, error);
+
+            assertEquals(invalidQuery, TransportReturnCodes.FAILURE, returnCode);
+            assertFalse(invalidQuery, error.text().isEmpty());
+        }
+    }
+
     private void assertCaseSensitiveRequest(HttpRequest request) {
         final List<String> expectedValues = Arrays.stream(WebSocketRequestHeader.values())
                 .map(WebSocketRequestHeader::getHeaderTitle)
@@ -450,6 +639,7 @@ public class HttpWebSocketConfigurationJUnit {
             assertEquals("GET /WebSocket HTTP/1.1", httpRequest.getHttpRequestConnectionInfo().getConnectionLine());
             assertEquals("GET", httpRequest.getHttpRequestConnectionInfo().getRequestMethod());
             assertEquals("/WebSocket", httpRequest.getHttpRequestConnectionInfo().getConnectionUri());
+            assertTrue(httpRequest.getQueryParameters().isEmpty());
             int headersCount = 0;
             for (HttpHeader httpHeader : httpRequest.getHttpHeaders()) {
                 final String headerName = httpHeader.getHeaderName();

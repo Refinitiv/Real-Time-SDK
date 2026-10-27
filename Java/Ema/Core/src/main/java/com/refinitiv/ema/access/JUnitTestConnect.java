@@ -125,6 +125,7 @@ public class JUnitTestConnect
 	public static final int EncryptedProtocolType  = ConfigManager.EncryptedProtocolType;
 	public static final int ChannelInitTimeout = ConfigManager.ChannelInitTimeout;
 	public static final int WsProtocols = ConfigManager.WsProtocols;
+	public static final int WsQueryParams = ConfigManager.WsQueryParams;
 	public static final int WsMaxMsgSize = ConfigManager.WsMaxMsgSize;
 	public static final int ServiceDiscoveryRetryCount = ConfigManager.ServiceDiscoveryRetryCount;
 	
@@ -1980,8 +1981,16 @@ public class JUnitTestConnect
 				if (chanConfig.rsslConnectionType == ConnectionTypes.ENCRYPTED)
 					return ((EncryptedChannelConfig)chanConfig).location;
 			} else if (configParam == WsProtocols) {
-				if (chanConfig.rsslConnectionType == ConnectionTypes.WEBSOCKET) {
+				if (chanConfig.rsslConnectionType == ConnectionTypes.WEBSOCKET
+						|| (chanConfig.rsslConnectionType == ConnectionTypes.ENCRYPTED
+								&& chanConfig.encryptedProtocolType == ConnectionTypes.WEBSOCKET)) {
 					return chanConfig.wsProtocols;
+				}
+			} else if (configParam == WsQueryParams) {
+				if (chanConfig.rsslConnectionType == ConnectionTypes.WEBSOCKET
+						|| (chanConfig.rsslConnectionType == ConnectionTypes.ENCRYPTED
+								&& chanConfig.encryptedProtocolType == ConnectionTypes.WEBSOCKET)) {
+					return chanConfig.wsQueryParams;
 				}
 			}
 			else if (configParam == XmlTraceFileName){

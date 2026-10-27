@@ -104,6 +104,7 @@ class WebSocketHandlerImpl implements WebSocketHandler {
         HttpMessage httpRequestMsg = null;
         if (Objects.nonNull(callback)) {
             httpRequestMsg = getWsSession().getHandshakeOpeningRequest().createHttpMessageRequest();
+            populateQueryParameters(httpRequestMsg, wsSession.getWebSocketUri());
         }
 
         final HttpHeaders httpHeaders = wsSession.getHandshakeOpeningRequest().getRequestHeaders();
@@ -137,18 +138,41 @@ class WebSocketHandlerImpl implements WebSocketHandler {
         return returnValue;
     }
 
+    private void populateQueryParameters(HttpMessage httpRequestMsg, URI webSocketUri) {
+        if (httpRequestMsg == null || webSocketUri == null) {
+            return;
+        }
+
+        final String rawQuery = webSocketUri.getRawQuery();
+        httpRequestMsg.setQueryParameters(rawQuery);
+    }
+
     @Override
     public int createRequestHandshake(ByteBuffer data, Error error) {
         final HttpRequest httpRequest = wsSession.getHandshakeOpeningRequest();
         httpRequest.clear();
         final HttpRequestConnectionInfo connectionInfo = httpRequest.getHttpRequestConnectionInfo();
 
-        int returnCode = validateUri(wsSession.getWebSocketUri(), error);
+        final WSocketOpts webSocketOpts = wsSession.getWebSocketOpts();
+        final String queryParams = webSocketOpts != null ? webSocketOpts.queryParams() : "";
+        if (validateQuery(queryParams, error) < TransportReturnCodes.SUCCESS) {
+            return TransportReturnCodes.FAILURE;
+        }
+
+        final URI requestUri;
+        try {
+            requestUri = createRequestUri(wsSession.getWebSocketUri(), queryParams);
+        } catch (IllegalArgumentException exception) {
+            return populateError(error, TransportReturnCodes.FAILURE,
+                    "Invalid URI for WebSocket handshake: %s", exception.getMessage());
+        }
+
+        int returnCode = validateUri(requestUri, error);
         if (returnCode < 0) {
             return TransportReturnCodes.FAILURE;
         }
 
-        connectionInfo.setConnectionUri(wsSession.getWebSocketUri().toString());
+        connectionInfo.setConnectionUri(requestUri.toString());
         connectionInfo.setRequestMethod(WS_REQUEST_HANDSHAKE_METHOD);
 
         for (WebSocketRequestHeader requestHeader : WebSocketRequestHeader.values()) {
@@ -161,6 +185,24 @@ class WebSocketHandlerImpl implements WebSocketHandler {
         returnCode = httpMessageHandler.encodeRequestMessage(httpRequest, data, error);
         data.flip();
         return returnCode;
+    }
+
+    private URI createRequestUri(URI webSocketUri, String queryParams) {
+        if (webSocketUri == null) {
+            return null;
+        }
+
+        if (queryParams == null || queryParams.isEmpty()) {
+            return webSocketUri;
+        }
+
+        final String originalUri = webSocketUri.toString();
+        final int fragmentIndex = originalUri.indexOf('#');
+        final String uriWithoutFragment = fragmentIndex >= 0 ? originalUri.substring(0, fragmentIndex) : originalUri;
+        final String fragment = fragmentIndex >= 0 ? originalUri.substring(fragmentIndex) : "";
+        final char queryDelimiter = uriWithoutFragment.contains("?") ? '&' : '?';
+
+        return URI.create(uriWithoutFragment + queryDelimiter + queryParams + fragment);
     }
 
     @Override
@@ -268,7 +310,13 @@ class WebSocketHandlerImpl implements WebSocketHandler {
         if (!WS_REQUEST_HANDSHAKE_METHOD.equalsIgnoreCase(connectionInfo.getRequestMethod())) {
         	return TransportReturnCodes.FAILURE;
         }
-        final URI webSocketUri = URI.create(connectionInfo.getConnectionUri());
+        final URI webSocketUri;
+        try {
+            webSocketUri = URI.create(connectionInfo.getConnectionUri());
+        } catch (IllegalArgumentException exception) {
+            return populateError(error, TransportReturnCodes.FAILURE,
+                    "Invalid URI for WebSocket handshake: %s", exception.getMessage());
+        }
         if (validateUri(webSocketUri, error) < 0) {
             return TransportReturnCodes.FAILURE;
         }
@@ -277,6 +325,17 @@ class WebSocketHandlerImpl implements WebSocketHandler {
     }
 
     private int validateUri(URI webSocketUri, Error error) {
+        if (webSocketUri == null) {
+            return populateError(error, TransportReturnCodes.FAILURE,
+                    "Invalid URI for WebSocket handshake: URI is not specified.");
+        }
+        if (webSocketUri.getRawFragment() != null) {
+            return populateError(error, TransportReturnCodes.FAILURE,
+                    "Invalid URI for WebSocket handshake: fragments are not allowed.");
+        }
+        if (validateQuery(webSocketUri.getRawQuery(), error) < TransportReturnCodes.SUCCESS) {
+            return TransportReturnCodes.FAILURE;
+        }
         final String webSocketUriScheme = webSocketUri.getScheme();
         if (Objects.nonNull(webSocketUriScheme)) {
             if (Objects.equals(ENCRYPTED_SCHEME, webSocketUriScheme)) {
@@ -292,6 +351,68 @@ class WebSocketHandlerImpl implements WebSocketHandler {
                     "Invalid URI for WebSocketHandshake: " + uriSchemeSpecificPart);
         }
         return TransportReturnCodes.SUCCESS;
+    }
+
+    private int validateQuery(String query, Error error) {
+        if (query == null || query.isEmpty()) {
+            return TransportReturnCodes.SUCCESS;
+        }
+
+        for (int index = 0; index < query.length(); index++) {
+            final char character = query.charAt(index);
+            if (character == '%') {
+                if (index + 2 >= query.length()
+                        || !isHexDigit(query.charAt(index + 1))
+                        || !isHexDigit(query.charAt(index + 2))) {
+                    return populateError(error, TransportReturnCodes.FAILURE,
+                            "Invalid percent-encoded octet in WebSocket query at index %d.", index);
+                }
+                index += 2;
+            } else if (!isQueryCharacter(character)) {
+                return populateError(error, TransportReturnCodes.FAILURE,
+                        "Invalid character in WebSocket query at index %d.", index);
+            }
+        }
+        return TransportReturnCodes.SUCCESS;
+    }
+
+    private boolean isHexDigit(char character) {
+        return character >= '0' && character <= '9'
+                || character >= 'A' && character <= 'F'
+                || character >= 'a' && character <= 'f';
+    }
+
+    private boolean isQueryCharacter(char character) {
+        if (character >= 'A' && character <= 'Z'
+                || character >= 'a' && character <= 'z'
+                || character >= '0' && character <= '9') {
+            return true;
+        }
+
+        switch (character) {
+            case '-':
+            case '.':
+            case '_':
+            case '~':
+            case '!':
+            case '$':
+            case '&':
+            case '\'':
+            case '(':
+            case ')':
+            case '*':
+            case '+':
+            case ',':
+            case ';':
+            case '=':
+            case ':':
+            case '@':
+            case '/':
+            case '?':
+                return true;
+            default:
+                return false;
+        }
     }
 
     private int populateError(Error error, int errorCode, String text, Object... formatStrings) {

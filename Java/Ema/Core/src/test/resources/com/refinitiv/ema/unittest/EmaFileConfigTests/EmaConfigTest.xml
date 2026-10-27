@@ -582,6 +582,7 @@
 			<Port value="14011"/>
 			<WsMaxMsgSize value="100500"/>
 			<WsProtocols value="rssl.json.v2, rssl.rwf"/>
+			<WsQueryParams value="UUID=12345&amp;UUID=67890&amp;=empty&amp;flag&amp;name=%C4%83"/>
 		</Channel>
 		<Channel>
 			<Name value="Channel_12"/>
@@ -592,6 +593,7 @@
 			<TcpNodelay value="1"/>
 			<Host value="localhost"/>
 			<Port value="14012"/>
+			<WsQueryParams value="token=a%2Fb&amp;region=us-east-1"/>
 		</Channel>
 	</ChannelList>
 </ChannelGroup>

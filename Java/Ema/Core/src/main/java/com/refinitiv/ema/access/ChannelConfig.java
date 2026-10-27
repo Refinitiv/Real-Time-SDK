@@ -26,6 +26,7 @@ class ChannelConfig
 	ChannelInfo			channelInfo;
 	int					initializationTimeout;
 	String 				wsProtocols;
+	String 				wsQueryParams;
 	int					wsMaxMsgSize;
 	String				location;
 	boolean				enableSessionMgnt;
@@ -52,6 +53,7 @@ class ChannelConfig
 		encryptedProtocolType = ActiveConfig.DEFAULT_ENCRYPTED_PROTOCOL_TYPE;
 		initializationTimeout = ActiveConfig.DEFAULT_INITIALIZATION_TIMEOUT;
 		wsProtocols = ActiveConfig.DEFAULT_WS_PROTOCOLS;
+		wsQueryParams = ActiveConfig.DEFAULT_WS_QUERY_PARAMS;
 		wsMaxMsgSize = ActiveConfig.DEFAULT_WS_MAX_MSG_SIZE;
 		compressionThresholdSet = false;
 		location = ActiveConfig.DEFAULT_REGION_LOCATION;

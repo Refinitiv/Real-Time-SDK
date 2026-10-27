@@ -2065,6 +2065,10 @@ abstract class OmmBaseImpl<T> implements OmmCommonImpl, Runnable, TimeoutClient,
 					currentChannelConfig.wsProtocols = ce.asciiValue();
 				}
 
+				if((ce = attributes.getPrimitiveValue(ConfigManager.WsQueryParams)) != null) {
+					currentChannelConfig.wsQueryParams = ce.asciiValue();
+				}
+
 				if ((ce = attributes.getPrimitiveValue(ConfigManager.WsMaxMsgSize)) != null) {
 					currentChannelConfig.wsMaxMsgSize = ce.intLongValue() < 0 ? ActiveConfig.DEFAULT_WS_MAX_MSG_SIZE : ce.intLongValue();
 				}

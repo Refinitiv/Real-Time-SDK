@@ -87,6 +87,7 @@ abstract class ActiveConfig extends BaseConfig
 	final static String DEFAULT_IPROV_NAME						= "EmaIProvider";
 	final static String DEFAULT_NIPROV_NAME						= "EmaNiProvider";
 	final static String DEFAULT_WS_PROTOCOLS					= "tr_json2, rssl.rwf, rssl.json.v2";
+	final static String DEFAULT_WS_QUERY_PARAMS				= "";
 	final static int DEFAULT_WS_MAX_MSG_SIZE					= 61440;
 	final static int DEFAULT_MAX_FRAGMENT_SIZE 					= 6144;
 	final static int DEFAULT_SERVICE_DISCOVERY_RETRY_COUNT		= 3;
@@ -137,6 +138,7 @@ abstract class ActiveConfig extends BaseConfig
 	int						reconnectMaxDelay;
 	boolean 				msgKeyInUpdates;
 	String					wsProtocols;
+	String					wsQueryParams;
 	int 					wsMaxMsgSize;
 	int						maxFragmentSize;
 	boolean					enablePreferredHostOptions;
@@ -176,6 +178,7 @@ abstract class ActiveConfig extends BaseConfig
 		 restRequestTimeout = DEFAULT_REST_REQUEST_TIMEOUT;
 		 tokenReissueRatio = DEFAULT_TOKEN_REISSUE_RATIO;
 		 wsProtocols = DEFAULT_WS_PROTOCOLS;
+		 wsQueryParams = DEFAULT_WS_QUERY_PARAMS;
 		 wsMaxMsgSize = DEFAULT_WS_MAX_MSG_SIZE;
 		 maxFragmentSize = DEFAULT_MAX_FRAGMENT_SIZE;
 		 enablePreferredHostOptions = DEFAULT_ENABLE_PREFERRED_HOST_OPTIONS;
@@ -214,6 +217,7 @@ abstract class ActiveConfig extends BaseConfig
 		restRequestTimeout = DEFAULT_REST_REQUEST_TIMEOUT;
 		tokenReissueRatio = DEFAULT_TOKEN_REISSUE_RATIO;
 		wsProtocols = DEFAULT_WS_PROTOCOLS;
+		wsQueryParams = DEFAULT_WS_QUERY_PARAMS;
 		wsMaxMsgSize = DEFAULT_WS_MAX_MSG_SIZE;
 		maxFragmentSize = DEFAULT_MAX_FRAGMENT_SIZE;
 		enablePreferredHostOptions = DEFAULT_ENABLE_PREFERRED_HOST_OPTIONS;
@@ -256,6 +260,7 @@ abstract class ActiveConfig extends BaseConfig
 		.append("\n\t tokenReissueRatio: ").append(tokenReissueRatio)
 		.append("\n\t loginRequestTimeOut: ").append(loginRequestTimeOut)
 		.append("\n\t wsProtocols: ").append(wsProtocols)
+		.append("\n\t wsQueryParams: ").append(wsQueryParams)
 		.append("\n\t wsMaxMsgSize: ").append(wsMaxMsgSize)
 		.append("\n\t maxFragmentSize: ").append(maxFragmentSize)
 		.append("\n\t enablePreferredHostOptions: ").append(enablePreferredHostOptions)

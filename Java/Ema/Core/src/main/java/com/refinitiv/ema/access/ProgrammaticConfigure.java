@@ -125,6 +125,7 @@ class ProgrammaticConfigure
 	class WebSocketFlag {
 		final static int WS_PROTOCOLS_FLAG =		0x001;
 		final static int WS_MAX_MSG_SIZE_FLAG = 	0x002;
+		final static int WS_QUERY_PARAMS_FLAG = 	0x004;
 	}
 	
 	/**
@@ -1843,7 +1844,7 @@ class ProgrammaticConfigure
 			List<ChannelConfig> channelSet, String defaultServiceName)
 	{
 		String interfaceName = null, host = null, port = null, objectName = null, tunnelingProxyHost = null, tunnelingProxyPort = null,
-				location = null, wsProtocols = null;
+				location = null, wsProtocols = null, wsQueryParams = null;
 		int flags = ChannelEntryFlag.CHANNELTYPE_FLAG | ChannelEntryFlag.ENCRYPTED_PROTOCOL_FLAG,
 				channelType, compressionType = 0, tunnelingFlags = 0,
 				encryptedProtocol, webSocketFlags = 0, result = 0;
@@ -1907,6 +1908,9 @@ class ProgrammaticConfigure
 				} else if (channelEntry.name().equals("WsProtocols")) {
 					wsProtocols = channelEntry.ascii().ascii();
 					webSocketFlags |= WebSocketFlag.WS_PROTOCOLS_FLAG;
+				} else if (channelEntry.name().equals("WsQueryParams")) {
+					wsQueryParams = channelEntry.ascii().ascii();
+					webSocketFlags |= WebSocketFlag.WS_QUERY_PARAMS_FLAG;
 				}
 				else if ( channelEntry.name().equals("ChannelType"))
 				{
@@ -2377,7 +2381,13 @@ class ProgrammaticConfigure
 			currentChannelConfig.wsProtocols = fileCfg.wsProtocols;
 		}
 
-		if ((webSocketFlags & WebSocketFlag.WS_MAX_MSG_SIZE_FLAG) != 0 && wsProtocols != null) {
+		if ((webSocketFlags & WebSocketFlag.WS_QUERY_PARAMS_FLAG) != 0 && wsQueryParams != null) {
+			currentChannelConfig.wsQueryParams = wsQueryParams;
+		} else if (useFileCfg) {
+			currentChannelConfig.wsQueryParams = fileCfg.wsQueryParams;
+		}
+
+		if ((webSocketFlags & WebSocketFlag.WS_MAX_MSG_SIZE_FLAG) != 0) {
 			currentChannelConfig.wsMaxMsgSize = convertToInt(wsMaxMsgSize);
 		} else if (useFileCfg) {
 			currentChannelConfig.wsMaxMsgSize = fileCfg.wsMaxMsgSize;
