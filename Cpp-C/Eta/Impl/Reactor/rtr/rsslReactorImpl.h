@@ -399,7 +399,7 @@ RTR_C_INLINE void rsslClearReactorWarmStandByGroupImpl(RsslReactorWarmStandbyGro
 	pReactorWarmStandByGroupImpl->standbyServerList = NULL;
 	pReactorWarmStandByGroupImpl->standbyServerCount = 0;
 	pReactorWarmStandByGroupImpl->downloadConnectionConfig = RSSL_FALSE;
-	pReactorWarmStandByGroupImpl->warmStandbyMode = RSSL_RWSB_MODE_LOGIN_BASED;
+	pReactorWarmStandByGroupImpl->warmStandbyMode = RSSL_RWSB_MODE_SERVICE_BASED;
 	memset(&pReactorWarmStandByGroupImpl->_perServiceById, 0, sizeof(RsslHashTable));
 	rsslInitQueue(&pReactorWarmStandByGroupImpl->_serviceList);
 	rsslInitQueue(&pReactorWarmStandByGroupImpl->_updateServiceList);

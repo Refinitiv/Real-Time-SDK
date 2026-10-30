@@ -1602,7 +1602,7 @@ abstract class OmmBaseImpl<T> implements OmmCommonImpl, Runnable, TimeoutClient,
 					newWSBChannelConfig.warmStandbyMode = ReactorWarmStandbyMode.SERVICE_BASED;
 					break;
 				default:
-					newWSBChannelConfig.warmStandbyMode = ReactorWarmStandbyMode.LOGIN_BASED;
+					newWSBChannelConfig.warmStandbyMode = ReactorWarmStandbyMode.SERVICE_BASED;
 						break;
 			}
 		}

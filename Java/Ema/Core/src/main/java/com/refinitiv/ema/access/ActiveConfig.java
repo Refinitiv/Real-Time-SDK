@@ -92,7 +92,7 @@ abstract class ActiveConfig extends BaseConfig
 	final static int DEFAULT_MAX_FRAGMENT_SIZE 					= 6144;
 	final static int DEFAULT_SERVICE_DISCOVERY_RETRY_COUNT		= 3;
 	final static boolean DEFAULT_WSB_DOWNLOAD_CONNECTION_CONFIG = true;
-	final static int DEFAULT_WSB_MODE							= ReactorWarmStandbyMode.LOGIN_BASED;
+	final static int DEFAULT_WSB_MODE							= ReactorWarmStandbyMode.SERVICE_BASED;
 	final static boolean DEFAULT_ENABLE_PREFERRED_HOST_OPTIONS = false;
 	final static boolean DEFAULT_FALLBACK_WITHIN_WSB_GROUP = false;
 	final static String DEFAULT_DETECTION_TIME_SCHEDULE = "";

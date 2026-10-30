@@ -98,6 +98,15 @@ public class ReactorJunit
         catch (Exception e) { }
     }
 
+    @Test
+    public void reactorWarmStandbyGroupDefaultModeTest()
+    {
+        ReactorWarmStandbyGroup warmStandbyGroup = ReactorFactory.createReactorWarmStandbyGroup();
+
+        assertNotNull(warmStandbyGroup);
+        assertEquals(ReactorWarmStandbyMode.SERVICE_BASED, warmStandbyGroup.warmStandbyMode());
+    }
+
     static int _serverPort = 15400;
 
     final static int CONNECT_TIMEOUT_SECONDS = 10; // 10 seconds

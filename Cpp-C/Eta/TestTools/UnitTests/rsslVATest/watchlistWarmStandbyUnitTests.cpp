@@ -243,6 +243,9 @@ void warmStandbyTest_LoginBased_ActiveAndStandbyServers(WatchlistWarmStandbyTest
 	/* Set warm standby configuration with one active server and one stand by server */
 	rsslClearReactorWarmStandbyGroup(&reactorWarmstandByGroup);
 
+	/* Check the default WSB mode, should be SERVICE BASED */
+	ASSERT_TRUE(reactorWarmstandByGroup.warmStandbyMode == RSSL_RWSB_MODE_SERVICE_BASED);
+
 	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
 	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
 	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14011");
@@ -281,6 +284,7 @@ void warmStandbyTest_LoginBased_ActiveAndStandbyServers(WatchlistWarmStandbyTest
 
 	reactorWarmstandByGroup.standbyServerCount = 1;
 	reactorWarmstandByGroup.standbyServerList = &standbyServer;
+	reactorWarmstandByGroup.warmStandbyMode = parameters.warmStandbyMode;
 
 	connOpts.warmStandbyGroupCount = 1;
 	connOpts.reactorWarmStandbyGroupList = &reactorWarmstandByGroup;
@@ -549,6 +553,7 @@ void warmStandbyTest_LoginBased_SwitchingStandbyServerToActive(WatchlistWarmStan
 
 	reactorWarmstandByGroup.standbyServerCount = 1;
 	reactorWarmstandByGroup.standbyServerList = &standbyServer;
+	reactorWarmstandByGroup.warmStandbyMode = parameters.warmStandbyMode;
 
 	connOpts.warmStandbyGroupCount = 1;
 	connOpts.reactorWarmStandbyGroupList = &reactorWarmstandByGroup;

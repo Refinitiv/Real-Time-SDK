@@ -117,7 +117,7 @@ class ReactorWarmStandbyGroupImpl implements ReactorWarmStandbyGroup
 		
 		_startupServiceNameList.clear();
 
-		warmStandbyMode = ReactorWarmStandbyMode.LOGIN_BASED;
+		warmStandbyMode = ReactorWarmStandbyMode.SERVICE_BASED;
 		sendQueueReqForAll = false;
 		sendReqQueueCount = 0;
 		currentStartingServerIndex = REACTOR_WSB_STARTING_SERVER_INDEX;

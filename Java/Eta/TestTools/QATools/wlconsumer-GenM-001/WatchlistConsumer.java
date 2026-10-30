@@ -1983,6 +1983,8 @@ public class WatchlistConsumer implements ConsumerCallback, ReactorServiceEndpoi
 				reactorWarmStandbyGroup.warmStandbyMode(ReactorWarmStandbyMode.LOGIN_BASED);
 			else if (watchlistConsumerConfig.warmStandbyMode().equalsIgnoreCase("service"))
 				reactorWarmStandbyGroup.warmStandbyMode(ReactorWarmStandbyMode.SERVICE_BASED);
+			else
+				reactorWarmStandbyGroup.warmStandbyMode(ReactorWarmStandbyMode.LOGIN_BASED);
 			
 			if (chnlInfo.shouldEnableEncrypted)
 			{

@@ -40,6 +40,6 @@ public class WarmStandbyChannelConfig
         else
         	standbyServerSet = new ArrayList<WarmStandbyServerInfoConfig>();
         downloadConnectionConfig = ActiveConfig.DEFAULT_WSB_DOWNLOAD_CONNECTION_CONFIG;
-        warmStandbyMode = ReactorWarmStandbyMode.LOGIN_BASED;
+        warmStandbyMode = ReactorWarmStandbyMode.SERVICE_BASED;
     }
 }

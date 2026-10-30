@@ -133,4 +133,12 @@ public class ChannelInformationTest {
         assertEquals(ChannelInformation.ChannelState.CLOSED, ci.channelState());
         assertEquals(-1, ci.encryptedConnectionType());
     }
+
+    @Test
+    public void warmStandbyConfigDefaultsToServiceBasedMode() {
+        WarmStandbyChannelConfig warmStandbyChannelConfig = new WarmStandbyChannelConfig();
+
+        assertEquals(ReactorWarmStandbyMode.SERVICE_BASED, ActiveConfig.DEFAULT_WSB_MODE);
+        assertEquals(ReactorWarmStandbyMode.SERVICE_BASED, warmStandbyChannelConfig.warmStandbyMode);
+    }
 }

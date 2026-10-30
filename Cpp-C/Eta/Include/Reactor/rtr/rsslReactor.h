@@ -656,7 +656,7 @@ RTR_C_INLINE void rsslClearReactorWarmStandbyGroup(RsslReactorWarmStandbyGroup *
 	rsslClearReactorWarmStandbyServerInfo(&pWarmStandByGroup->startingActiveServer);
     pWarmStandByGroup->standbyServerList = NULL;
     pWarmStandByGroup->standbyServerCount = 0;
-    pWarmStandByGroup->warmStandbyMode = RSSL_RWSB_MODE_LOGIN_BASED;
+    pWarmStandByGroup->warmStandbyMode = RSSL_RWSB_MODE_SERVICE_BASED;
 }
 
 /**

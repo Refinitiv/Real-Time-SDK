@@ -77,7 +77,7 @@ public class WatchlistConsumerConfig
 	private String startingPort;
 	private String standbyHostName;
 	private String standbyPort;
-	private String warmStandbyMode;
+	private String warmStandbyMode = "login";
 	private boolean enableWarmStandby;
 	
 	private String securityProtocol;

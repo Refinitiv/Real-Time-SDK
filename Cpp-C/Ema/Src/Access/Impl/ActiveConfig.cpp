@@ -1405,6 +1405,6 @@ void WarmStandbyChannelConfig::clear()
 	startingActiveServer = NULL;
 	standbyServerSet.clear();
 	downloadConnectionConfig = DEFAULT_WSB_DOWNLOAD_CONNECTION_CONFIG;
-	warmStandbyMode = (WarmStandbyMode)RSSL_RWSB_MODE_LOGIN_BASED;
+	warmStandbyMode = (WarmStandbyMode)RSSL_RWSB_MODE_SERVICE_BASED;
 	pRoutingChannelConfig = NULL;
 }
