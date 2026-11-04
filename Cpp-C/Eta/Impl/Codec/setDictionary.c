@@ -725,6 +725,7 @@ RSSL_API RsslRet rsslEncodeFieldSetDefDictionary(
 				if ((ret = rsslEncodeVectorEntryInit(eIter, &vectorEntry, 0)) < 0)
 				{
 					_setDbError(errorText, "RsslEncodeVectorEntryInit failed %d",ret);
+					encState = ENC_VECTOR_ENTRY;
 					goto FieldEncRollback;
 				}
 
@@ -737,6 +738,7 @@ RSSL_API RsslRet rsslEncodeFieldSetDefDictionary(
 				if ((ret = rsslEncodeElementListInit(eIter, &elementList, &setDb, 0)) < 0)
 				{
 					_setDbError(errorText, "rsslEncodeElementListInit failed %d",ret);
+					encState = ENC_ELEM_LIST;
 					goto FieldEncRollback;
 				}
 
@@ -759,6 +761,7 @@ RSSL_API RsslRet rsslEncodeFieldSetDefDictionary(
 				if ((ret = rsslEncodeElementEntryInit(eIter, &element, 0)) != RSSL_RET_SUCCESS)
 				{
 					_setDbError(errorText, "rsslEncodeElementEntryInit failed %d",ret);
+					encState = ENC_ELEM_ENTRY;
 					goto FieldEncRollback;
 				}
 
@@ -771,6 +774,7 @@ RSSL_API RsslRet rsslEncodeFieldSetDefDictionary(
 				if ((ret = rsslEncodeArrayInit(eIter, &array)) != RSSL_RET_SUCCESS)
 				{
 					_setDbError(errorText, "rsslEncodeArrayInit failed %d",ret);
+					encState = ENC_ARRAY;
 					goto FieldEncRollback;
 				}
 
@@ -809,6 +813,7 @@ RSSL_API RsslRet rsslEncodeFieldSetDefDictionary(
 				if ((ret = rsslEncodeElementEntryInit(eIter, &element, 0)) != RSSL_RET_SUCCESS)
 				{
 					_setDbError(errorText, "rsslEncodeElementEntryInit failed %d",ret);
+					encState = ENC_ELEM_ENTRY;
 					goto FieldEncRollback;
 				}
 
@@ -821,6 +826,7 @@ RSSL_API RsslRet rsslEncodeFieldSetDefDictionary(
 				if ((ret = rsslEncodeArrayInit(eIter, &array)) != RSSL_RET_SUCCESS)
 				{
 					_setDbError(errorText, "rsslEncodeArrayInit failed %d",ret);
+					encState = ENC_ARRAY;
 					goto FieldEncRollback;
 				}
 
@@ -1069,6 +1075,7 @@ RSSL_API RsslRet rsslEncodeElementSetDefDictionary(
 				if ((ret = rsslEncodeVectorEntryInit(eIter, &vectorEntry, 0)) < 0)
 				{
 					_setDbError(errorText, "RsslEncodeVectorEntryInit failed %d",ret);
+					encState = ENC_VECTOR_ENTRY;
 					goto ElementEncRollback;
 				}
 
@@ -1081,6 +1088,7 @@ RSSL_API RsslRet rsslEncodeElementSetDefDictionary(
 				if ((ret = rsslEncodeElementListInit(eIter, &elementList, &setDb, 0)) < 0)
 				{
 					_setDbError(errorText, "rsslEncodeElementListInit failed %d",ret);
+					encState = ENC_ELEM_LIST;
 					goto ElementEncRollback;
 				}
 
@@ -1104,6 +1112,7 @@ RSSL_API RsslRet rsslEncodeElementSetDefDictionary(
 				if ((ret = rsslEncodeElementEntryInit(eIter, &element, 0)) != RSSL_RET_SUCCESS)
 				{
 					_setDbError(errorText, "rsslEncodeElementEntryInit failed %d",ret);
+					encState = ENC_ELEM_ENTRY;
 					goto ElementEncRollback;
 				}
 
@@ -1116,6 +1125,7 @@ RSSL_API RsslRet rsslEncodeElementSetDefDictionary(
 				if ((ret = rsslEncodeArrayInit(eIter, &array)) != RSSL_RET_SUCCESS)
 				{
 					_setDbError(errorText, "rsslEncodeArrayInit failed %d",ret);
+					encState = ENC_ARRAY;
 					goto ElementEncRollback;
 				}
 
@@ -1153,6 +1163,7 @@ RSSL_API RsslRet rsslEncodeElementSetDefDictionary(
 				if ((ret = rsslEncodeElementEntryInit(eIter, &element, 0)) != RSSL_RET_SUCCESS)
 				{
 					_setDbError(errorText, "rsslEncodeElementEntryInit failed %d",ret);
+					encState = ENC_ELEM_ENTRY;
 					goto ElementEncRollback;
 				}
 
@@ -1165,6 +1176,7 @@ RSSL_API RsslRet rsslEncodeElementSetDefDictionary(
 				if ((ret = rsslEncodeArrayInit(eIter, &array)) != RSSL_RET_SUCCESS)
 				{
 					_setDbError(errorText, "rsslEncodeArrayInit failed %d",ret);
+					encState = ENC_ARRAY;
 					goto ElementEncRollback;
 				}
 

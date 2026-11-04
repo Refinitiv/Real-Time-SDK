@@ -220,11 +220,13 @@ RSSL_API RsslRet rsslEncodeArrayEntry( RsslEncodeIterator *pIter, const RsslBuff
 			}
 			else
 			{
-				if (_rsslIteratorOverrun(pIter,(2+pEncData->length)))
-					return(RSSL_RET_BUFFER_TOO_SMALL);
 				/* ensure length is not overrun */
 				if (pEncData->length > RWF_MAX_16)
 					return RSSL_RET_INVALID_DATA;
+
+				if (_rsslIteratorOverrun(pIter, ((pEncData->length < 0xFE) ? 1 : 3) + pEncData->length))
+					return(RSSL_RET_BUFFER_TOO_SMALL);
+
 				/* length specified data, just encode it as a buffer */
 				pIter->_curBufPtr = _rsslEncodeBuffer16(pIter->_curBufPtr, pEncData );
 			}

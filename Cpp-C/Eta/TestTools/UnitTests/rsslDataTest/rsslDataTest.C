@@ -21,6 +21,8 @@
 #include "gtest/gtest.h"
 
 #include <limits>
+#include <string>
+#include <tuple>
 #include <malloc.h>
 #include <math.h>
 #include <stdio.h>
@@ -1249,6 +1251,277 @@ TEST(elementSetDefDictionaryTest,elementSetDefDictionaryTest)
 
 	rsslDeleteElementSetDefDb(&outputDb);
 }
+
+/* Maximum buffer size used by the set definition dictionary buffer size tests. */
+#ifndef INSTANTIATE_TEST_SUITE_P
+#define INSTANTIATE_TEST_SUITE_P INSTANTIATE_TEST_CASE_P
+#endif
+#define TEST_SET_DEF_DICT_MAX_BUF_SIZE 4096
+
+static RsslFieldSetDefEntry setDefDictFieldEntries[] =
+{
+	{1, RSSL_DT_INT}, {2, RSSL_DT_DOUBLE}, {3, RSSL_DT_REAL}, {4, RSSL_DT_DATE},
+	{5, RSSL_DT_TIME}, {6, RSSL_DT_DATETIME}, {7, RSSL_DT_ARRAY}, {8, RSSL_DT_UINT}
+};
+
+static RsslElementSetDefEntry setDefDictElementEntries[] =
+{
+	{{3, const_cast<char*>("INT")}, RSSL_DT_INT},
+	{{6, const_cast<char*>("DOUBLE")}, RSSL_DT_DOUBLE},
+	{{4, const_cast<char*>("REAL")}, RSSL_DT_REAL},
+	{{4, const_cast<char*>("DATE")}, RSSL_DT_DATE},
+	{{4, const_cast<char*>("TIME")}, RSSL_DT_TIME},
+	{{8, const_cast<char*>("DATETIME")}, RSSL_DT_DATETIME},
+	{{5, const_cast<char*>("ARRAY")}, RSSL_DT_ARRAY},
+	{{4, const_cast<char*>("UINT")}, RSSL_DT_UINT}
+};
+
+/* Set IDs of the definitions placed in the set definition databases. */
+static const RsslUInt16 setDefDictSetIds[] = { 16, 17, 100, 255 };
+#define TEST_SET_DEF_DICT_SET_COUNT (sizeof(setDefDictSetIds) / sizeof(setDefDictSetIds[0]))
+
+/* Parameters: <encode buffer size> */
+class SetDefDictionaryBufferSizeEncodeTest : public ::testing::TestWithParam<RsslUInt32>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_SET_DEF_DICT_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding an RsslFieldSetDefDb into a buffer of the specified size.
+ * When the buffer is insufficient, the encoder must either fail (RSSL_RET_BUFFER_TOO_SMALL / RSSL_RET_FAILURE)
+ * or encode the dictionary in multiple parts (RSSL_RET_DICT_PART_ENCODED), each of which must be decodable. */
+TEST_P(SetDefDictionaryBufferSizeEncodeTest, fieldSetDefDictionaryBufferSizeEncodeTest)
+{
+	const RsslUInt32 bufSize = GetParam();
+	RsslEncodeIterator eIter;
+	RsslDecodeIterator dIter;
+	char error[255];
+	RsslBuffer errorText = { sizeof(error), error };
+	RsslBuffer version = { 5, const_cast<char*>("1.1.1") };
+	RsslBuffer buf;
+	RsslFieldSetDef *defs[256];
+	RsslFieldSetDef setDefs[TEST_SET_DEF_DICT_SET_COUNT];
+	RsslFieldSetDefDb inputDb = RSSL_INIT_FIELD_LIST_SET_DB;
+	RsslFieldSetDefDb outputDb = RSSL_INIT_FIELD_LIST_SET_DB;
+	RsslUInt32 encodedLength;
+	int currentSid;
+	int parts = 0;
+	RsslRet ret;
+	RsslUInt32 i, j;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_SET_DEF_DICT_MAX_BUF_SIZE);
+
+	memset(defs, 0, sizeof(defs));
+	for (i = 0; i < TEST_SET_DEF_DICT_SET_COUNT; ++i)
+	{
+		setDefs[i].setId = setDefDictSetIds[i];
+		setDefs[i].count = sizeof(setDefDictFieldEntries) / sizeof(setDefDictFieldEntries[0]);
+		setDefs[i].pEntries = setDefDictFieldEntries;
+		defs[setDefDictSetIds[i]] = &setDefs[i];
+	}
+	inputDb.definitions = defs;
+	inputDb.isInitialized = RSSL_TRUE;
+	inputDb.maxSetId = 255;
+	inputDb.info_version = version;
+	inputDb.info_DictionaryId = 1;
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_SET_DEF_DICT_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	currentSid = 0;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeFieldSetDefDictionary(&eIter, &inputDb, &currentSid, RDM_DICTIONARY_VERBOSE, &errorText));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size, in parts if needed. */
+	currentSid = 0;
+	do
+	{
+		int prevSid = currentSid;
+		memset(bufData, 0, TEST_SET_DEF_DICT_MAX_BUF_SIZE);
+		buf.data = bufData;
+		buf.length = bufSize;
+		rsslClearEncodeIterator(&eIter);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+		ret = rsslEncodeFieldSetDefDictionary(&eIter, &inputDb, &currentSid, RDM_DICTIONARY_VERBOSE, &errorText);
+
+		if (ret != RSSL_RET_SUCCESS && ret != RSSL_RET_DICT_PART_ENCODED)
+		{
+			/* Insufficient buffer: must not succeed when smaller than the full encoding. */
+			ASSERT_TRUE(ret == RSSL_RET_BUFFER_TOO_SMALL || ret == RSSL_RET_FAILURE) << "ret=" << ret;
+			ASSERT_LT(bufSize, encodedLength);
+			if (outputDb.isInitialized)
+				rsslDeleteFieldSetDefDb(&outputDb);
+			return;
+		}
+
+		if (ret == RSSL_RET_DICT_PART_ENCODED)
+		{
+			ASSERT_LT(bufSize, encodedLength);
+			ASSERT_GT(currentSid, prevSid);
+		}
+
+		buf.length = rsslGetEncodedBufferLength(&eIter);
+		ASSERT_LE(buf.length, bufSize);
+		rsslClearDecodeIterator(&dIter);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, &buf));
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFieldSetDefDictionary(&dIter, &outputDb, RDM_DICTIONARY_VERBOSE, &errorText)) << errorText.data;
+		++parts;
+	} while (ret == RSSL_RET_DICT_PART_ENCODED);
+
+	if (parts == 1)
+	{
+		ASSERT_GE(bufSize, encodedLength);
+	}
+
+	/* Verify all definitions were received. */
+	ASSERT_EQ(255, outputDb.maxSetId);
+	ASSERT_EQ(inputDb.info_DictionaryId, outputDb.info_DictionaryId);
+	for (i = 0; i < TEST_SET_DEF_DICT_SET_COUNT; ++i)
+	{
+		RsslFieldSetDef *pDef = outputDb.definitions[setDefDictSetIds[i]];
+		ASSERT_TRUE(pDef != NULL);
+		ASSERT_EQ(setDefs[i].count, pDef->count);
+		for (j = 0; j < (RsslUInt32)pDef->count; ++j)
+		{
+			ASSERT_EQ(setDefDictFieldEntries[j].fieldId, pDef->pEntries[j].fieldId);
+			ASSERT_EQ(setDefDictFieldEntries[j].dataType, pDef->pEntries[j].dataType);
+		}
+	}
+
+	rsslDeleteFieldSetDefDb(&outputDb);
+}
+
+/* Test encoding an RsslElementSetDefDb into a buffer of the specified size.
+ * When the buffer is insufficient, the encoder must either fail (RSSL_RET_BUFFER_TOO_SMALL / RSSL_RET_FAILURE)
+ * or encode the dictionary in multiple parts (RSSL_RET_DICT_PART_ENCODED), each of which must be decodable. */
+TEST_P(SetDefDictionaryBufferSizeEncodeTest, elementSetDefDictionaryBufferSizeEncodeTest)
+{
+	const RsslUInt32 bufSize = GetParam();
+	RsslEncodeIterator eIter;
+	RsslDecodeIterator dIter;
+	char error[255];
+	RsslBuffer errorText = { sizeof(error), error };
+	RsslBuffer version = { 5, const_cast<char*>("1.1.1") };
+	RsslBuffer buf;
+	RsslElementSetDef *defs[256];
+	RsslElementSetDef setDefs[TEST_SET_DEF_DICT_SET_COUNT];
+	RsslElementSetDefDb inputDb = RSSL_INIT_ELEMENT_LIST_SET_DB;
+	RsslElementSetDefDb outputDb = RSSL_INIT_ELEMENT_LIST_SET_DB;
+	RsslUInt32 encodedLength;
+	int currentSid;
+	int parts = 0;
+	RsslRet ret;
+	RsslUInt32 i, j;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_SET_DEF_DICT_MAX_BUF_SIZE);
+
+	memset(defs, 0, sizeof(defs));
+	for (i = 0; i < TEST_SET_DEF_DICT_SET_COUNT; ++i)
+	{
+		setDefs[i].setId = setDefDictSetIds[i];
+		setDefs[i].count = sizeof(setDefDictElementEntries) / sizeof(setDefDictElementEntries[0]);
+		setDefs[i].pEntries = setDefDictElementEntries;
+		defs[setDefDictSetIds[i]] = &setDefs[i];
+	}
+	inputDb.definitions = defs;
+	inputDb.isInitialized = RSSL_TRUE;
+	inputDb.maxSetId = 255;
+	inputDb.info_version = version;
+	inputDb.info_DictionaryId = 1;
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_SET_DEF_DICT_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	currentSid = 0;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeElementSetDefDictionary(&eIter, &inputDb, &currentSid, RDM_DICTIONARY_VERBOSE, &errorText));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size, in parts if needed. */
+	currentSid = 0;
+	do
+	{
+		int prevSid = currentSid;
+		memset(bufData, 0, TEST_SET_DEF_DICT_MAX_BUF_SIZE);
+		buf.data = bufData;
+		buf.length = bufSize;
+		rsslClearEncodeIterator(&eIter);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+		ret = rsslEncodeElementSetDefDictionary(&eIter, &inputDb, &currentSid, RDM_DICTIONARY_VERBOSE, &errorText);
+
+		if (ret != RSSL_RET_SUCCESS && ret != RSSL_RET_DICT_PART_ENCODED)
+		{
+			ASSERT_TRUE(ret == RSSL_RET_BUFFER_TOO_SMALL || ret == RSSL_RET_FAILURE) << "ret=" << ret;
+			ASSERT_LT(bufSize, encodedLength);
+			if (outputDb.isInitialized)
+				rsslDeleteElementSetDefDb(&outputDb);
+			return;
+		}
+
+		if (ret == RSSL_RET_DICT_PART_ENCODED)
+		{
+			ASSERT_LT(bufSize, encodedLength);
+			ASSERT_GT(currentSid, prevSid);
+		}
+
+		buf.length = rsslGetEncodedBufferLength(&eIter);
+		ASSERT_LE(buf.length, bufSize);
+		rsslClearDecodeIterator(&dIter);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, &buf));
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeElementSetDefDictionary(&dIter, &outputDb, RDM_DICTIONARY_VERBOSE, &errorText)) << errorText.data;
+		++parts;
+	} while (ret == RSSL_RET_DICT_PART_ENCODED);
+
+	if (parts == 1)
+	{
+		ASSERT_GE(bufSize, encodedLength);
+	}
+
+	/* Verify all definitions were received. */
+	ASSERT_EQ(255, outputDb.maxSetId);
+	ASSERT_EQ(inputDb.info_DictionaryId, outputDb.info_DictionaryId);
+	for (i = 0; i < TEST_SET_DEF_DICT_SET_COUNT; ++i)
+	{
+		RsslElementSetDef *pDef = outputDb.definitions[setDefDictSetIds[i]];
+		ASSERT_TRUE(pDef != NULL);
+		ASSERT_EQ(setDefs[i].count, pDef->count);
+		for (j = 0; j < (RsslUInt32)pDef->count; ++j)
+		{
+			ASSERT_TRUE(rsslBufferIsEqual(&setDefDictElementEntries[j].name, &pDef->pEntries[j].name));
+			ASSERT_EQ(setDefDictElementEntries[j].dataType, pDef->pEntries[j].dataType);
+		}
+	}
+
+	rsslDeleteElementSetDefDb(&outputDb);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	SetDefDictionaryBufferSizes,
+	SetDefDictionaryBufferSizeEncodeTest,
+	::testing::Values(1u, 2u, 4u, 8u, 16u, 32u, 48u, 64u, 96u, 128u, 192u, 256u, 384u, 512u, 1024u, (RsslUInt32)TEST_SET_DEF_DICT_MAX_BUF_SIZE),
+	[](const ::testing::TestParamInfo<RsslUInt32>& info)
+	{
+		return "BufSize" + std::to_string(info.param);
+	});
 
 TEST(enumTypeDisplayStringsDictionaryTest, enumTypeDisplayStringsDictionaryTest)
 {
@@ -3672,6 +3945,47 @@ TEST(arrayEncDecTest,arrayEncDecTest)
 
 #define TEST_SERIES_MAX_ENTRIES 8
 
+TEST(arrayBufferOverrunTest, preEncodedVariableLengthEntry)
+{
+	const RsslUInt32 payloadLengths[] = { 253, 254 };
+	char payload[254] = {};
+	char buffer[262];
+	RsslArray array;
+	RsslBuffer encodedBuffer;
+	RsslBuffer encData = { sizeof(payload), payload };
+	rsslClearArray(&array);
+	array.primitiveType = RSSL_DT_BUFFER;
+	array.itemLength = 0;
+	for (size_t i = 0; i < sizeof(payloadLengths) / sizeof(payloadLengths[0]); ++i)
+	{
+		const RsslUInt32 payloadLength = payloadLengths[i];
+		const RsslUInt32 prefixLength = payloadLength < 0xFE ? 1 : 3;
+		const RsslUInt32 requiredLength = prefixLength + payloadLength;
+		const RsslUInt32 headerLength = 4;
+		RsslRet ret;
+		encData.length = payloadLength;
+		memset(buffer, 0xA5, sizeof(buffer));
+		encodedBuffer.data = buffer;
+		encodedBuffer.length = headerLength + requiredLength - 1;
+		rsslClearEncodeIterator(&encIter);
+		rsslSetEncodeIteratorBuffer(&encIter, &encodedBuffer);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeArrayInit(&encIter, &array));
+		char* entryStart = encIter._curBufPtr;
+		ret = rsslEncodeArrayEntry(&encIter, &encData, NULL);
+		EXPECT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret);
+		EXPECT_EQ(entryStart, encIter._curBufPtr);
+		EXPECT_EQ((char)0xA5, buffer[encodedBuffer.length]);
+		encodedBuffer.length = headerLength + requiredLength;
+		rsslClearEncodeIterator(&encIter);
+		rsslSetEncodeIteratorBuffer(&encIter, &encodedBuffer);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeArrayInit(&encIter, &array));
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeArrayEntry(&encIter, &encData, NULL));
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeArrayComplete(&encIter, RSSL_TRUE));
+		EXPECT_EQ((char)0xA5, buffer[encodedBuffer.length]);
+		EXPECT_EQ(encodedBuffer.length, (RsslUInt32)rsslGetEncodedBufferLength(&encIter));
+	}
+}
+
 TEST(seriesEncDecTest,seriesEncDecTest)
 {
 	RsslSeries container = RSSL_INIT_SERIES;
@@ -5328,6 +5642,4483 @@ TEST(localSetDefContainerEncodeTest,localSetDefContainerEncodeTest)
 }
 
 
+
+/* Encodes the standard FieldList (same content as _encodeFieldList). Rolls back its own level on failure. */
+static RsslRet _encodeStandardFieldList(RsslEncodeIterator *pIter)
+{
+	RsslFieldList fieldList;
+	RsslFieldEntry fieldEntry;
+	RsslRet ret;
+	RsslUInt32 j;
+
+	rsslClearFieldList(&fieldList);
+	fieldList.flags = RSSL_FLF_HAS_STANDARD_DATA;
+	if ((ret = rsslEncodeFieldListInit(pIter, &fieldList, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (j = 0; j < TEST_FIELD_LIST_MAX_ENTRIES; ++j)
+	{
+		void *pData = NULL;
+		rsslClearFieldEntry(&fieldEntry);
+		fieldEntry.fieldId = fieldListFids[j];
+		fieldEntry.dataType = fieldListDataTypes[j];
+		switch (fieldListDataTypes[j])
+		{
+			case RSSL_DT_INT: pData = &fieldListInt; break;
+			case RSSL_DT_DOUBLE: pData = &fieldListFloat; break;
+			case RSSL_DT_REAL: pData = &fieldListReal; break;
+			case RSSL_DT_DATE: pData = &fieldListDate; break;
+			case RSSL_DT_TIME: pData = &fieldListTime; break;
+			case RSSL_DT_DATETIME: pData = &fieldListDateTime; break;
+			default: break;
+		}
+
+		if ((ret = rsslEncodeFieldEntry(pIter, &fieldEntry, pData)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeFieldListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+/* Encodes a Map of FieldLists with mapEntryCount entries, optionally with FieldList summary data.
+ * Returns RSSL_RET_SUCCESS or the first failing return code (e.g. RSSL_RET_BUFFER_TOO_SMALL),
+ * rolling back the encoding in the failure case. */
+/* Permission data encoded on each MapEntry by _encodeMapWithFieldLists. */
+static const RsslBuffer mapFieldListPermData = { 10, const_cast<char*>("permission") };
+
+static RsslRet _encodeMapWithFieldLists(RsslEncodeIterator *pIter, RsslUInt32 mapEntryCount, bool hasSummaryData = false)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslFieldList fieldList;
+	RsslFieldEntry fieldEntry;
+	RsslRet ret;
+	RsslUInt32 i, j;
+	RsslUInt64 mapKey;
+
+	rsslClearMap(&map);
+	map.flags = RSSL_MPF_HAS_TOTAL_COUNT_HINT | RSSL_MPF_HAS_PER_ENTRY_PERM_DATA;
+	if (hasSummaryData)
+		map.flags |= RSSL_MPF_HAS_SUMMARY_DATA;
+	map.keyPrimitiveType = RSSL_DT_UINT;
+	map.containerType = RSSL_DT_FIELD_LIST;
+	map.totalCountHint = mapEntryCount;
+
+	if ((ret = rsslEncodeMapInit(pIter, &map, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if (hasSummaryData)
+	{
+		if ((ret = _encodeStandardFieldList(pIter)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapSummaryDataComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeMapSummaryDataComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		rsslClearMapEntry(&mapEntry);
+		mapEntry.action = (i % 3 == 1) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 2) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		mapKey = i;
+		mapEntry.flags = RSSL_MPEF_HAS_PERM_DATA;
+		mapEntry.permData = mapFieldListPermData;
+
+		if (mapEntry.action == RSSL_MPEA_DELETE_ENTRY)
+		{
+			if ((ret = rsslEncodeMapEntry(pIter, &mapEntry, &mapKey)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeMapComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeMapEntryInit(pIter, &mapEntry, &mapKey, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		rsslClearFieldList(&fieldList);
+		fieldList.flags = RSSL_FLF_HAS_STANDARD_DATA;
+		if ((ret = rsslEncodeFieldListInit(pIter, &fieldList, 0, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		for (j = 0; j < TEST_FIELD_LIST_MAX_ENTRIES; ++j)
+		{
+			void *pData = NULL;
+			rsslClearFieldEntry(&fieldEntry);
+			fieldEntry.fieldId = fieldListFids[j];
+			fieldEntry.dataType = fieldListDataTypes[j];
+			switch (fieldListDataTypes[j])
+			{
+				case RSSL_DT_INT: pData = &fieldListInt; break;
+				case RSSL_DT_DOUBLE: pData = &fieldListFloat; break;
+				case RSSL_DT_REAL: pData = &fieldListReal; break;
+				case RSSL_DT_DATE: pData = &fieldListDate; break;
+				case RSSL_DT_TIME: pData = &fieldListTime; break;
+				case RSSL_DT_DATETIME: pData = &fieldListDateTime; break;
+				default: break;
+			}
+
+			if ((ret = rsslEncodeFieldEntry(pIter, &fieldEntry, pData)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+				rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+				rsslEncodeMapComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+		}
+
+		if ((ret = rsslEncodeFieldListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeMapEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeMapComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapWithFieldLists(RsslBuffer *pBuffer, RsslUInt32 mapEntryCount, bool hasSummaryData = false)
+{
+	RsslDecodeIterator dIter;
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslUInt64 mapKey;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearMap(&map);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMap(&dIter, &map));
+	ASSERT_EQ(RSSL_DT_UINT, map.keyPrimitiveType);
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, map.containerType);
+	ASSERT_TRUE(map.flags & RSSL_MPF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(mapEntryCount, map.totalCountHint);
+	if (mapEntryCount > 0)
+	{
+		ASSERT_TRUE(map.flags & RSSL_MPF_HAS_PER_ENTRY_PERM_DATA);
+	}
+
+	if (hasSummaryData)
+	{
+		ASSERT_TRUE(map.flags & RSSL_MPF_HAS_SUMMARY_DATA);
+		ASSERT_GT(map.encSummaryData.length, 0u);
+		_decodeFieldList(&dIter);
+		if (::testing::Test::HasFatalFailure())
+			return;
+	}
+	else
+	{
+		ASSERT_FALSE(map.flags & RSSL_MPF_HAS_SUMMARY_DATA);
+	}
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		RsslUInt8 expectedAction = (i % 3 == 1) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 2) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		rsslClearMapEntry(&mapEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+		ASSERT_EQ((RsslUInt64)i, mapKey);
+		ASSERT_EQ(expectedAction, mapEntry.action);
+		ASSERT_TRUE(mapEntry.flags & RSSL_MPEF_HAS_PERM_DATA);
+		ASSERT_TRUE(rsslBufferIsEqual(&mapFieldListPermData, &mapEntry.permData));
+
+		if (expectedAction != RSSL_MPEA_DELETE_ENTRY)
+		{
+			_decodeFieldList(&dIter);
+			if (::testing::Test::HasFatalFailure())
+				return;
+		}
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+}
+
+#ifndef INSTANTIATE_TEST_SUITE_P
+#define INSTANTIATE_TEST_SUITE_P INSTANTIATE_TEST_CASE_P
+#endif
+
+/* Maximum buffer size used by mapFieldListBufferSizeEncodeTest. */
+#define TEST_MAP_FIELD_LIST_MAX_BUF_SIZE 4096
+
+/* Slack beyond the exact encoded length within which the encoder may still report RSSL_RET_BUFFER_TOO_SMALL
+ * (overrun checks may require slightly more than the exact space). */
+#define TEST_MAP_FIELD_LIST_BUF_SLACK 16
+
+/* Parameters: <number of map entries, encode buffer size> */
+typedef std::tuple<RsslUInt32, RsslUInt32> MapFieldListBufferSizeParams;
+
+/* Parameters: <number of map entries, encode buffer size, has summary data> */
+typedef std::tuple<RsslUInt32, RsslUInt32, bool> MapFieldListSummaryBufferSizeParams;
+
+class MapFieldListBufferSizeEncodeTest : public ::testing::TestWithParam<MapFieldListSummaryBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a Map containing FieldLists and MapEntries (optionally with summary data) into a buffer of the specified size. */
+TEST_P(MapFieldListBufferSizeEncodeTest, mapFieldListBufferSizeEncodeTest)
+{
+	const RsslUInt32 mapEntryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	const bool hasSummaryData = std::get<2>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeMapWithFieldLists(&eIter, mapEntryCount, hasSummaryData));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeMapWithFieldLists(&eIter, mapEntryCount, hasSummaryData);
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeMapWithFieldLists(&buf, mapEntryCount, hasSummaryData);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	MapFieldListBufferSizes,
+	MapFieldListBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(1u, 3u, 5u, 10u),				/* number of map entries */
+		::testing::Values(4u, 5u, 9u, 19u, 27u, 32u, 66u, 81u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE),	/* encode buffer size */
+		::testing::Bool()	/* has summary data */
+	),
+	[](const ::testing::TestParamInfo<MapFieldListSummaryBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param)) + (std::get<2>(info.param) ? "_Summary" : "_NoSummary");
+	});
+
+/* Key field id used by mapKeyFieldIdFieldListBufferSizeEncodeTest. */
+#define TEST_MAP_KEY_FIELD_ID 3426
+
+/* Encodes a Map of FieldLists with a key field id and mapEntryCount entries. Returns RSSL_RET_SUCCESS or the first failing
+ * return code (e.g. RSSL_RET_BUFFER_TOO_SMALL), rolling back the encoding in the failure case. */
+/* Pre-encoded set definitions and summary data used as RsslMap.encSetDefs / RsslMap.encSummaryData
+ * by mapKeyFieldIdFieldListBufferSizeEncodeTest. */
+static char mapKeyFidPreEncodedData[512];
+static RsslBuffer mapKeyFidEncSetDefs = { 0, NULL };
+static RsslBuffer mapKeyFidEncSummaryData = { 0, NULL };
+
+/* Pre-encodes (once) a local FieldList set definition database and a standard FieldList summary,
+ * then extracts them from the encoded map into mapKeyFidEncSetDefs and mapKeyFidEncSummaryData. */
+static RsslRet _preEncodeMapKeyFieldIdSetDefsAndSummary()
+{
+	RsslEncodeIterator eIter;
+	RsslDecodeIterator dIter;
+	RsslBuffer buf = { sizeof(mapKeyFidPreEncodedData), mapKeyFidPreEncodedData };
+	RsslLocalFieldSetDefDb setDb;
+	RsslFieldSetDefEntry setDefEntry;
+	RsslMap map;
+	RsslRet ret;
+
+	if (mapKeyFidEncSetDefs.data != NULL && mapKeyFidEncSummaryData.data != NULL)
+		return RSSL_RET_SUCCESS;
+
+	rsslClearFieldSetDefEntry(&setDefEntry);
+	setDefEntry.fieldId = 5;
+	setDefEntry.dataType = RSSL_DT_DATETIME_7;
+
+	rsslClearLocalFieldSetDefDb(&setDb);
+	setDb.definitions[0].setId = 0;
+	setDb.definitions[0].count = 1;
+	setDb.definitions[0].pEntries = &setDefEntry;
+
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	if ((ret = rsslSetEncodeIteratorBuffer(&eIter, &buf)) < RSSL_RET_SUCCESS)
+		return ret;
+
+	rsslClearMap(&map);
+	map.flags = RSSL_MPF_HAS_SET_DEFS | RSSL_MPF_HAS_SUMMARY_DATA;
+	map.keyPrimitiveType = RSSL_DT_UINT;
+	map.containerType = RSSL_DT_FIELD_LIST;
+	if ((ret = rsslEncodeMapInit(&eIter, &map, 0, 0)) < RSSL_RET_SUCCESS)
+		return ret;
+	if ((ret = rsslEncodeLocalFieldSetDefDb(&eIter, &setDb)) < RSSL_RET_SUCCESS)
+		return ret;
+	if ((ret = rsslEncodeMapSetDefsComplete(&eIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		return ret;
+	if ((ret = _encodeStandardFieldList(&eIter)) < RSSL_RET_SUCCESS)
+		return ret;
+	if ((ret = rsslEncodeMapSummaryDataComplete(&eIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		return ret;
+	if ((ret = rsslEncodeMapComplete(&eIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		return ret;
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	if ((ret = rsslSetDecodeIteratorBuffer(&dIter, &buf)) < RSSL_RET_SUCCESS)
+		return ret;
+	rsslClearMap(&map);
+	if ((ret = rsslDecodeMap(&dIter, &map)) < RSSL_RET_SUCCESS)
+		return ret;
+
+	mapKeyFidEncSetDefs = map.encSetDefs;
+	mapKeyFidEncSummaryData = map.encSummaryData;
+	return RSSL_RET_SUCCESS;
+}
+
+static RsslRet _encodeMapKeyFieldIdWithFieldLists(RsslEncodeIterator *pIter, RsslUInt32 mapEntryCount, bool hasSetDefs = false, bool hasSummaryData = false)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslFieldList fieldList;
+	RsslFieldEntry fieldEntry;
+	RsslRet ret;
+	RsslUInt32 i, j;
+	RsslUInt64 mapKey;
+
+	rsslClearMap(&map);
+	map.flags = RSSL_MPF_HAS_TOTAL_COUNT_HINT | RSSL_MPF_HAS_KEY_FIELD_ID;
+	map.keyPrimitiveType = RSSL_DT_UINT;
+	map.keyFieldId = TEST_MAP_KEY_FIELD_ID;
+	map.containerType = RSSL_DT_FIELD_LIST;
+	map.totalCountHint = mapEntryCount;
+
+	if (hasSetDefs)
+	{
+		map.flags |= RSSL_MPF_HAS_SET_DEFS;
+		map.encSetDefs = mapKeyFidEncSetDefs;
+	}
+
+	if (hasSummaryData)
+	{
+		map.flags |= RSSL_MPF_HAS_SUMMARY_DATA;
+		map.encSummaryData = mapKeyFidEncSummaryData;
+	}
+
+
+	if ((ret = rsslEncodeMapInit(pIter, &map, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		rsslClearMapEntry(&mapEntry);
+		mapEntry.action = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		mapKey = i;
+
+		if (mapEntry.action == RSSL_MPEA_DELETE_ENTRY)
+		{
+			if ((ret = rsslEncodeMapEntry(pIter, &mapEntry, &mapKey)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeMapComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeMapEntryInit(pIter, &mapEntry, &mapKey, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		rsslClearFieldList(&fieldList);
+		fieldList.flags = RSSL_FLF_HAS_STANDARD_DATA;
+		if ((ret = rsslEncodeFieldListInit(pIter, &fieldList, 0, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		for (j = 0; j < TEST_FIELD_LIST_MAX_ENTRIES; ++j)
+		{
+			void *pData = NULL;
+			rsslClearFieldEntry(&fieldEntry);
+			fieldEntry.fieldId = fieldListFids[j];
+			fieldEntry.dataType = fieldListDataTypes[j];
+			switch (fieldListDataTypes[j])
+			{
+				case RSSL_DT_INT: pData = &fieldListInt; break;
+				case RSSL_DT_DOUBLE: pData = &fieldListFloat; break;
+				case RSSL_DT_REAL: pData = &fieldListReal; break;
+				case RSSL_DT_DATE: pData = &fieldListDate; break;
+				case RSSL_DT_TIME: pData = &fieldListTime; break;
+				case RSSL_DT_DATETIME: pData = &fieldListDateTime; break;
+				default: break;
+			}
+
+			if ((ret = rsslEncodeFieldEntry(pIter, &fieldEntry, pData)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+				rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+				rsslEncodeMapComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+		}
+
+		if ((ret = rsslEncodeFieldListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeMapEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeMapComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapKeyFieldIdWithFieldLists(RsslBuffer *pBuffer, RsslUInt32 mapEntryCount, bool hasSetDefs = false, bool hasSummaryData = false)
+{
+	RsslDecodeIterator dIter;
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslUInt64 mapKey;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearMap(&map);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMap(&dIter, &map));
+	ASSERT_EQ(RSSL_DT_UINT, map.keyPrimitiveType);
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, map.containerType);
+	ASSERT_TRUE(map.flags & RSSL_MPF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_TRUE(map.flags & RSSL_MPF_HAS_KEY_FIELD_ID);
+	ASSERT_EQ(TEST_MAP_KEY_FIELD_ID, map.keyFieldId);
+	ASSERT_EQ(mapEntryCount, map.totalCountHint);
+
+	if (hasSetDefs)
+	{
+		ASSERT_TRUE(map.flags & RSSL_MPF_HAS_SET_DEFS);
+		ASSERT_TRUE(rsslBufferIsEqual(&mapKeyFidEncSetDefs, &map.encSetDefs));
+	}
+	else
+	{
+		ASSERT_FALSE(map.flags & RSSL_MPF_HAS_SET_DEFS);
+	}
+
+	if (hasSummaryData)
+	{
+		ASSERT_TRUE(map.flags & RSSL_MPF_HAS_SUMMARY_DATA);
+		ASSERT_TRUE(rsslBufferIsEqual(&mapKeyFidEncSummaryData, &map.encSummaryData));
+		_decodeFieldList(&dIter);
+		if (::testing::Test::HasFatalFailure())
+			return;
+	}
+	else
+	{
+		ASSERT_FALSE(map.flags & RSSL_MPF_HAS_SUMMARY_DATA);
+	}
+
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		RsslUInt8 expectedAction = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		rsslClearMapEntry(&mapEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+		ASSERT_EQ((RsslUInt64)i, mapKey);
+		ASSERT_EQ(expectedAction, mapEntry.action);
+
+		if (expectedAction != RSSL_MPEA_DELETE_ENTRY)
+		{
+			_decodeFieldList(&dIter);
+			if (::testing::Test::HasFatalFailure())
+				return;
+		}
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+}
+
+/* Parameters: <number of map entries, encode buffer size, has set defs, has summary data> */
+typedef std::tuple<RsslUInt32, RsslUInt32> MapKeyFieldIdFieldListBufferSizeParams;
+
+class MapKeyFieldIdFieldListBufferSizeEncodeTest : public ::testing::TestWithParam<MapKeyFieldIdFieldListBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a Map with a key field id, containing FieldLists and MapEntries, into a buffer of the specified size. */
+TEST_P(MapKeyFieldIdFieldListBufferSizeEncodeTest, mapKeyFieldIdFieldListBufferSizeEncodeTest)
+{
+	const RsslUInt32 mapEntryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	ASSERT_EQ(RSSL_RET_SUCCESS, _preEncodeMapKeyFieldIdSetDefsAndSummary());
+
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeMapKeyFieldIdWithFieldLists(&eIter, mapEntryCount, true, true));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeMapKeyFieldIdWithFieldLists(&eIter, mapEntryCount, true, true);
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeMapKeyFieldIdWithFieldLists(&buf, mapEntryCount, true, true);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	MapKeyFieldIdFieldListBufferSizes,
+	MapKeyFieldIdFieldListBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(1u, 3u, 5u, 10u),				/* number of map entries */
+		::testing::Values(12u, 32u, 64u, 128u, 256u, 512u)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<MapKeyFieldIdFieldListBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param));
+	});
+
+/* Element names used by the ElementLists encoded in each map entry by mapElementListBufferSizeEncodeTest.
+ * Each name corresponds to the primitive type at the same index of fieldListDataTypes. */
+static const RsslBuffer mapElementListNames[TEST_FIELD_LIST_MAX_ENTRIES] =
+{
+	{ 3, const_cast<char*>("INT") },
+	{ 6, const_cast<char*>("DOUBLE") },
+	{ 4, const_cast<char*>("REAL") },
+	{ 4, const_cast<char*>("DATE") },
+	{ 4, const_cast<char*>("TIME") },
+	{ 8, const_cast<char*>("DATETIME") }
+};
+
+/* Encodes a Map of ElementLists with mapEntryCount entries. Returns RSSL_RET_SUCCESS or the first failing
+ * return code (e.g. RSSL_RET_BUFFER_TOO_SMALL), rolling back the encoding in the failure case. */
+static RsslRet _encodeMapWithElementLists(RsslEncodeIterator *pIter, RsslUInt32 mapEntryCount)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslElementList elementList;
+	RsslElementEntry elementEntry;
+	RsslRet ret;
+	RsslUInt32 i, j;
+	RsslUInt64 mapKey;
+
+	rsslClearMap(&map);
+	map.flags = RSSL_MPF_HAS_TOTAL_COUNT_HINT;
+	map.keyPrimitiveType = RSSL_DT_UINT;
+	map.containerType = RSSL_DT_ELEMENT_LIST;
+	map.totalCountHint = mapEntryCount;
+
+	if ((ret = rsslEncodeMapInit(pIter, &map, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		rsslClearMapEntry(&mapEntry);
+		mapEntry.action = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		mapKey = i;
+
+		if (mapEntry.action == RSSL_MPEA_DELETE_ENTRY)
+		{
+			if ((ret = rsslEncodeMapEntry(pIter, &mapEntry, &mapKey)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeMapComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeMapEntryInit(pIter, &mapEntry, &mapKey, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		rsslClearElementList(&elementList);
+		elementList.flags = RSSL_ELF_HAS_STANDARD_DATA;
+		if ((ret = rsslEncodeElementListInit(pIter, &elementList, 0, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		for (j = 0; j < TEST_FIELD_LIST_MAX_ENTRIES; ++j)
+		{
+			void *pData = NULL;
+			rsslClearElementEntry(&elementEntry);
+			elementEntry.name = mapElementListNames[j];
+			elementEntry.dataType = fieldListDataTypes[j];
+			switch (fieldListDataTypes[j])
+			{
+				case RSSL_DT_INT: pData = &fieldListInt; break;
+				case RSSL_DT_DOUBLE: pData = &fieldListFloat; break;
+				case RSSL_DT_REAL: pData = &fieldListReal; break;
+				case RSSL_DT_DATE: pData = &fieldListDate; break;
+				case RSSL_DT_TIME: pData = &fieldListTime; break;
+				case RSSL_DT_DATETIME: pData = &fieldListDateTime; break;
+				default: break;
+			}
+
+			if ((ret = rsslEncodeElementEntry(pIter, &elementEntry, pData)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+				rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+				rsslEncodeMapComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+		}
+
+		if ((ret = rsslEncodeElementListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeMapEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeMapComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapElementList(RsslDecodeIterator *pIter)
+{
+	RsslElementList elementList;
+	RsslElementEntry elementEntry;
+	RsslUInt32 j;
+
+	rsslClearElementList(&elementList);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeElementList(pIter, &elementList, 0));
+	ASSERT_TRUE(elementList.flags & RSSL_ELF_HAS_STANDARD_DATA);
+
+	for (j = 0; j < TEST_FIELD_LIST_MAX_ENTRIES; ++j)
+	{
+		rsslClearElementEntry(&elementEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeElementEntry(pIter, &elementEntry));
+		ASSERT_TRUE(rsslBufferIsEqual(&mapElementListNames[j], &elementEntry.name));
+		ASSERT_EQ(fieldListDataTypes[j], elementEntry.dataType);
+
+		switch (fieldListDataTypes[j])
+		{
+			case RSSL_DT_INT:
+			{
+				RsslInt v = 1;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeInt(pIter, &v));
+				ASSERT_EQ(fieldListInt, v);
+				break;
+			}
+			case RSSL_DT_DOUBLE:
+			{
+				RsslDouble v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeDouble(pIter, &v));
+				ASSERT_EQ(fieldListFloat, v);
+				break;
+			}
+			case RSSL_DT_REAL:
+			{
+				RsslReal v;
+				rsslClearReal(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeReal(pIter, &v));
+				ASSERT_EQ(fieldListReal.hint, v.hint);
+				ASSERT_EQ(fieldListReal.value, v.value);
+				break;
+			}
+			case RSSL_DT_DATE:
+			{
+				RsslDate v;
+				rsslClearDate(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeDate(pIter, &v));
+				ASSERT_TRUE(rsslDateIsEqual(&fieldListDate, &v));
+				break;
+			}
+			case RSSL_DT_TIME:
+			{
+				RsslTime v;
+				rsslClearTime(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeTime(pIter, &v));
+				ASSERT_TRUE(rsslTimeIsEqual(&fieldListTime, &v));
+				break;
+			}
+			case RSSL_DT_DATETIME:
+			{
+				RsslDateTime v;
+				rsslClearDateTime(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeDateTime(pIter, &v));
+				ASSERT_TRUE(rsslDateTimeIsEqual(&fieldListDateTime, &v));
+				break;
+			}
+			default:
+				FAIL() << "Unexpected data type in _decodeMapElementList()";
+		}
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeElementEntry(pIter, &elementEntry));
+}
+
+static void _decodeMapWithElementLists(RsslBuffer *pBuffer, RsslUInt32 mapEntryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslUInt64 mapKey;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearMap(&map);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMap(&dIter, &map));
+	ASSERT_EQ(RSSL_DT_UINT, map.keyPrimitiveType);
+	ASSERT_EQ(RSSL_DT_ELEMENT_LIST, map.containerType);
+	ASSERT_TRUE(map.flags & RSSL_MPF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(mapEntryCount, map.totalCountHint);
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		RsslUInt8 expectedAction = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		rsslClearMapEntry(&mapEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+		ASSERT_EQ((RsslUInt64)i, mapKey);
+		ASSERT_EQ(expectedAction, mapEntry.action);
+
+		if (expectedAction != RSSL_MPEA_DELETE_ENTRY)
+		{
+			_decodeMapElementList(&dIter);
+			if (::testing::Test::HasFatalFailure())
+				return;
+		}
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+}
+
+/* Parameters: <number of map entries, encode buffer size> */
+typedef std::tuple<RsslUInt32, RsslUInt32> MapElementListBufferSizeParams;
+
+class MapElementListBufferSizeEncodeTest : public ::testing::TestWithParam<MapElementListBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a Map containing ElementLists and MapEntries into a buffer of the specified size. */
+TEST_P(MapElementListBufferSizeEncodeTest, mapElementListBufferSizeEncodeTest)
+{
+	const RsslUInt32 mapEntryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeMapWithElementLists(&eIter, mapEntryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeMapWithElementLists(&eIter, mapEntryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeMapWithElementLists(&buf, mapEntryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	MapElementListBufferSizes,
+	MapElementListBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(3u, 5u, 10u),				/* number of map entries */
+		::testing::Values(8u, 16u, 32u, 64u, 128u, 256u, 512u)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<MapElementListBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param));
+	});
+
+/* Primitive types (and values) encoded into the FieldList by fieldListPrimitivesBufferSizeEncodeTest.
+ * The FieldId of each entry is its index + 1. */
+static const RsslDataType fieldListAllPrimitiveTypes[] =
+{
+	RSSL_DT_INT, RSSL_DT_UINT, RSSL_DT_FLOAT, RSSL_DT_DOUBLE, RSSL_DT_REAL, RSSL_DT_DATE, RSSL_DT_TIME, RSSL_DT_DATETIME,
+	RSSL_DT_QOS, RSSL_DT_STATE, RSSL_DT_ENUM, RSSL_DT_ARRAY, RSSL_DT_BUFFER, RSSL_DT_ASCII_STRING, RSSL_DT_UTF8_STRING, RSSL_DT_RMTES_STRING
+};
+#define TEST_FIELD_LIST_ALL_PRIMITIVES_COUNT (sizeof(fieldListAllPrimitiveTypes) / sizeof(RsslDataType))
+
+static const RsslInt flpInt = -1234567;
+static const RsslUInt flpUInt = 7654321;
+static const RsslFloat flpFloat = 3.14159f;
+static const RsslDouble flpDouble = 2.718281828;
+static const RsslReal flpReal = { RSSL_FALSE, RSSL_RH_EXPONENT_2, 31415 };
+static const RsslDate flpDate = { 21, 10, 1978 };
+static const RsslTime flpTime = { 23, 59, 59, 999, 999, 999 };
+static const RsslDateTime flpDateTime = { { 8, 3, 1892 }, { 12, 30, 45, 500, 250, 125 } };
+static const RsslQos flpQos = { RSSL_QOS_TIME_DELAYED, RSSL_QOS_RATE_TIME_CONFLATED, RSSL_TRUE, 456, 123 };
+static const RsslState flpState = { RSSL_STREAM_OPEN, RSSL_DATA_OK, RSSL_SC_NONE, { 8, const_cast<char*>("All good") } };
+static const RsslEnum flpEnum = 42;
+static const RsslInt flpArrayInts[] = { 1, 2, 3, 4 };
+static const RsslBuffer flpBuffer = { 6, const_cast<char*>("buffer") };
+static const RsslBuffer flpAscii = { 5, const_cast<char*>("ascii") };
+static const RsslBuffer flpUtf8 = { 4, const_cast<char*>("utf8") };
+static const RsslBuffer flpRmtes = { 5, const_cast<char*>("rmtes") };
+
+/* Encodes a FieldList containing the first entryCount primitive types of fieldListAllPrimitiveTypes.
+ * Returns RSSL_RET_SUCCESS or the first failing return code, rolling back the encoding in the failure case. */
+/* Set definition entries describing the primitives FieldList (FieldId is index + 1). */
+static RsslFieldSetDefEntry fieldListAllPrimitiveSetDefEntries[TEST_FIELD_LIST_ALL_PRIMITIVES_COUNT];
+
+/* Initializes a local set definition database (set id 0) containing the first entryCount primitive types. */
+static void _initFieldListAllPrimitivesSetDb(RsslLocalFieldSetDefDb *pSetDb, RsslUInt32 entryCount)
+{
+	RsslUInt32 i;
+
+	for (i = 0; i < TEST_FIELD_LIST_ALL_PRIMITIVES_COUNT; ++i)
+	{
+		rsslClearFieldSetDefEntry(&fieldListAllPrimitiveSetDefEntries[i]);
+		fieldListAllPrimitiveSetDefEntries[i].fieldId = (RsslFieldId)(i + 1);
+		fieldListAllPrimitiveSetDefEntries[i].dataType = (RsslUInt8)fieldListAllPrimitiveTypes[i];
+	}
+
+	rsslClearLocalFieldSetDefDb(pSetDb);
+	pSetDb->definitions[0].setId = 0;
+	pSetDb->definitions[0].count = (RsslUInt8)entryCount;
+	pSetDb->definitions[0].pEntries = fieldListAllPrimitiveSetDefEntries;
+}
+
+static RsslRet _encodeFieldListAllPrimitives(RsslEncodeIterator *pIter, RsslUInt32 entryCount, const RsslBuffer *pEncSetData = NULL)
+{
+	RsslFieldList fieldList;
+	RsslFieldEntry fieldEntry;
+	RsslLocalFieldSetDefDb setDb;
+	RsslRet ret;
+	RsslUInt32 i;
+
+	_initFieldListAllPrimitivesSetDb(&setDb, entryCount);
+
+	rsslClearFieldList(&fieldList);
+	fieldList.flags = RSSL_FLF_HAS_FIELD_LIST_INFO;
+	if (entryCount > 0)
+	{
+		/* Encode all entries as set-defined data. */
+		fieldList.flags |= RSSL_FLF_HAS_SET_DATA | RSSL_FLF_HAS_SET_ID;
+		fieldList.setId = 0;
+		if (pEncSetData != NULL)
+			fieldList.encSetData = *pEncSetData;
+	}
+	else
+		fieldList.flags |= RSSL_FLF_HAS_STANDARD_DATA;
+	fieldList.dictionaryId = 1;
+	fieldList.fieldListNum = 77;
+
+	if ((ret = rsslEncodeFieldListInit(pIter, &fieldList, (entryCount > 0) ? &setDb : 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	/* Set data was provided pre-encoded, so no entries are encoded. */
+	if (entryCount > 0 && pEncSetData != NULL)
+		entryCount = 0;
+
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		const void *pData = NULL;
+
+		rsslClearFieldEntry(&fieldEntry);
+		fieldEntry.fieldId = (RsslFieldId)(i + 1);
+		fieldEntry.dataType = fieldListAllPrimitiveTypes[i];
+
+		if (fieldEntry.dataType == RSSL_DT_ARRAY)
+		{
+			RsslArray arr;
+			int j;
+
+			if ((ret = rsslEncodeFieldEntryInit(pIter, &fieldEntry, 0)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeFieldEntryComplete(pIter, RSSL_FALSE);
+				rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+
+			rsslClearArray(&arr);
+			arr.primitiveType = RSSL_DT_INT;
+			arr.itemLength = 0;
+			if ((ret = rsslEncodeArrayInit(pIter, &arr)) >= RSSL_RET_SUCCESS)
+			{
+				for (j = 0; j < 4; ++j)
+				{
+					if ((ret = rsslEncodeArrayEntry(pIter, 0, &flpArrayInts[j])) < RSSL_RET_SUCCESS)
+						break;
+				}
+			}
+
+			if (ret < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeArrayComplete(pIter, RSSL_FALSE);
+				rsslEncodeFieldEntryComplete(pIter, RSSL_FALSE);
+				rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+
+			if ((ret = rsslEncodeArrayComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeFieldEntryComplete(pIter, RSSL_FALSE);
+				rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+
+			if ((ret = rsslEncodeFieldEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		switch (fieldEntry.dataType)
+		{
+			case RSSL_DT_INT: pData = &flpInt; break;
+			case RSSL_DT_UINT: pData = &flpUInt; break;
+			case RSSL_DT_FLOAT: pData = &flpFloat; break;
+			case RSSL_DT_DOUBLE: pData = &flpDouble; break;
+			case RSSL_DT_REAL: pData = &flpReal; break;
+			case RSSL_DT_DATE: pData = &flpDate; break;
+			case RSSL_DT_TIME: pData = &flpTime; break;
+			case RSSL_DT_DATETIME: pData = &flpDateTime; break;
+			case RSSL_DT_QOS: pData = &flpQos; break;
+			case RSSL_DT_STATE: pData = &flpState; break;
+			case RSSL_DT_ENUM: pData = &flpEnum; break;
+			case RSSL_DT_BUFFER: pData = &flpBuffer; break;
+			case RSSL_DT_ASCII_STRING: pData = &flpAscii; break;
+			case RSSL_DT_UTF8_STRING: pData = &flpUtf8; break;
+			case RSSL_DT_RMTES_STRING: pData = &flpRmtes; break;
+			default: break;
+		}
+
+		if ((ret = rsslEncodeFieldEntry(pIter, &fieldEntry, (void*)pData)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeFieldListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeFieldListAllPrimitives(RsslBuffer *pBuffer, RsslUInt32 entryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslFieldList fieldList;
+	RsslFieldEntry fieldEntry;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	RsslLocalFieldSetDefDb setDb;
+	_initFieldListAllPrimitivesSetDb(&setDb, entryCount);
+
+	rsslClearFieldList(&fieldList);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFieldList(&dIter, &fieldList, &setDb));
+	ASSERT_TRUE(fieldList.flags & RSSL_FLF_HAS_FIELD_LIST_INFO);
+	ASSERT_EQ(1, fieldList.dictionaryId);
+	ASSERT_EQ(77, fieldList.fieldListNum);
+	if (entryCount > 0)
+	{
+		ASSERT_TRUE(fieldList.flags & RSSL_FLF_HAS_SET_DATA);
+		ASSERT_TRUE(fieldList.flags & RSSL_FLF_HAS_SET_ID);
+		ASSERT_EQ(0, fieldList.setId);
+	}
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		RsslDataType dataType = fieldListAllPrimitiveTypes[i];
+
+		rsslClearFieldEntry(&fieldEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFieldEntry(&dIter, &fieldEntry));
+		ASSERT_EQ((RsslFieldId)(i + 1), fieldEntry.fieldId) << "dataType=" << rsslDataTypeToString(dataType);
+		ASSERT_EQ(dataType, fieldEntry.dataType);
+
+
+		switch (dataType)
+		{
+			case RSSL_DT_INT:
+			{
+				RsslInt v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeInt(&dIter, &v));
+				ASSERT_EQ(flpInt, v);
+				break;
+			}
+			case RSSL_DT_UINT:
+			{
+				RsslUInt v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeUInt(&dIter, &v));
+				ASSERT_EQ(flpUInt, v);
+				break;
+			}
+			case RSSL_DT_FLOAT:
+			{
+				RsslFloat v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFloat(&dIter, &v));
+				ASSERT_EQ(flpFloat, v);
+				break;
+			}
+			case RSSL_DT_DOUBLE:
+			{
+				RsslDouble v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeDouble(&dIter, &v));
+				ASSERT_EQ(flpDouble, v);
+				break;
+			}
+			case RSSL_DT_REAL:
+			{
+				RsslReal v;
+				rsslClearReal(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeReal(&dIter, &v));
+				ASSERT_EQ(flpReal.hint, v.hint);
+				ASSERT_EQ(flpReal.value, v.value);
+				break;
+			}
+			case RSSL_DT_DATE:
+			{
+				RsslDate v;
+				rsslClearDate(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeDate(&dIter, &v));
+				ASSERT_EQ(flpDate.day, v.day);
+				ASSERT_EQ(flpDate.month, v.month);
+				ASSERT_EQ(flpDate.year, v.year);
+				break;
+			}
+			case RSSL_DT_TIME:
+			{
+				RsslTime v;
+				rsslClearTime(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeTime(&dIter, &v));
+				ASSERT_EQ(flpTime.hour, v.hour);
+				ASSERT_EQ(flpTime.minute, v.minute);
+				ASSERT_EQ(flpTime.second, v.second);
+				ASSERT_EQ(flpTime.millisecond, v.millisecond);
+				ASSERT_EQ(flpTime.microsecond, v.microsecond);
+				ASSERT_EQ(flpTime.nanosecond, v.nanosecond);
+				break;
+			}
+			case RSSL_DT_DATETIME:
+			{
+				RsslDateTime v;
+				rsslClearDateTime(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeDateTime(&dIter, &v));
+				ASSERT_EQ(flpDateTime.date.day, v.date.day);
+				ASSERT_EQ(flpDateTime.date.month, v.date.month);
+				ASSERT_EQ(flpDateTime.date.year, v.date.year);
+				ASSERT_EQ(flpDateTime.time.hour, v.time.hour);
+				ASSERT_EQ(flpDateTime.time.minute, v.time.minute);
+				ASSERT_EQ(flpDateTime.time.second, v.time.second);
+				ASSERT_EQ(flpDateTime.time.millisecond, v.time.millisecond);
+				ASSERT_EQ(flpDateTime.time.microsecond, v.time.microsecond);
+				ASSERT_EQ(flpDateTime.time.nanosecond, v.time.nanosecond);
+				break;
+			}
+			case RSSL_DT_QOS:
+			{
+				RsslQos v;
+				rsslClearQos(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeQos(&dIter, &v));
+				ASSERT_EQ(flpQos.timeliness, v.timeliness);
+				ASSERT_EQ(flpQos.rate, v.rate);
+				ASSERT_EQ(flpQos.dynamic, v.dynamic);
+				ASSERT_EQ(flpQos.timeInfo, v.timeInfo);
+				ASSERT_EQ(flpQos.rateInfo, v.rateInfo);
+				break;
+			}
+			case RSSL_DT_STATE:
+			{
+				RsslState v;
+				rsslClearState(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeState(&dIter, &v));
+				ASSERT_EQ(flpState.streamState, v.streamState);
+				ASSERT_EQ(flpState.dataState, v.dataState);
+				ASSERT_EQ(flpState.code, v.code);
+				ASSERT_TRUE(rsslBufferIsEqual(&flpState.text, &v.text));
+				break;
+			}
+			case RSSL_DT_ENUM:
+			{
+				RsslEnum v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeEnum(&dIter, &v));
+				ASSERT_EQ(flpEnum, v);
+				break;
+			}
+			case RSSL_DT_ARRAY:
+			{
+				RsslArray arr;
+				RsslBuffer arrEntry;
+				RsslInt v;
+				int j;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeArray(&dIter, &arr));
+				ASSERT_EQ(RSSL_DT_INT, arr.primitiveType);
+				for (j = 0; j < 4; ++j)
+				{
+					ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeArrayEntry(&dIter, &arrEntry));
+					ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeInt(&dIter, &v));
+					ASSERT_EQ(flpArrayInts[j], v);
+				}
+				ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeArrayEntry(&dIter, &arrEntry));
+				break;
+			}
+			case RSSL_DT_BUFFER:
+			case RSSL_DT_ASCII_STRING:
+			case RSSL_DT_UTF8_STRING:
+			case RSSL_DT_RMTES_STRING:
+			{
+				const RsslBuffer *pExpected = (dataType == RSSL_DT_BUFFER) ? &flpBuffer :
+					(dataType == RSSL_DT_ASCII_STRING) ? &flpAscii :
+					(dataType == RSSL_DT_UTF8_STRING) ? &flpUtf8 : &flpRmtes;
+				RsslBuffer v;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeBuffer(&dIter, &v));
+				ASSERT_TRUE(rsslBufferIsEqual(pExpected, &v));
+				break;
+			}
+			default:
+				FAIL() << "Unexpected data type in _decodeFieldListAllPrimitives()";
+		}
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeFieldEntry(&dIter, &fieldEntry));
+}
+
+/* Parameters: <number of field entries, encode buffer size> */
+typedef std::tuple<RsslUInt32, RsslUInt32> FieldListBufferSizeParams;
+
+/* Buffer holding the pre-encoded FieldList from which the set data used as RsslFieldList.encSetData is extracted. */
+static char flpPreEncodedSetDataBuf[TEST_MAP_FIELD_LIST_MAX_BUF_SIZE];
+
+/* Pre-encodes the set data of a primitives FieldList with entryCount entries into pEncSetData. */
+static RsslRet _preEncodeFieldListAllPrimitivesSetData(RsslUInt32 entryCount, RsslBuffer *pEncSetData)
+{
+	RsslEncodeIterator eIter;
+	RsslDecodeIterator dIter;
+	RsslBuffer buf = { sizeof(flpPreEncodedSetDataBuf), flpPreEncodedSetDataBuf };
+	RsslLocalFieldSetDefDb setDb;
+	RsslFieldList fieldList;
+	RsslRet ret;
+
+	rsslClearBuffer(pEncSetData);
+
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	if ((ret = rsslSetEncodeIteratorBuffer(&eIter, &buf)) < RSSL_RET_SUCCESS)
+		return ret;
+	if ((ret = _encodeFieldListAllPrimitives(&eIter, entryCount)) < RSSL_RET_SUCCESS)
+		return ret;
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+
+	_initFieldListAllPrimitivesSetDb(&setDb, entryCount);
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	if ((ret = rsslSetDecodeIteratorBuffer(&dIter, &buf)) < RSSL_RET_SUCCESS)
+		return ret;
+	rsslClearFieldList(&fieldList);
+	if ((ret = rsslDecodeFieldList(&dIter, &fieldList, &setDb)) < RSSL_RET_SUCCESS)
+		return ret;
+
+	*pEncSetData = fieldList.encSetData;
+	return RSSL_RET_SUCCESS;
+}
+
+/* Parameters: <number of field entries, encode buffer size, use pre-encoded RsslFieldList.encSetData> */
+typedef std::tuple<RsslUInt32, RsslUInt32, bool> FieldListPrimitivesBufferSizeParams;
+
+class FieldListPrimitivesBufferSizeEncodeTest : public ::testing::TestWithParam<FieldListPrimitivesBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a FieldList containing all primitive types into a buffer of the specified size. */
+TEST_P(FieldListPrimitivesBufferSizeEncodeTest, fieldListPrimitivesBufferSizeEncodeTest)
+{
+	const RsslUInt32 entryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	const bool useEncSetData = std::get<2>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslBuffer encSetData;
+	const RsslBuffer *pEncSetData = NULL;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(entryCount, (RsslUInt32)TEST_FIELD_LIST_ALL_PRIMITIVES_COUNT);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	if (useEncSetData && entryCount > 0)
+	{
+		ASSERT_EQ(RSSL_RET_SUCCESS, _preEncodeFieldListAllPrimitivesSetData(entryCount, &encSetData));
+		ASSERT_GT(encSetData.length, 0u);
+		pEncSetData = &encSetData;
+	}
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeFieldListAllPrimitives(&eIter, entryCount, pEncSetData));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+
+	/* Skip this checking when the buffer size is zero */
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeFieldListAllPrimitives(&eIter, entryCount, pEncSetData);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeFieldListAllPrimitives(&buf, entryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	FieldListPrimitivesBufferSizes,
+	FieldListPrimitivesBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(0u, 1u, 4u, (RsslUInt32)TEST_FIELD_LIST_ALL_PRIMITIVES_COUNT),	/* number of field entries */
+        ::testing::Values(1u, 6u, 7u, 8u, 15u, 32u, 64u, 104u, 256u),	/* encode buffer size */
+		::testing::Bool()	/* use pre-encoded RsslFieldList.encSetData */
+		),
+		[](const ::testing::TestParamInfo<FieldListPrimitivesBufferSizeParams>& info)
+		{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param))
+		+ (std::get<2>(info.param) ? "_EncSetData" : "_EncodeEntries");
+	});
+
+/* Container types encoded into the FieldList by fieldListContainersBufferSizeEncodeTest.
+ * The FieldId of each entry is its index + 1. */
+static const RsslDataType fieldListAllContainerTypes[] =
+{
+	RSSL_DT_FIELD_LIST, RSSL_DT_ELEMENT_LIST, RSSL_DT_FILTER_LIST, RSSL_DT_MAP, RSSL_DT_VECTOR, RSSL_DT_SERIES,
+	RSSL_DT_OPAQUE, RSSL_DT_XML, RSSL_DT_JSON
+};
+#define TEST_FIELD_LIST_ALL_CONTAINERS_COUNT (sizeof(fieldListAllContainerTypes) / sizeof(RsslDataType))
+
+static const RsslInt flcInnerInt = 98765;
+static const RsslBuffer flcElementName = { 3, const_cast<char*>("INT") };
+static const RsslBuffer flcOpaque = { 6, const_cast<char*>("opaque") };
+static const RsslBuffer flcXml = { 15, const_cast<char*>("<xml>data</xml>") };
+static const RsslBuffer flcJson = { 11, const_cast<char*>("{\"key\":\"v\"}") };
+
+/* Encodes a FieldList with a single Int entry. Rolls back its own level on failure. */
+static RsslRet _encodeInnerFieldList(RsslEncodeIterator *pIter)
+{
+	RsslFieldList fieldList;
+	RsslFieldEntry fieldEntry;
+	RsslRet ret;
+
+	rsslClearFieldList(&fieldList);
+	fieldList.flags = RSSL_FLF_HAS_STANDARD_DATA;
+	if ((ret = rsslEncodeFieldListInit(pIter, &fieldList, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	rsslClearFieldEntry(&fieldEntry);
+	fieldEntry.fieldId = 1;
+	fieldEntry.dataType = RSSL_DT_INT;
+	if ((ret = rsslEncodeFieldEntry(pIter, &fieldEntry, (void*)&flcInnerInt)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeFieldListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeInnerFieldList(RsslDecodeIterator *pIter)
+{
+	RsslFieldList fieldList;
+	RsslFieldEntry fieldEntry;
+	RsslInt v = 0;
+
+	rsslClearFieldList(&fieldList);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFieldList(pIter, &fieldList, 0));
+	rsslClearFieldEntry(&fieldEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFieldEntry(pIter, &fieldEntry));
+	ASSERT_EQ(1, fieldEntry.fieldId);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeInt(pIter, &v));
+	ASSERT_EQ(flcInnerInt, v);
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeFieldEntry(pIter, &fieldEntry));
+}
+
+/* Encodes an ElementList with a single Int entry. Rolls back its own level on failure. */
+static RsslRet _encodeInnerElementList(RsslEncodeIterator *pIter)
+{
+	RsslElementList elementList;
+	RsslElementEntry elementEntry;
+	RsslRet ret;
+
+	rsslClearElementList(&elementList);
+	elementList.flags = RSSL_ELF_HAS_STANDARD_DATA;
+	if ((ret = rsslEncodeElementListInit(pIter, &elementList, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	rsslClearElementEntry(&elementEntry);
+	elementEntry.name = flcElementName;
+	elementEntry.dataType = RSSL_DT_INT;
+	if ((ret = rsslEncodeElementEntry(pIter, &elementEntry, (void*)&flcInnerInt)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeElementListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeInnerElementList(RsslDecodeIterator *pIter)
+{
+	RsslElementList elementList;
+	RsslElementEntry elementEntry;
+	RsslInt v = 0;
+
+	rsslClearElementList(&elementList);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeElementList(pIter, &elementList, 0));
+	rsslClearElementEntry(&elementEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeElementEntry(pIter, &elementEntry));
+	ASSERT_TRUE(rsslBufferIsEqual(&elementEntry.name, &flcElementName));
+	ASSERT_EQ(RSSL_DT_INT, elementEntry.dataType);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeInt(pIter, &v));
+	ASSERT_EQ(flcInnerInt, v);
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeElementEntry(pIter, &elementEntry));
+}
+
+/* Encodes a FilterList with a single entry containing a FieldList. Rolls back its own levels on failure. */
+static RsslRet _encodeInnerFilterList(RsslEncodeIterator *pIter)
+{
+	RsslFilterList filterList;
+	RsslFilterEntry filterEntry;
+	RsslRet ret;
+
+	rsslClearFilterList(&filterList);
+	filterList.containerType = RSSL_DT_FIELD_LIST;
+	if ((ret = rsslEncodeFilterListInit(pIter, &filterList)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	rsslClearFilterEntry(&filterEntry);
+	filterEntry.action = RSSL_FTEA_SET_ENTRY;
+	filterEntry.id = 1;
+	if ((ret = rsslEncodeFilterEntryInit(pIter, &filterEntry, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = _encodeInnerFieldList(pIter)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterEntryComplete(pIter, RSSL_FALSE);
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeFilterEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeFilterListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeInnerFilterList(RsslDecodeIterator *pIter)
+{
+	RsslFilterList filterList;
+	RsslFilterEntry filterEntry;
+
+	rsslClearFilterList(&filterList);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFilterList(pIter, &filterList));
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, filterList.containerType);
+	rsslClearFilterEntry(&filterEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFilterEntry(pIter, &filterEntry));
+	ASSERT_EQ(RSSL_FTEA_SET_ENTRY, filterEntry.action);
+	ASSERT_EQ(1, filterEntry.id);
+	_decodeInnerFieldList(pIter);
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeFilterEntry(pIter, &filterEntry));
+}
+
+/* Encodes a Map with a single entry containing a FieldList. Rolls back its own levels on failure. */
+static RsslRet _encodeInnerMap(RsslEncodeIterator *pIter)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslUInt64 mapKey = 7;
+	RsslRet ret;
+
+	rsslClearMap(&map);
+	map.keyPrimitiveType = RSSL_DT_UINT;
+	map.containerType = RSSL_DT_FIELD_LIST;
+	if ((ret = rsslEncodeMapInit(pIter, &map, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	rsslClearMapEntry(&mapEntry);
+	mapEntry.action = RSSL_MPEA_ADD_ENTRY;
+	if ((ret = rsslEncodeMapEntryInit(pIter, &mapEntry, &mapKey, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = _encodeInnerFieldList(pIter)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeMapEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeMapComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeInnerMap(RsslDecodeIterator *pIter)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslUInt64 mapKey = 0;
+
+	rsslClearMap(&map);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMap(pIter, &map));
+	ASSERT_EQ(RSSL_DT_UINT, map.keyPrimitiveType);
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, map.containerType);
+	rsslClearMapEntry(&mapEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMapEntry(pIter, &mapEntry, &mapKey));
+	ASSERT_EQ(RSSL_MPEA_ADD_ENTRY, mapEntry.action);
+	ASSERT_EQ(7u, mapKey);
+	_decodeInnerFieldList(pIter);
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeMapEntry(pIter, &mapEntry, &mapKey));
+}
+
+/* Encodes a Vector with a single entry containing a FieldList. Rolls back its own levels on failure. */
+static RsslRet _encodeInnerVector(RsslEncodeIterator *pIter)
+{
+	RsslVector vector;
+	RsslVectorEntry vectorEntry;
+	RsslRet ret;
+
+	rsslClearVector(&vector);
+	vector.containerType = RSSL_DT_FIELD_LIST;
+	if ((ret = rsslEncodeVectorInit(pIter, &vector, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	rsslClearVectorEntry(&vectorEntry);
+	vectorEntry.action = RSSL_VTEA_SET_ENTRY;
+	vectorEntry.index = 3;
+	if ((ret = rsslEncodeVectorEntryInit(pIter, &vectorEntry, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = _encodeInnerFieldList(pIter)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeVectorEntryComplete(pIter, RSSL_FALSE);
+		rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeVectorEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeVectorComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeInnerVector(RsslDecodeIterator *pIter)
+{
+	RsslVector vector;
+	RsslVectorEntry vectorEntry;
+
+	rsslClearVector(&vector);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeVector(pIter, &vector));
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, vector.containerType);
+	rsslClearVectorEntry(&vectorEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeVectorEntry(pIter, &vectorEntry));
+	ASSERT_EQ(RSSL_VTEA_SET_ENTRY, vectorEntry.action);
+	ASSERT_EQ(3u, vectorEntry.index);
+	_decodeInnerFieldList(pIter);
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeVectorEntry(pIter, &vectorEntry));
+}
+
+/* Encodes a Series with a single entry containing a FieldList. Rolls back its own levels on failure. */
+static RsslRet _encodeInnerSeries(RsslEncodeIterator *pIter)
+{
+	RsslSeries series;
+	RsslSeriesEntry seriesEntry;
+	RsslRet ret;
+
+	rsslClearSeries(&series);
+	series.containerType = RSSL_DT_FIELD_LIST;
+	if ((ret = rsslEncodeSeriesInit(pIter, &series, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	rsslClearSeriesEntry(&seriesEntry);
+	if ((ret = rsslEncodeSeriesEntryInit(pIter, &seriesEntry, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = _encodeInnerFieldList(pIter)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeSeriesEntryComplete(pIter, RSSL_FALSE);
+		rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeSeriesEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeSeriesComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeInnerSeries(RsslDecodeIterator *pIter)
+{
+	RsslSeries series;
+	RsslSeriesEntry seriesEntry;
+
+	rsslClearSeries(&series);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeSeries(pIter, &series));
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, series.containerType);
+	rsslClearSeriesEntry(&seriesEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeSeriesEntry(pIter, &seriesEntry));
+	_decodeInnerFieldList(pIter);
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeSeriesEntry(pIter, &seriesEntry));
+}
+
+/* Encodes a FieldList containing the first entryCount container types of fieldListAllContainerTypes.
+ * Returns RSSL_RET_SUCCESS or the first failing return code, rolling back the encoding in the failure case. */
+static RsslRet _encodeFieldListAllContainers(RsslEncodeIterator *pIter, RsslUInt32 entryCount)
+{
+	RsslFieldList fieldList;
+	RsslFieldEntry fieldEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+
+	rsslClearFieldList(&fieldList);
+	fieldList.flags = RSSL_FLF_HAS_STANDARD_DATA | RSSL_FLF_HAS_FIELD_LIST_INFO;
+	fieldList.dictionaryId = 1;
+	fieldList.fieldListNum = 88;
+
+	if ((ret = rsslEncodeFieldListInit(pIter, &fieldList, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		RsslDataType dataType = fieldListAllContainerTypes[i];
+
+		rsslClearFieldEntry(&fieldEntry);
+		fieldEntry.fieldId = (RsslFieldId)(i + 1);
+		fieldEntry.dataType = dataType;
+
+		if (dataType == RSSL_DT_OPAQUE || dataType == RSSL_DT_XML || dataType == RSSL_DT_JSON)
+		{
+			/* Non-RWF container types are encoded from pre-encoded data. */
+			fieldEntry.encData = (dataType == RSSL_DT_OPAQUE) ? flcOpaque : ((dataType == RSSL_DT_XML) ? flcXml : flcJson);
+			if ((ret = rsslEncodeFieldEntry(pIter, &fieldEntry, NULL)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeFieldEntryInit(pIter, &fieldEntry, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeFieldEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		switch (dataType)
+		{
+			case RSSL_DT_FIELD_LIST: ret = _encodeInnerFieldList(pIter); break;
+			case RSSL_DT_ELEMENT_LIST: ret = _encodeInnerElementList(pIter); break;
+			case RSSL_DT_FILTER_LIST: ret = _encodeInnerFilterList(pIter); break;
+			case RSSL_DT_MAP: ret = _encodeInnerMap(pIter); break;
+			case RSSL_DT_VECTOR: ret = _encodeInnerVector(pIter); break;
+			case RSSL_DT_SERIES: ret = _encodeInnerSeries(pIter); break;
+			default: ret = RSSL_RET_FAILURE; break;
+		}
+
+		if (ret < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeFieldEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeFieldEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeFieldListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFieldListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeFieldListAllContainers(RsslBuffer *pBuffer, RsslUInt32 entryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslFieldList fieldList;
+	RsslFieldEntry fieldEntry;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearFieldList(&fieldList);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFieldList(&dIter, &fieldList, 0));
+	ASSERT_TRUE(fieldList.flags & RSSL_FLF_HAS_FIELD_LIST_INFO);
+	ASSERT_EQ(1, fieldList.dictionaryId);
+	ASSERT_EQ(88, fieldList.fieldListNum);
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		RsslDataType dataType = fieldListAllContainerTypes[i];
+
+		rsslClearFieldEntry(&fieldEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFieldEntry(&dIter, &fieldEntry));
+		ASSERT_EQ((RsslFieldId)(i + 1), fieldEntry.fieldId) << "dataType=" << rsslDataTypeToString(dataType);
+
+		switch (dataType)
+		{
+			case RSSL_DT_FIELD_LIST: _decodeInnerFieldList(&dIter); break;
+			case RSSL_DT_ELEMENT_LIST: _decodeInnerElementList(&dIter); break;
+			case RSSL_DT_FILTER_LIST: _decodeInnerFilterList(&dIter); break;
+			case RSSL_DT_MAP: _decodeInnerMap(&dIter); break;
+			case RSSL_DT_VECTOR: _decodeInnerVector(&dIter); break;
+			case RSSL_DT_SERIES: _decodeInnerSeries(&dIter); break;
+			case RSSL_DT_OPAQUE: ASSERT_TRUE(rsslBufferIsEqual(&flcOpaque, &fieldEntry.encData)); break;
+			case RSSL_DT_XML: ASSERT_TRUE(rsslBufferIsEqual(&flcXml, &fieldEntry.encData)); break;
+			case RSSL_DT_JSON: ASSERT_TRUE(rsslBufferIsEqual(&flcJson, &fieldEntry.encData)); break;
+			default:
+				FAIL() << "Unexpected data type in _decodeFieldListAllContainers()";
+		}
+		if (::testing::Test::HasFatalFailure())
+			return;
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeFieldEntry(&dIter, &fieldEntry));
+}
+
+class FieldListContainersBufferSizeEncodeTest : public ::testing::TestWithParam<FieldListBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a FieldList containing all container types into a buffer of the specified size. */
+TEST_P(FieldListContainersBufferSizeEncodeTest, fieldListContainersBufferSizeEncodeTest)
+{
+	const RsslUInt32 entryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(entryCount, (RsslUInt32)TEST_FIELD_LIST_ALL_CONTAINERS_COUNT);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeFieldListAllContainers(&eIter, entryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeFieldListAllContainers(&eIter, entryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeFieldListAllContainers(&buf, entryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	FieldListContainersBufferSizes,
+	FieldListContainersBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(0u, 1u, 2u, 3u, 4u, 5u, 6u, (RsslUInt32)TEST_FIELD_LIST_ALL_CONTAINERS_COUNT),	/* number of field entries */
+		::testing::Values(1u, 2u, 4u, 8u, 16u, 24u, 32u, 64u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<FieldListBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param));
+	});
+
+/* Encodes a FilterList used as the payload of each map entry by mapFilterListBufferSizeEncodeTest:
+ *   id 1: SET entry containing a FieldList (default container type)
+ *   id 2: UPDATE entry containing an ElementList (overrides the container type)
+ *   id 3: CLEAR entry with no payload
+ * Rolls back its own levels on failure. */
+static RsslRet _encodeMapFilterList(RsslEncodeIterator *pIter)
+{
+	RsslFilterList filterList;
+	RsslFilterEntry filterEntry;
+	RsslRet ret;
+
+	rsslClearFilterList(&filterList);
+	filterList.flags = RSSL_FTF_HAS_TOTAL_COUNT_HINT;
+	filterList.totalCountHint = 3;
+	filterList.containerType = RSSL_DT_FIELD_LIST;
+	if ((ret = rsslEncodeFilterListInit(pIter, &filterList)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	/* SET entry with FieldList */
+	rsslClearFilterEntry(&filterEntry);
+	filterEntry.action = RSSL_FTEA_SET_ENTRY;
+	filterEntry.id = 1;
+	if ((ret = rsslEncodeFilterEntryInit(pIter, &filterEntry, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	if ((ret = _encodeInnerFieldList(pIter)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterEntryComplete(pIter, RSSL_FALSE);
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	if ((ret = rsslEncodeFilterEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	/* UPDATE entry with ElementList */
+	rsslClearFilterEntry(&filterEntry);
+	filterEntry.flags = RSSL_FTEF_HAS_CONTAINER_TYPE;
+	filterEntry.containerType = RSSL_DT_ELEMENT_LIST;
+	filterEntry.action = RSSL_FTEA_UPDATE_ENTRY;
+	filterEntry.id = 2;
+	if ((ret = rsslEncodeFilterEntryInit(pIter, &filterEntry, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	if ((ret = _encodeInnerElementList(pIter)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterEntryComplete(pIter, RSSL_FALSE);
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	if ((ret = rsslEncodeFilterEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	/* CLEAR entry with no payload */
+	rsslClearFilterEntry(&filterEntry);
+	filterEntry.action = RSSL_FTEA_CLEAR_ENTRY;
+	filterEntry.id = 3;
+	if ((ret = rsslEncodeFilterEntry(pIter, &filterEntry)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeFilterListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapFilterList(RsslDecodeIterator *pIter)
+{
+	RsslFilterList filterList;
+	RsslFilterEntry filterEntry;
+
+	rsslClearFilterList(&filterList);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFilterList(pIter, &filterList));
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, filterList.containerType);
+	ASSERT_TRUE(filterList.flags & RSSL_FTF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(3, filterList.totalCountHint);
+
+	rsslClearFilterEntry(&filterEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFilterEntry(pIter, &filterEntry));
+	ASSERT_EQ(RSSL_FTEA_SET_ENTRY, filterEntry.action);
+	ASSERT_EQ(1, filterEntry.id);
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, filterEntry.containerType);
+	_decodeInnerFieldList(pIter);
+	if (::testing::Test::HasFatalFailure())
+		return;
+
+	rsslClearFilterEntry(&filterEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFilterEntry(pIter, &filterEntry));
+	ASSERT_EQ(RSSL_FTEA_UPDATE_ENTRY, filterEntry.action);
+	ASSERT_EQ(2, filterEntry.id);
+	ASSERT_EQ(RSSL_DT_ELEMENT_LIST, filterEntry.containerType);
+	_decodeInnerElementList(pIter);
+	if (::testing::Test::HasFatalFailure())
+		return;
+
+	rsslClearFilterEntry(&filterEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFilterEntry(pIter, &filterEntry));
+	ASSERT_EQ(RSSL_FTEA_CLEAR_ENTRY, filterEntry.action);
+	ASSERT_EQ(3, filterEntry.id);
+	ASSERT_EQ(0u, filterEntry.encData.length);
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeFilterEntry(pIter, &filterEntry));
+}
+
+/* Encodes a Map of FilterLists with mapEntryCount entries. Returns RSSL_RET_SUCCESS or the first failing
+ * return code (e.g. RSSL_RET_BUFFER_TOO_SMALL), rolling back the encoding in the failure case. */
+static RsslRet _encodeMapWithFilterLists(RsslEncodeIterator *pIter, RsslUInt32 mapEntryCount)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+	RsslUInt64 mapKey;
+
+	rsslClearMap(&map);
+	map.flags = RSSL_MPF_HAS_TOTAL_COUNT_HINT;
+	map.keyPrimitiveType = RSSL_DT_UINT;
+	map.containerType = RSSL_DT_FILTER_LIST;
+	map.totalCountHint = mapEntryCount;
+
+	if ((ret = rsslEncodeMapInit(pIter, &map, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		rsslClearMapEntry(&mapEntry);
+		mapEntry.action = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		mapKey = i;
+
+		if (mapEntry.action == RSSL_MPEA_DELETE_ENTRY)
+		{
+			if ((ret = rsslEncodeMapEntry(pIter, &mapEntry, &mapKey)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeMapComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeMapEntryInit(pIter, &mapEntry, &mapKey, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = _encodeMapFilterList(pIter)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeMapEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeMapComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapWithFilterLists(RsslBuffer *pBuffer, RsslUInt32 mapEntryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslUInt64 mapKey;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearMap(&map);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMap(&dIter, &map));
+	ASSERT_EQ(RSSL_DT_UINT, map.keyPrimitiveType);
+	ASSERT_EQ(RSSL_DT_FILTER_LIST, map.containerType);
+	ASSERT_TRUE(map.flags & RSSL_MPF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(mapEntryCount, map.totalCountHint);
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		RsslUInt8 expectedAction = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		rsslClearMapEntry(&mapEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+		ASSERT_EQ((RsslUInt64)i, mapKey);
+		ASSERT_EQ(expectedAction, mapEntry.action);
+
+		if (expectedAction != RSSL_MPEA_DELETE_ENTRY)
+		{
+			_decodeMapFilterList(&dIter);
+			if (::testing::Test::HasFatalFailure())
+				return;
+		}
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+}
+
+/* Parameters: <number of map entries, encode buffer size> */
+typedef std::tuple<RsslUInt32, RsslUInt32> MapFilterListBufferSizeParams;
+
+class MapFilterListBufferSizeEncodeTest : public ::testing::TestWithParam<MapFilterListBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a Map containing FilterLists and MapEntries into a buffer of the specified size. */
+TEST_P(MapFilterListBufferSizeEncodeTest, mapFilterListBufferSizeEncodeTest)
+{
+	const RsslUInt32 mapEntryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeMapWithFilterLists(&eIter, mapEntryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeMapWithFilterLists(&eIter, mapEntryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeMapWithFilterLists(&buf, mapEntryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	MapFilterListBufferSizes,
+	MapFilterListBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(0u, 1u, 2u, 3u, 5u, 10u),				/* number of map entries */
+		::testing::Values(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<MapFilterListBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param));
+	});
+
+/* Encodes a Vector used as the payload of each map entry by mapVectorBufferSizeEncodeTest:
+ *   index 0: SET entry containing a FieldList
+ *   index 1: UPDATE entry containing a FieldList
+ *   index 2: DELETE entry with no payload
+ * Rolls back its own levels on failure. */
+static RsslRet _encodeMapVector(RsslEncodeIterator *pIter)
+{
+	RsslVector vector;
+	RsslVectorEntry vectorEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+
+	rsslClearVector(&vector);
+	vector.flags = RSSL_VTF_HAS_TOTAL_COUNT_HINT;
+	vector.totalCountHint = 3;
+	vector.containerType = RSSL_DT_FIELD_LIST;
+	if ((ret = rsslEncodeVectorInit(pIter, &vector, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < 2; ++i)
+	{
+		rsslClearVectorEntry(&vectorEntry);
+		vectorEntry.action = (i == 0) ? RSSL_VTEA_SET_ENTRY : RSSL_VTEA_UPDATE_ENTRY;
+		vectorEntry.index = i;
+		if ((ret = rsslEncodeVectorEntryInit(pIter, &vectorEntry, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+		if ((ret = _encodeInnerFieldList(pIter)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeVectorEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+		if ((ret = rsslEncodeVectorEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	/* DELETE entry with no payload */
+	rsslClearVectorEntry(&vectorEntry);
+	vectorEntry.action = RSSL_VTEA_DELETE_ENTRY;
+	vectorEntry.index = 2;
+	if ((ret = rsslEncodeVectorEntry(pIter, &vectorEntry)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeVectorComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapVector(RsslDecodeIterator *pIter)
+{
+	RsslVector vector;
+	RsslVectorEntry vectorEntry;
+	RsslUInt32 i;
+
+	rsslClearVector(&vector);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeVector(pIter, &vector));
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, vector.containerType);
+	ASSERT_TRUE(vector.flags & RSSL_VTF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(3u, vector.totalCountHint);
+
+	for (i = 0; i < 2; ++i)
+	{
+		rsslClearVectorEntry(&vectorEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeVectorEntry(pIter, &vectorEntry));
+		ASSERT_EQ((i == 0) ? RSSL_VTEA_SET_ENTRY : RSSL_VTEA_UPDATE_ENTRY, vectorEntry.action);
+		ASSERT_EQ(i, vectorEntry.index);
+		_decodeInnerFieldList(pIter);
+		if (::testing::Test::HasFatalFailure())
+			return;
+	}
+
+	rsslClearVectorEntry(&vectorEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeVectorEntry(pIter, &vectorEntry));
+	ASSERT_EQ(RSSL_VTEA_DELETE_ENTRY, vectorEntry.action);
+	ASSERT_EQ(2u, vectorEntry.index);
+	ASSERT_EQ(0u, vectorEntry.encData.length);
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeVectorEntry(pIter, &vectorEntry));
+}
+
+/* Encodes a Map of Vectors with mapEntryCount entries. Returns RSSL_RET_SUCCESS or the first failing
+ * return code (e.g. RSSL_RET_BUFFER_TOO_SMALL), rolling back the encoding in the failure case. */
+static RsslRet _encodeMapWithVectors(RsslEncodeIterator *pIter, RsslUInt32 mapEntryCount)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+	RsslUInt64 mapKey;
+
+	rsslClearMap(&map);
+	map.flags = RSSL_MPF_HAS_TOTAL_COUNT_HINT;
+	map.keyPrimitiveType = RSSL_DT_UINT;
+	map.containerType = RSSL_DT_VECTOR;
+	map.totalCountHint = mapEntryCount;
+
+	if ((ret = rsslEncodeMapInit(pIter, &map, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		rsslClearMapEntry(&mapEntry);
+		mapEntry.action = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		mapKey = i;
+
+		if (mapEntry.action == RSSL_MPEA_DELETE_ENTRY)
+		{
+			if ((ret = rsslEncodeMapEntry(pIter, &mapEntry, &mapKey)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeMapComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeMapEntryInit(pIter, &mapEntry, &mapKey, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = _encodeMapVector(pIter)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeMapEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeMapComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapWithVectors(RsslBuffer *pBuffer, RsslUInt32 mapEntryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslUInt64 mapKey;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearMap(&map);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMap(&dIter, &map));
+	ASSERT_EQ(RSSL_DT_UINT, map.keyPrimitiveType);
+	ASSERT_EQ(RSSL_DT_VECTOR, map.containerType);
+	ASSERT_TRUE(map.flags & RSSL_MPF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(mapEntryCount, map.totalCountHint);
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		RsslUInt8 expectedAction = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		rsslClearMapEntry(&mapEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+		ASSERT_EQ((RsslUInt64)i, mapKey);
+		ASSERT_EQ(expectedAction, mapEntry.action);
+
+		if (expectedAction != RSSL_MPEA_DELETE_ENTRY)
+		{
+			_decodeMapVector(&dIter);
+			if (::testing::Test::HasFatalFailure())
+				return;
+		}
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+}
+
+/* Parameters: <number of map entries, encode buffer size> */
+typedef std::tuple<RsslUInt32, RsslUInt32> MapVectorBufferSizeParams;
+
+class MapVectorBufferSizeEncodeTest : public ::testing::TestWithParam<MapVectorBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a Map containing Vectors and MapEntries into a buffer of the specified size. */
+TEST_P(MapVectorBufferSizeEncodeTest, mapVectorBufferSizeEncodeTest)
+{
+	const RsslUInt32 mapEntryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeMapWithVectors(&eIter, mapEntryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeMapWithVectors(&eIter, mapEntryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeMapWithVectors(&buf, mapEntryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	MapVectorBufferSizes,
+	MapVectorBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(0u, 1u, 2u, 3u, 5u, 10u),				/* number of map entries */
+		::testing::Values(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<MapVectorBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param));
+	});
+
+/* Number of FieldList entries in the Series encoded as the payload of each map entry by mapSeriesBufferSizeEncodeTest. */
+#define TEST_MAP_SERIES_ENTRY_COUNT 3
+
+/* Encodes a Series used as the payload of each map entry by mapSeriesBufferSizeEncodeTest:
+ * TEST_MAP_SERIES_ENTRY_COUNT entries, each containing a FieldList.
+ * Rolls back its own levels on failure. */
+static RsslRet _encodeMapSeries(RsslEncodeIterator *pIter)
+{
+	RsslSeries series;
+	RsslSeriesEntry seriesEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+
+	rsslClearSeries(&series);
+	series.flags = RSSL_SRF_HAS_TOTAL_COUNT_HINT;
+	series.totalCountHint = TEST_MAP_SERIES_ENTRY_COUNT;
+	series.containerType = RSSL_DT_FIELD_LIST;
+	if ((ret = rsslEncodeSeriesInit(pIter, &series, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < TEST_MAP_SERIES_ENTRY_COUNT; ++i)
+	{
+		rsslClearSeriesEntry(&seriesEntry);
+		if ((ret = rsslEncodeSeriesEntryInit(pIter, &seriesEntry, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+		if ((ret = _encodeInnerFieldList(pIter)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeSeriesEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+		if ((ret = rsslEncodeSeriesEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeSeriesComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapSeries(RsslDecodeIterator *pIter)
+{
+	RsslSeries series;
+	RsslSeriesEntry seriesEntry;
+	RsslUInt32 i;
+
+	rsslClearSeries(&series);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeSeries(pIter, &series));
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, series.containerType);
+	ASSERT_TRUE(series.flags & RSSL_SRF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ((RsslUInt32)TEST_MAP_SERIES_ENTRY_COUNT, series.totalCountHint);
+
+	for (i = 0; i < TEST_MAP_SERIES_ENTRY_COUNT; ++i)
+	{
+		rsslClearSeriesEntry(&seriesEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeSeriesEntry(pIter, &seriesEntry));
+		_decodeInnerFieldList(pIter);
+		if (::testing::Test::HasFatalFailure())
+			return;
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeSeriesEntry(pIter, &seriesEntry));
+}
+
+/* Encodes a Map of Series with mapEntryCount entries. Returns RSSL_RET_SUCCESS or the first failing
+ * return code (e.g. RSSL_RET_BUFFER_TOO_SMALL), rolling back the encoding in the failure case. */
+static RsslRet _encodeMapWithSeries(RsslEncodeIterator *pIter, RsslUInt32 mapEntryCount)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+	RsslUInt64 mapKey;
+
+	rsslClearMap(&map);
+	map.flags = RSSL_MPF_HAS_TOTAL_COUNT_HINT;
+	map.keyPrimitiveType = RSSL_DT_UINT;
+	map.containerType = RSSL_DT_SERIES;
+	map.totalCountHint = mapEntryCount;
+
+	if ((ret = rsslEncodeMapInit(pIter, &map, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		rsslClearMapEntry(&mapEntry);
+		mapEntry.action = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		mapKey = i;
+
+		if (mapEntry.action == RSSL_MPEA_DELETE_ENTRY)
+		{
+			if ((ret = rsslEncodeMapEntry(pIter, &mapEntry, &mapKey)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeMapComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeMapEntryInit(pIter, &mapEntry, &mapKey, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = _encodeMapSeries(pIter)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeMapEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeMapComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapWithSeries(RsslBuffer *pBuffer, RsslUInt32 mapEntryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslUInt64 mapKey;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearMap(&map);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMap(&dIter, &map));
+	ASSERT_EQ(RSSL_DT_UINT, map.keyPrimitiveType);
+	ASSERT_EQ(RSSL_DT_SERIES, map.containerType);
+	ASSERT_TRUE(map.flags & RSSL_MPF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(mapEntryCount, map.totalCountHint);
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		RsslUInt8 expectedAction = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		rsslClearMapEntry(&mapEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+		ASSERT_EQ((RsslUInt64)i, mapKey);
+		ASSERT_EQ(expectedAction, mapEntry.action);
+
+		if (expectedAction != RSSL_MPEA_DELETE_ENTRY)
+		{
+			_decodeMapSeries(&dIter);
+			if (::testing::Test::HasFatalFailure())
+				return;
+		}
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+}
+
+/* Parameters: <number of map entries, encode buffer size> */
+typedef std::tuple<RsslUInt32, RsslUInt32> MapSeriesBufferSizeParams;
+
+class MapSeriesBufferSizeEncodeTest : public ::testing::TestWithParam<MapSeriesBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a Map containing Series and MapEntries into a buffer of the specified size. */
+TEST_P(MapSeriesBufferSizeEncodeTest, mapSeriesBufferSizeEncodeTest)
+{
+	const RsslUInt32 mapEntryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeMapWithSeries(&eIter, mapEntryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeMapWithSeries(&eIter, mapEntryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeMapWithSeries(&buf, mapEntryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	MapSeriesBufferSizes,
+	MapSeriesBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(0u, 1u, 2u, 3u, 5u, 10u),				/* number of map entries */
+		::testing::Values(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<MapSeriesBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param));
+	});
+
+/* Keys of the inner Map encoded as the payload of each map entry by mapMapBufferSizeEncodeTest. */
+static const RsslBuffer mapMapInnerKeys[] =
+{
+	{ 4, const_cast<char*>("KEY0") },
+	{ 4, const_cast<char*>("KEY1") },
+	{ 4, const_cast<char*>("KEY2") }
+};
+#define TEST_MAP_MAP_INNER_ENTRY_COUNT (sizeof(mapMapInnerKeys) / sizeof(RsslBuffer))
+
+/* Encodes a Map used as the payload of each map entry by mapMapBufferSizeEncodeTest (ASCII string keys):
+ *   KEY0: ADD entry containing a FieldList
+ *   KEY1: UPDATE entry containing a FieldList
+ *   KEY2: DELETE entry with no payload
+ * Rolls back its own levels on failure. */
+static RsslRet _encodeMapInnerMap(RsslEncodeIterator *pIter)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+
+	rsslClearMap(&map);
+	map.flags = RSSL_MPF_HAS_TOTAL_COUNT_HINT;
+	map.totalCountHint = (RsslUInt32)TEST_MAP_MAP_INNER_ENTRY_COUNT;
+	map.keyPrimitiveType = RSSL_DT_ASCII_STRING;
+	map.containerType = RSSL_DT_FIELD_LIST;
+	if ((ret = rsslEncodeMapInit(pIter, &map, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < 2; ++i)
+	{
+		rsslClearMapEntry(&mapEntry);
+		mapEntry.action = (i == 0) ? RSSL_MPEA_ADD_ENTRY : RSSL_MPEA_UPDATE_ENTRY;
+		if ((ret = rsslEncodeMapEntryInit(pIter, &mapEntry, (void*)&mapMapInnerKeys[i], 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+		if ((ret = _encodeInnerFieldList(pIter)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+		if ((ret = rsslEncodeMapEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	/* DELETE entry with no payload */
+	rsslClearMapEntry(&mapEntry);
+	mapEntry.action = RSSL_MPEA_DELETE_ENTRY;
+	if ((ret = rsslEncodeMapEntry(pIter, &mapEntry, (void*)&mapMapInnerKeys[2])) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	if ((ret = rsslEncodeMapComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapInnerMap(RsslDecodeIterator *pIter)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslBuffer mapKey;
+	RsslUInt32 i;
+
+	rsslClearMap(&map);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMap(pIter, &map));
+	ASSERT_EQ(RSSL_DT_ASCII_STRING, map.keyPrimitiveType);
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, map.containerType);
+	ASSERT_TRUE(map.flags & RSSL_MPF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ((RsslUInt32)TEST_MAP_MAP_INNER_ENTRY_COUNT, map.totalCountHint);
+
+	for (i = 0; i < 2; ++i)
+	{
+		rsslClearMapEntry(&mapEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMapEntry(pIter, &mapEntry, &mapKey));
+		ASSERT_EQ((i == 0) ? RSSL_MPEA_ADD_ENTRY : RSSL_MPEA_UPDATE_ENTRY, mapEntry.action);
+		ASSERT_TRUE(rsslBufferIsEqual(&mapMapInnerKeys[i], &mapKey));
+		_decodeInnerFieldList(pIter);
+		if (::testing::Test::HasFatalFailure())
+			return;
+	}
+
+	rsslClearMapEntry(&mapEntry);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMapEntry(pIter, &mapEntry, &mapKey));
+	ASSERT_EQ(RSSL_MPEA_DELETE_ENTRY, mapEntry.action);
+	ASSERT_TRUE(rsslBufferIsEqual(&mapMapInnerKeys[2], &mapKey));
+	ASSERT_EQ(0u, mapEntry.encData.length);
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeMapEntry(pIter, &mapEntry, &mapKey));
+}
+
+/* Encodes a Map of Maps with mapEntryCount entries. Returns RSSL_RET_SUCCESS or the first failing
+ * return code (e.g. RSSL_RET_BUFFER_TOO_SMALL), rolling back the encoding in the failure case. */
+static RsslRet _encodeMapWithMaps(RsslEncodeIterator *pIter, RsslUInt32 mapEntryCount)
+{
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+	RsslUInt64 mapKey;
+
+	rsslClearMap(&map);
+	map.flags = RSSL_MPF_HAS_TOTAL_COUNT_HINT;
+	map.keyPrimitiveType = RSSL_DT_UINT;
+	map.containerType = RSSL_DT_MAP;
+	map.totalCountHint = mapEntryCount;
+
+	if ((ret = rsslEncodeMapInit(pIter, &map, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		rsslClearMapEntry(&mapEntry);
+		mapEntry.action = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		mapKey = i;
+
+		if (mapEntry.action == RSSL_MPEA_DELETE_ENTRY)
+		{
+			if ((ret = rsslEncodeMapEntry(pIter, &mapEntry, &mapKey)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeMapComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeMapEntryInit(pIter, &mapEntry, &mapKey, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = _encodeMapInnerMap(pIter)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeMapEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeMapComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeMapComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeMapComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeMapWithMaps(RsslBuffer *pBuffer, RsslUInt32 mapEntryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslMap map;
+	RsslMapEntry mapEntry;
+	RsslUInt64 mapKey;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearMap(&map);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMap(&dIter, &map));
+	ASSERT_EQ(RSSL_DT_UINT, map.keyPrimitiveType);
+	ASSERT_EQ(RSSL_DT_MAP, map.containerType);
+	ASSERT_TRUE(map.flags & RSSL_MPF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(mapEntryCount, map.totalCountHint);
+
+	for (i = 0; i < mapEntryCount; ++i)
+	{
+		RsslUInt8 expectedAction = (i % 3 == 2) ? RSSL_MPEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_MPEA_UPDATE_ENTRY : RSSL_MPEA_ADD_ENTRY);
+		rsslClearMapEntry(&mapEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+		ASSERT_EQ((RsslUInt64)i, mapKey);
+		ASSERT_EQ(expectedAction, mapEntry.action);
+
+		if (expectedAction != RSSL_MPEA_DELETE_ENTRY)
+		{
+			_decodeMapInnerMap(&dIter);
+			if (::testing::Test::HasFatalFailure())
+				return;
+		}
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeMapEntry(&dIter, &mapEntry, &mapKey));
+}
+
+/* Parameters: <number of map entries, encode buffer size> */
+typedef std::tuple<RsslUInt32, RsslUInt32> MapMapBufferSizeParams;
+
+class MapMapBufferSizeEncodeTest : public ::testing::TestWithParam<MapMapBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a Map containing Maps and MapEntries into a buffer of the specified size. */
+TEST_P(MapMapBufferSizeEncodeTest, mapMapBufferSizeEncodeTest)
+{
+	const RsslUInt32 mapEntryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeMapWithMaps(&eIter, mapEntryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeMapWithMaps(&eIter, mapEntryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeMapWithMaps(&buf, mapEntryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	MapMapBufferSizes,
+	MapMapBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(0u, 1u, 2u, 3u, 5u, 10u),				/* number of map entries */
+		::testing::Values(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<MapMapBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param));
+	});
+
+/* Names of the element entries encoded by elementListPrimitivesBufferSizeEncodeTest.
+ * Each name corresponds to the primitive type at the same index of fieldListAllPrimitiveTypes. */
+static const RsslBuffer elementListAllPrimitiveNames[] =
+{
+	{ 3, const_cast<char*>("INT") },
+	{ 4, const_cast<char*>("UINT") },
+	{ 5, const_cast<char*>("FLOAT") },
+	{ 6, const_cast<char*>("DOUBLE") },
+	{ 4, const_cast<char*>("REAL") },
+	{ 4, const_cast<char*>("DATE") },
+	{ 4, const_cast<char*>("TIME") },
+	{ 8, const_cast<char*>("DATETIME") },
+	{ 3, const_cast<char*>("QOS") },
+	{ 5, const_cast<char*>("STATE") },
+	{ 4, const_cast<char*>("ENUM") },
+	{ 5, const_cast<char*>("ARRAY") },
+	{ 6, const_cast<char*>("BUFFER") },
+	{ 5, const_cast<char*>("ASCII") },
+	{ 4, const_cast<char*>("UTF8") },
+	{ 5, const_cast<char*>("RMTES") }
+};
+
+/* Encodes an ElementList containing the first entryCount primitive types of fieldListAllPrimitiveTypes.
+ * Returns RSSL_RET_SUCCESS or the first failing return code, rolling back the encoding in the failure case. */
+static RsslRet _encodeElementListAllPrimitives(RsslEncodeIterator *pIter, RsslUInt32 entryCount)
+{
+	RsslElementList elementList;
+	RsslElementEntry elementEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+
+	rsslClearElementList(&elementList);
+	elementList.flags = RSSL_ELF_HAS_STANDARD_DATA | RSSL_ELF_HAS_ELEMENT_LIST_INFO;
+	elementList.elementListNum = 77;
+
+	if ((ret = rsslEncodeElementListInit(pIter, &elementList, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		const void *pData = NULL;
+
+		rsslClearElementEntry(&elementEntry);
+		elementEntry.name = elementListAllPrimitiveNames[i];
+		elementEntry.dataType = fieldListAllPrimitiveTypes[i];
+
+		if (elementEntry.dataType == RSSL_DT_ARRAY)
+		{
+			RsslArray arr;
+			int j;
+
+			if ((ret = rsslEncodeElementEntryInit(pIter, &elementEntry, 0)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeElementEntryComplete(pIter, RSSL_FALSE);
+				rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+
+			rsslClearArray(&arr);
+			arr.primitiveType = RSSL_DT_INT;
+			arr.itemLength = 0;
+			if ((ret = rsslEncodeArrayInit(pIter, &arr)) >= RSSL_RET_SUCCESS)
+			{
+				for (j = 0; j < 4; ++j)
+				{
+					if ((ret = rsslEncodeArrayEntry(pIter, 0, &flpArrayInts[j])) < RSSL_RET_SUCCESS)
+						break;
+				}
+			}
+
+			if (ret < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeArrayComplete(pIter, RSSL_FALSE);
+				rsslEncodeElementEntryComplete(pIter, RSSL_FALSE);
+				rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+
+			if ((ret = rsslEncodeArrayComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeElementEntryComplete(pIter, RSSL_FALSE);
+				rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+
+			if ((ret = rsslEncodeElementEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		switch (elementEntry.dataType)
+		{
+			case RSSL_DT_INT: pData = &flpInt; break;
+			case RSSL_DT_UINT: pData = &flpUInt; break;
+			case RSSL_DT_FLOAT: pData = &flpFloat; break;
+			case RSSL_DT_DOUBLE: pData = &flpDouble; break;
+			case RSSL_DT_REAL: pData = &flpReal; break;
+			case RSSL_DT_DATE: pData = &flpDate; break;
+			case RSSL_DT_TIME: pData = &flpTime; break;
+			case RSSL_DT_DATETIME: pData = &flpDateTime; break;
+			case RSSL_DT_QOS: pData = &flpQos; break;
+			case RSSL_DT_STATE: pData = &flpState; break;
+			case RSSL_DT_ENUM: pData = &flpEnum; break;
+			case RSSL_DT_BUFFER: pData = &flpBuffer; break;
+			case RSSL_DT_ASCII_STRING: pData = &flpAscii; break;
+			case RSSL_DT_UTF8_STRING: pData = &flpUtf8; break;
+			case RSSL_DT_RMTES_STRING: pData = &flpRmtes; break;
+			default: break;
+		}
+
+		if ((ret = rsslEncodeElementEntry(pIter, &elementEntry, (void*)pData)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeElementListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeElementListAllPrimitives(RsslBuffer *pBuffer, RsslUInt32 entryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslElementList elementList;
+	RsslElementEntry elementEntry;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearElementList(&elementList);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeElementList(&dIter, &elementList, 0));
+	ASSERT_TRUE(elementList.flags & RSSL_ELF_HAS_ELEMENT_LIST_INFO);
+	ASSERT_EQ(77, elementList.elementListNum);
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		RsslDataType dataType = fieldListAllPrimitiveTypes[i];
+
+		rsslClearElementEntry(&elementEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeElementEntry(&dIter, &elementEntry));
+		ASSERT_TRUE(rsslBufferIsEqual(&elementListAllPrimitiveNames[i], &elementEntry.name)) << "dataType=" << rsslDataTypeToString(dataType);
+		ASSERT_EQ(dataType, elementEntry.dataType);
+
+		switch (dataType)
+		{
+			case RSSL_DT_INT:
+			{
+				RsslInt v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeInt(&dIter, &v));
+				ASSERT_EQ(flpInt, v);
+				break;
+			}
+			case RSSL_DT_UINT:
+			{
+				RsslUInt v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeUInt(&dIter, &v));
+				ASSERT_EQ(flpUInt, v);
+				break;
+			}
+			case RSSL_DT_FLOAT:
+			{
+				RsslFloat v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFloat(&dIter, &v));
+				ASSERT_EQ(flpFloat, v);
+				break;
+			}
+			case RSSL_DT_DOUBLE:
+			{
+				RsslDouble v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeDouble(&dIter, &v));
+				ASSERT_EQ(flpDouble, v);
+				break;
+			}
+			case RSSL_DT_REAL:
+			{
+				RsslReal v;
+				rsslClearReal(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeReal(&dIter, &v));
+				ASSERT_EQ(flpReal.hint, v.hint);
+				ASSERT_EQ(flpReal.value, v.value);
+				break;
+			}
+			case RSSL_DT_DATE:
+			{
+				RsslDate v;
+				rsslClearDate(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeDate(&dIter, &v));
+				ASSERT_EQ(flpDate.day, v.day);
+				ASSERT_EQ(flpDate.month, v.month);
+				ASSERT_EQ(flpDate.year, v.year);
+				break;
+			}
+			case RSSL_DT_TIME:
+			{
+				RsslTime v;
+				rsslClearTime(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeTime(&dIter, &v));
+				ASSERT_EQ(flpTime.hour, v.hour);
+				ASSERT_EQ(flpTime.minute, v.minute);
+				ASSERT_EQ(flpTime.second, v.second);
+				ASSERT_EQ(flpTime.millisecond, v.millisecond);
+				ASSERT_EQ(flpTime.microsecond, v.microsecond);
+				ASSERT_EQ(flpTime.nanosecond, v.nanosecond);
+				break;
+			}
+			case RSSL_DT_DATETIME:
+			{
+				RsslDateTime v;
+				rsslClearDateTime(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeDateTime(&dIter, &v));
+				ASSERT_EQ(flpDateTime.date.day, v.date.day);
+				ASSERT_EQ(flpDateTime.date.month, v.date.month);
+				ASSERT_EQ(flpDateTime.date.year, v.date.year);
+				ASSERT_EQ(flpDateTime.time.hour, v.time.hour);
+				ASSERT_EQ(flpDateTime.time.minute, v.time.minute);
+				ASSERT_EQ(flpDateTime.time.second, v.time.second);
+				ASSERT_EQ(flpDateTime.time.millisecond, v.time.millisecond);
+				ASSERT_EQ(flpDateTime.time.microsecond, v.time.microsecond);
+				ASSERT_EQ(flpDateTime.time.nanosecond, v.time.nanosecond);
+				break;
+			}
+			case RSSL_DT_QOS:
+			{
+				RsslQos v;
+				rsslClearQos(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeQos(&dIter, &v));
+				ASSERT_EQ(flpQos.timeliness, v.timeliness);
+				ASSERT_EQ(flpQos.rate, v.rate);
+				ASSERT_EQ(flpQos.dynamic, v.dynamic);
+				ASSERT_EQ(flpQos.timeInfo, v.timeInfo);
+				ASSERT_EQ(flpQos.rateInfo, v.rateInfo);
+				break;
+			}
+			case RSSL_DT_STATE:
+			{
+				RsslState v;
+				rsslClearState(&v);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeState(&dIter, &v));
+				ASSERT_EQ(flpState.streamState, v.streamState);
+				ASSERT_EQ(flpState.dataState, v.dataState);
+				ASSERT_EQ(flpState.code, v.code);
+				ASSERT_TRUE(rsslBufferIsEqual(&flpState.text, &v.text));
+				break;
+			}
+			case RSSL_DT_ENUM:
+			{
+				RsslEnum v = 0;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeEnum(&dIter, &v));
+				ASSERT_EQ(flpEnum, v);
+				break;
+			}
+			case RSSL_DT_ARRAY:
+			{
+				RsslArray arr;
+				RsslBuffer arrEntry;
+				RsslInt v;
+				int j;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeArray(&dIter, &arr));
+				ASSERT_EQ(RSSL_DT_INT, arr.primitiveType);
+				for (j = 0; j < 4; ++j)
+				{
+					ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeArrayEntry(&dIter, &arrEntry));
+					ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeInt(&dIter, &v));
+					ASSERT_EQ(flpArrayInts[j], v);
+				}
+				ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeArrayEntry(&dIter, &arrEntry));
+				break;
+			}
+			case RSSL_DT_BUFFER:
+			case RSSL_DT_ASCII_STRING:
+			case RSSL_DT_UTF8_STRING:
+			case RSSL_DT_RMTES_STRING:
+			{
+				const RsslBuffer *pExpected = (dataType == RSSL_DT_BUFFER) ? &flpBuffer :
+					(dataType == RSSL_DT_ASCII_STRING) ? &flpAscii :
+					(dataType == RSSL_DT_UTF8_STRING) ? &flpUtf8 : &flpRmtes;
+				RsslBuffer v;
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeBuffer(&dIter, &v));
+				ASSERT_TRUE(rsslBufferIsEqual(pExpected, &v));
+				break;
+			}
+			default:
+				FAIL() << "Unexpected data type in _decodeElementListAllPrimitives()";
+		}
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeElementEntry(&dIter, &elementEntry));
+}
+
+/* Parameters: <number of element entries, encode buffer size> */
+typedef std::tuple<RsslUInt32, RsslUInt32> ElementListBufferSizeParams;
+
+class ElementListPrimitivesBufferSizeEncodeTest : public ::testing::TestWithParam<ElementListBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding an ElementList containing all primitive types into a buffer of the specified size. */
+TEST_P(ElementListPrimitivesBufferSizeEncodeTest, elementListPrimitivesBufferSizeEncodeTest)
+{
+	const RsslUInt32 entryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(entryCount, (RsslUInt32)TEST_FIELD_LIST_ALL_PRIMITIVES_COUNT);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeElementListAllPrimitives(&eIter, entryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeElementListAllPrimitives(&eIter, entryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeElementListAllPrimitives(&buf, entryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	ElementListPrimitivesBufferSizes,
+	ElementListPrimitivesBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(0u, 1u, 4u, 8u, 12u, (RsslUInt32)TEST_FIELD_LIST_ALL_PRIMITIVES_COUNT),	/* number of element entries */
+		::testing::Values(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<ElementListBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param));
+	});
+
+/* Names of the element entries encoded by elementListContainersBufferSizeEncodeTest.
+ * Each name corresponds to the container type at the same index of fieldListAllContainerTypes. */
+static const RsslBuffer elementListAllContainerNames[] =
+{
+	{ 9, const_cast<char*>("FIELDLIST") },
+	{ 11, const_cast<char*>("ELEMENTLIST") },
+	{ 10, const_cast<char*>("FILTERLIST") },
+	{ 3, const_cast<char*>("MAP") },
+	{ 6, const_cast<char*>("VECTOR") },
+	{ 6, const_cast<char*>("SERIES") },
+	{ 6, const_cast<char*>("OPAQUE") },
+	{ 3, const_cast<char*>("XML") },
+	{ 4, const_cast<char*>("JSON") }
+};
+
+/* Encodes an ElementList containing the first entryCount container types of fieldListAllContainerTypes.
+ * Returns RSSL_RET_SUCCESS or the first failing return code, rolling back the encoding in the failure case. */
+static RsslRet _encodeElementListAllContainers(RsslEncodeIterator *pIter, RsslUInt32 entryCount)
+{
+	RsslElementList elementList;
+	RsslElementEntry elementEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+
+	rsslClearElementList(&elementList);
+	elementList.flags = RSSL_ELF_HAS_STANDARD_DATA | RSSL_ELF_HAS_ELEMENT_LIST_INFO;
+	elementList.elementListNum = 88;
+
+	if ((ret = rsslEncodeElementListInit(pIter, &elementList, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		RsslDataType dataType = fieldListAllContainerTypes[i];
+
+		rsslClearElementEntry(&elementEntry);
+		elementEntry.name = elementListAllContainerNames[i];
+		elementEntry.dataType = dataType;
+
+		if (dataType == RSSL_DT_OPAQUE || dataType == RSSL_DT_XML || dataType == RSSL_DT_JSON)
+		{
+			/* Non-RWF container types are encoded from pre-encoded data. */
+			elementEntry.encData = (dataType == RSSL_DT_OPAQUE) ? flcOpaque : ((dataType == RSSL_DT_XML) ? flcXml : flcJson);
+			if ((ret = rsslEncodeElementEntry(pIter, &elementEntry, NULL)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeElementEntryInit(pIter, &elementEntry, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeElementEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		switch (dataType)
+		{
+			case RSSL_DT_FIELD_LIST: ret = _encodeInnerFieldList(pIter); break;
+			case RSSL_DT_ELEMENT_LIST: ret = _encodeInnerElementList(pIter); break;
+			case RSSL_DT_FILTER_LIST: ret = _encodeInnerFilterList(pIter); break;
+			case RSSL_DT_MAP: ret = _encodeInnerMap(pIter); break;
+			case RSSL_DT_VECTOR: ret = _encodeInnerVector(pIter); break;
+			case RSSL_DT_SERIES: ret = _encodeInnerSeries(pIter); break;
+			default: ret = RSSL_RET_FAILURE; break;
+		}
+
+		if (ret < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeElementEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeElementEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeElementListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeElementListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeElementListAllContainers(RsslBuffer *pBuffer, RsslUInt32 entryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslElementList elementList;
+	RsslElementEntry elementEntry;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearElementList(&elementList);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeElementList(&dIter, &elementList, 0));
+	ASSERT_TRUE(elementList.flags & RSSL_ELF_HAS_ELEMENT_LIST_INFO);
+	ASSERT_EQ(88, elementList.elementListNum);
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		RsslDataType dataType = fieldListAllContainerTypes[i];
+
+		rsslClearElementEntry(&elementEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeElementEntry(&dIter, &elementEntry));
+		ASSERT_TRUE(rsslBufferIsEqual(&elementListAllContainerNames[i], &elementEntry.name)) << "dataType=" << rsslDataTypeToString(dataType);
+		ASSERT_EQ(dataType, elementEntry.dataType);
+
+		switch (dataType)
+		{
+			case RSSL_DT_FIELD_LIST: _decodeInnerFieldList(&dIter); break;
+			case RSSL_DT_ELEMENT_LIST: _decodeInnerElementList(&dIter); break;
+			case RSSL_DT_FILTER_LIST: _decodeInnerFilterList(&dIter); break;
+			case RSSL_DT_MAP: _decodeInnerMap(&dIter); break;
+			case RSSL_DT_VECTOR: _decodeInnerVector(&dIter); break;
+			case RSSL_DT_SERIES: _decodeInnerSeries(&dIter); break;
+			case RSSL_DT_OPAQUE: ASSERT_TRUE(rsslBufferIsEqual(&flcOpaque, &elementEntry.encData)); break;
+			case RSSL_DT_XML: ASSERT_TRUE(rsslBufferIsEqual(&flcXml, &elementEntry.encData)); break;
+			case RSSL_DT_JSON: ASSERT_TRUE(rsslBufferIsEqual(&flcJson, &elementEntry.encData)); break;
+			default:
+				FAIL() << "Unexpected data type in _decodeElementListAllContainers()";
+		}
+		if (::testing::Test::HasFatalFailure())
+			return;
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeElementEntry(&dIter, &elementEntry));
+}
+
+class ElementListContainersBufferSizeEncodeTest : public ::testing::TestWithParam<ElementListBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding an ElementList containing all container types into a buffer of the specified size. */
+TEST_P(ElementListContainersBufferSizeEncodeTest, elementListContainersBufferSizeEncodeTest)
+{
+	const RsslUInt32 entryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(entryCount, (RsslUInt32)TEST_FIELD_LIST_ALL_CONTAINERS_COUNT);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeElementListAllContainers(&eIter, entryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeElementListAllContainers(&eIter, entryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeElementListAllContainers(&buf, entryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	ElementListContainersBufferSizes,
+	ElementListContainersBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(0u, 1u, 2u, 3u, 4u, 5u, 6u, (RsslUInt32)TEST_FIELD_LIST_ALL_CONTAINERS_COUNT),	/* number of element entries */
+		::testing::Values(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<ElementListBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param));
+	});
+
+/* Encodes a FilterList containing the first entryCount container types of fieldListAllContainerTypes.
+ * Each filter entry overrides the container type; the filter id of each entry is its index + 1.
+ * Returns RSSL_RET_SUCCESS or the first failing return code, rolling back the encoding in the failure case. */
+static RsslRet _encodeFilterListAllContainers(RsslEncodeIterator *pIter, RsslUInt32 entryCount)
+{
+	RsslFilterList filterList;
+	RsslFilterEntry filterEntry;
+	RsslRet ret;
+	RsslUInt32 i;
+
+	rsslClearFilterList(&filterList);
+	filterList.flags = RSSL_FTF_HAS_TOTAL_COUNT_HINT;
+	filterList.totalCountHint = (RsslUInt8)entryCount;
+	filterList.containerType = RSSL_DT_FIELD_LIST;
+
+	if ((ret = rsslEncodeFilterListInit(pIter, &filterList)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		RsslDataType dataType = fieldListAllContainerTypes[i];
+
+		rsslClearFilterEntry(&filterEntry);
+		filterEntry.flags = RSSL_FTEF_HAS_CONTAINER_TYPE;
+		filterEntry.containerType = (RsslContainerType)dataType;
+		filterEntry.action = RSSL_FTEA_SET_ENTRY;
+		filterEntry.id = (RsslUInt8)(i + 1);
+
+		if (dataType == RSSL_DT_OPAQUE || dataType == RSSL_DT_XML || dataType == RSSL_DT_JSON)
+		{
+			/* Non-RWF container types are encoded from pre-encoded data. */
+			filterEntry.encData = (dataType == RSSL_DT_OPAQUE) ? flcOpaque : ((dataType == RSSL_DT_XML) ? flcXml : flcJson);
+			if ((ret = rsslEncodeFilterEntry(pIter, &filterEntry)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeFilterEntryInit(pIter, &filterEntry, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		switch (dataType)
+		{
+			case RSSL_DT_FIELD_LIST: ret = _encodeInnerFieldList(pIter); break;
+			case RSSL_DT_ELEMENT_LIST: ret = _encodeInnerElementList(pIter); break;
+			case RSSL_DT_FILTER_LIST: ret = _encodeInnerFilterList(pIter); break;
+			case RSSL_DT_MAP: ret = _encodeInnerMap(pIter); break;
+			case RSSL_DT_VECTOR: ret = _encodeInnerVector(pIter); break;
+			case RSSL_DT_SERIES: ret = _encodeInnerSeries(pIter); break;
+			default: ret = RSSL_RET_FAILURE; break;
+		}
+
+		if (ret < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeFilterEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeFilterEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeFilterListComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeFilterListComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeFilterListAllContainers(RsslBuffer *pBuffer, RsslUInt32 entryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslFilterList filterList;
+	RsslFilterEntry filterEntry;
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearFilterList(&filterList);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFilterList(&dIter, &filterList));
+	ASSERT_EQ(RSSL_DT_FIELD_LIST, filterList.containerType);
+	ASSERT_TRUE(filterList.flags & RSSL_FTF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(entryCount, (RsslUInt32)filterList.totalCountHint);
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		RsslDataType dataType = fieldListAllContainerTypes[i];
+
+		rsslClearFilterEntry(&filterEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeFilterEntry(&dIter, &filterEntry));
+		ASSERT_EQ((RsslUInt8)(i + 1), filterEntry.id) << "dataType=" << rsslDataTypeToString(dataType);
+		ASSERT_EQ(RSSL_FTEA_SET_ENTRY, filterEntry.action);
+		ASSERT_EQ(dataType, filterEntry.containerType);
+
+		switch (dataType)
+		{
+			case RSSL_DT_FIELD_LIST: _decodeInnerFieldList(&dIter); break;
+			case RSSL_DT_ELEMENT_LIST: _decodeInnerElementList(&dIter); break;
+			case RSSL_DT_FILTER_LIST: _decodeInnerFilterList(&dIter); break;
+			case RSSL_DT_MAP: _decodeInnerMap(&dIter); break;
+			case RSSL_DT_VECTOR: _decodeInnerVector(&dIter); break;
+			case RSSL_DT_SERIES: _decodeInnerSeries(&dIter); break;
+			case RSSL_DT_OPAQUE: ASSERT_TRUE(rsslBufferIsEqual(&flcOpaque, &filterEntry.encData)); break;
+			case RSSL_DT_XML: ASSERT_TRUE(rsslBufferIsEqual(&flcXml, &filterEntry.encData)); break;
+			case RSSL_DT_JSON: ASSERT_TRUE(rsslBufferIsEqual(&flcJson, &filterEntry.encData)); break;
+			default:
+				FAIL() << "Unexpected data type in _decodeFilterListAllContainers()";
+		}
+		if (::testing::Test::HasFatalFailure())
+			return;
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeFilterEntry(&dIter, &filterEntry));
+}
+
+class FilterListContainersBufferSizeEncodeTest : public ::testing::TestWithParam<FieldListBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a FilterList containing all container types into a buffer of the specified size. */
+TEST_P(FilterListContainersBufferSizeEncodeTest, filterListContainersBufferSizeEncodeTest)
+{
+	const RsslUInt32 entryCount = std::get<0>(GetParam());
+	const RsslUInt32 bufSize = std::get<1>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LE(entryCount, (RsslUInt32)TEST_FIELD_LIST_ALL_CONTAINERS_COUNT);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeFilterListAllContainers(&eIter, entryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeFilterListAllContainers(&eIter, entryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeFilterListAllContainers(&buf, entryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	FilterListContainersBufferSizes,
+	FilterListContainersBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Values(0u, 1u, 2u, 3u, 4u, 5u, 6u, (RsslUInt32)TEST_FIELD_LIST_ALL_CONTAINERS_COUNT),	/* number of filter entries */
+		::testing::Values(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<FieldListBufferSizeParams>& info)
+	{
+		return "Entries" + std::to_string(std::get<0>(info.param)) + "_BufSize" + std::to_string(std::get<1>(info.param));
+	});
+
+/* Encodes a Vector whose container type is fieldListAllContainerTypes[typeIndex], with entryCount entries.
+ * Entry actions cycle through SET, UPDATE and DELETE (DELETE carries no payload); the index of each entry is its position.
+ * Returns RSSL_RET_SUCCESS or the first failing return code, rolling back the encoding in the failure case. */
+static RsslRet _encodeVectorAllContainers(RsslEncodeIterator *pIter, RsslUInt32 typeIndex, RsslUInt32 entryCount)
+{
+	RsslVector vector;
+	RsslVectorEntry vectorEntry;
+	RsslDataType dataType = fieldListAllContainerTypes[typeIndex];
+	RsslRet ret;
+	RsslUInt32 i;
+
+	rsslClearVector(&vector);
+	vector.flags = RSSL_VTF_HAS_TOTAL_COUNT_HINT;
+	vector.totalCountHint = entryCount;
+	vector.containerType = (RsslContainerType)dataType;
+
+	if ((ret = rsslEncodeVectorInit(pIter, &vector, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		rsslClearVectorEntry(&vectorEntry);
+		vectorEntry.action = (i % 3 == 2) ? RSSL_VTEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_VTEA_UPDATE_ENTRY : RSSL_VTEA_SET_ENTRY);
+		vectorEntry.index = i;
+
+		if (vectorEntry.action == RSSL_VTEA_DELETE_ENTRY
+			|| dataType == RSSL_DT_OPAQUE || dataType == RSSL_DT_XML || dataType == RSSL_DT_JSON)
+		{
+			/* Non-RWF container types are encoded from pre-encoded data; DELETE entries carry no payload. */
+			if (vectorEntry.action != RSSL_VTEA_DELETE_ENTRY)
+				vectorEntry.encData = (dataType == RSSL_DT_OPAQUE) ? flcOpaque : ((dataType == RSSL_DT_XML) ? flcXml : flcJson);
+
+			if ((ret = rsslEncodeVectorEntry(pIter, &vectorEntry)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeVectorEntryInit(pIter, &vectorEntry, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		switch (dataType)
+		{
+			case RSSL_DT_FIELD_LIST: ret = _encodeInnerFieldList(pIter); break;
+			case RSSL_DT_ELEMENT_LIST: ret = _encodeInnerElementList(pIter); break;
+			case RSSL_DT_FILTER_LIST: ret = _encodeInnerFilterList(pIter); break;
+			case RSSL_DT_MAP: ret = _encodeInnerMap(pIter); break;
+			case RSSL_DT_VECTOR: ret = _encodeInnerVector(pIter); break;
+			case RSSL_DT_SERIES: ret = _encodeInnerSeries(pIter); break;
+			default: ret = RSSL_RET_FAILURE; break;
+		}
+
+		if (ret < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeVectorEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeVectorEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeVectorComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeVectorComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeVectorAllContainers(RsslBuffer *pBuffer, RsslUInt32 typeIndex, RsslUInt32 entryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslVector vector;
+	RsslVectorEntry vectorEntry;
+	RsslDataType dataType = fieldListAllContainerTypes[typeIndex];
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearVector(&vector);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeVector(&dIter, &vector));
+	ASSERT_EQ(dataType, vector.containerType);
+	ASSERT_TRUE(vector.flags & RSSL_VTF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(entryCount, vector.totalCountHint);
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		RsslUInt8 expectedAction = (i % 3 == 2) ? RSSL_VTEA_DELETE_ENTRY : ((i % 3 == 1) ? RSSL_VTEA_UPDATE_ENTRY : RSSL_VTEA_SET_ENTRY);
+
+		rsslClearVectorEntry(&vectorEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeVectorEntry(&dIter, &vectorEntry));
+		ASSERT_EQ(i, vectorEntry.index) << "dataType=" << rsslDataTypeToString(dataType);
+		ASSERT_EQ(expectedAction, vectorEntry.action);
+
+		if (expectedAction == RSSL_VTEA_DELETE_ENTRY)
+		{
+			ASSERT_EQ(0u, vectorEntry.encData.length);
+			continue;
+		}
+
+		switch (dataType)
+		{
+			case RSSL_DT_FIELD_LIST: _decodeInnerFieldList(&dIter); break;
+			case RSSL_DT_ELEMENT_LIST: _decodeInnerElementList(&dIter); break;
+			case RSSL_DT_FILTER_LIST: _decodeInnerFilterList(&dIter); break;
+			case RSSL_DT_MAP: _decodeInnerMap(&dIter); break;
+			case RSSL_DT_VECTOR: _decodeInnerVector(&dIter); break;
+			case RSSL_DT_SERIES: _decodeInnerSeries(&dIter); break;
+			case RSSL_DT_OPAQUE: ASSERT_TRUE(rsslBufferIsEqual(&flcOpaque, &vectorEntry.encData)); break;
+			case RSSL_DT_XML: ASSERT_TRUE(rsslBufferIsEqual(&flcXml, &vectorEntry.encData)); break;
+			case RSSL_DT_JSON: ASSERT_TRUE(rsslBufferIsEqual(&flcJson, &vectorEntry.encData)); break;
+			default:
+				FAIL() << "Unexpected data type in _decodeVectorAllContainers()";
+		}
+		if (::testing::Test::HasFatalFailure())
+			return;
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeVectorEntry(&dIter, &vectorEntry));
+}
+
+/* Parameters: <index into fieldListAllContainerTypes, number of vector entries, encode buffer size> */
+typedef std::tuple<RsslUInt32, RsslUInt32, RsslUInt32> VectorContainersBufferSizeParams;
+
+class VectorContainersBufferSizeEncodeTest : public ::testing::TestWithParam<VectorContainersBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a Vector of each container type into a buffer of the specified size. */
+TEST_P(VectorContainersBufferSizeEncodeTest, vectorContainersBufferSizeEncodeTest)
+{
+	const RsslUInt32 typeIndex = std::get<0>(GetParam());
+	const RsslUInt32 entryCount = std::get<1>(GetParam());
+	const RsslUInt32 bufSize = std::get<2>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LT(typeIndex, (RsslUInt32)TEST_FIELD_LIST_ALL_CONTAINERS_COUNT);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeVectorAllContainers(&eIter, typeIndex, entryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeVectorAllContainers(&eIter, typeIndex, entryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeVectorAllContainers(&buf, typeIndex, entryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	VectorContainersBufferSizes,
+	VectorContainersBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Range(0u, (RsslUInt32)TEST_FIELD_LIST_ALL_CONTAINERS_COUNT),	/* container type */
+		::testing::Values(0u, 1u, 2u, 3u, 5u),				/* number of vector entries */
+		::testing::Values(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<VectorContainersBufferSizeParams>& info)
+	{
+		const RsslBuffer &typeName = elementListAllContainerNames[std::get<0>(info.param)];
+		return std::string(typeName.data, typeName.length)
+			+ "_Entries" + std::to_string(std::get<1>(info.param))
+			+ "_BufSize" + std::to_string(std::get<2>(info.param));
+	});
+
+/* Encodes a Series whose container type is fieldListAllContainerTypes[typeIndex], with entryCount entries.
+ * Returns RSSL_RET_SUCCESS or the first failing return code, rolling back the encoding in the failure case. */
+static RsslRet _encodeSeriesAllContainers(RsslEncodeIterator *pIter, RsslUInt32 typeIndex, RsslUInt32 entryCount)
+{
+	RsslSeries series;
+	RsslSeriesEntry seriesEntry;
+	RsslDataType dataType = fieldListAllContainerTypes[typeIndex];
+	RsslRet ret;
+	RsslUInt32 i;
+
+	rsslClearSeries(&series);
+	series.flags = RSSL_SRF_HAS_TOTAL_COUNT_HINT;
+	series.totalCountHint = entryCount;
+	series.containerType = (RsslContainerType)dataType;
+
+	if ((ret = rsslEncodeSeriesInit(pIter, &series, 0, 0)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		rsslClearSeriesEntry(&seriesEntry);
+
+		if (dataType == RSSL_DT_OPAQUE || dataType == RSSL_DT_XML || dataType == RSSL_DT_JSON)
+		{
+			/* Non-RWF container types are encoded from pre-encoded data. */
+			seriesEntry.encData = (dataType == RSSL_DT_OPAQUE) ? flcOpaque : ((dataType == RSSL_DT_XML) ? flcXml : flcJson);
+			if ((ret = rsslEncodeSeriesEntry(pIter, &seriesEntry)) < RSSL_RET_SUCCESS)
+			{
+				rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+				return ret;
+			}
+			continue;
+		}
+
+		if ((ret = rsslEncodeSeriesEntryInit(pIter, &seriesEntry, 0)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		switch (dataType)
+		{
+			case RSSL_DT_FIELD_LIST: ret = _encodeInnerFieldList(pIter); break;
+			case RSSL_DT_ELEMENT_LIST: ret = _encodeInnerElementList(pIter); break;
+			case RSSL_DT_FILTER_LIST: ret = _encodeInnerFilterList(pIter); break;
+			case RSSL_DT_MAP: ret = _encodeInnerMap(pIter); break;
+			case RSSL_DT_VECTOR: ret = _encodeInnerVector(pIter); break;
+			case RSSL_DT_SERIES: ret = _encodeInnerSeries(pIter); break;
+			default: ret = RSSL_RET_FAILURE; break;
+		}
+
+		if (ret < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeSeriesEntryComplete(pIter, RSSL_FALSE);
+			rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+
+		if ((ret = rsslEncodeSeriesEntryComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+		{
+			rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+			return ret;
+		}
+	}
+
+	if ((ret = rsslEncodeSeriesComplete(pIter, RSSL_TRUE)) < RSSL_RET_SUCCESS)
+	{
+		rsslEncodeSeriesComplete(pIter, RSSL_FALSE);
+		return ret;
+	}
+
+	return RSSL_RET_SUCCESS;
+}
+
+static void _decodeSeriesAllContainers(RsslBuffer *pBuffer, RsslUInt32 typeIndex, RsslUInt32 entryCount)
+{
+	RsslDecodeIterator dIter;
+	RsslSeries series;
+	RsslSeriesEntry seriesEntry;
+	RsslDataType dataType = fieldListAllContainerTypes[typeIndex];
+	RsslUInt32 i;
+
+	rsslClearDecodeIterator(&dIter);
+	rsslSetDecodeIteratorRWFVersion(&dIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetDecodeIteratorBuffer(&dIter, pBuffer));
+
+	rsslClearSeries(&series);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeSeries(&dIter, &series));
+	ASSERT_EQ(dataType, series.containerType);
+	ASSERT_TRUE(series.flags & RSSL_SRF_HAS_TOTAL_COUNT_HINT);
+	ASSERT_EQ(entryCount, series.totalCountHint);
+
+	for (i = 0; i < entryCount; ++i)
+	{
+		rsslClearSeriesEntry(&seriesEntry);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslDecodeSeriesEntry(&dIter, &seriesEntry)) << "dataType=" << rsslDataTypeToString(dataType);
+
+		switch (dataType)
+		{
+			case RSSL_DT_FIELD_LIST: _decodeInnerFieldList(&dIter); break;
+			case RSSL_DT_ELEMENT_LIST: _decodeInnerElementList(&dIter); break;
+			case RSSL_DT_FILTER_LIST: _decodeInnerFilterList(&dIter); break;
+			case RSSL_DT_MAP: _decodeInnerMap(&dIter); break;
+			case RSSL_DT_VECTOR: _decodeInnerVector(&dIter); break;
+			case RSSL_DT_SERIES: _decodeInnerSeries(&dIter); break;
+			case RSSL_DT_OPAQUE: ASSERT_TRUE(rsslBufferIsEqual(&flcOpaque, &seriesEntry.encData)); break;
+			case RSSL_DT_XML: ASSERT_TRUE(rsslBufferIsEqual(&flcXml, &seriesEntry.encData)); break;
+			case RSSL_DT_JSON: ASSERT_TRUE(rsslBufferIsEqual(&flcJson, &seriesEntry.encData)); break;
+			default:
+				FAIL() << "Unexpected data type in _decodeSeriesAllContainers()";
+		}
+		if (::testing::Test::HasFatalFailure())
+			return;
+	}
+
+	ASSERT_EQ(RSSL_RET_END_OF_CONTAINER, rsslDecodeSeriesEntry(&dIter, &seriesEntry));
+}
+
+/* Parameters: <index into fieldListAllContainerTypes, number of series entries, encode buffer size> */
+typedef std::tuple<RsslUInt32, RsslUInt32, RsslUInt32> SeriesContainersBufferSizeParams;
+
+class SeriesContainersBufferSizeEncodeTest : public ::testing::TestWithParam<SeriesContainersBufferSizeParams>
+{
+protected:
+	char *bufData;
+
+	virtual void SetUp()
+	{
+		bufData = (char*)malloc(TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	}
+
+	virtual void TearDown()
+	{
+		free(bufData);
+	}
+};
+
+/* Test encoding a Series of each container type into a buffer of the specified size. */
+TEST_P(SeriesContainersBufferSizeEncodeTest, seriesContainersBufferSizeEncodeTest)
+{
+	const RsslUInt32 typeIndex = std::get<0>(GetParam());
+	const RsslUInt32 entryCount = std::get<1>(GetParam());
+	const RsslUInt32 bufSize = std::get<2>(GetParam());
+	RsslEncodeIterator eIter;
+	RsslBuffer buf;
+	RsslUInt32 encodedLength;
+	RsslRet ret;
+
+	ASSERT_TRUE(bufData != NULL);
+	ASSERT_LT(typeIndex, (RsslUInt32)TEST_FIELD_LIST_ALL_CONTAINERS_COUNT);
+	ASSERT_LE(bufSize, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+
+	/* Encode with the maximum buffer to find the exact encoded length. */
+	buf.data = bufData;
+	buf.length = TEST_MAP_FIELD_LIST_MAX_BUF_SIZE;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+	ASSERT_EQ(RSSL_RET_SUCCESS, _encodeSeriesAllContainers(&eIter, typeIndex, entryCount));
+	encodedLength = rsslGetEncodedBufferLength(&eIter);
+	ASSERT_GT(encodedLength, 0u);
+
+	/* Encode with the specified buffer size. */
+	memset(bufData, 0, TEST_MAP_FIELD_LIST_MAX_BUF_SIZE);
+	buf.data = bufData;
+	buf.length = bufSize;
+	rsslClearEncodeIterator(&eIter);
+	rsslSetEncodeIteratorRWFVersion(&eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslSetEncodeIteratorBuffer(&eIter, &buf));
+
+	ret = _encodeSeriesAllContainers(&eIter, typeIndex, entryCount);
+
+	if (bufSize < encodedLength)
+	{
+		ASSERT_EQ(RSSL_RET_BUFFER_TOO_SMALL, ret) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	if (ret == RSSL_RET_BUFFER_TOO_SMALL)
+	{
+		/* Only acceptable when the buffer is within the slack of the exact encoded length. */
+		ASSERT_LT(bufSize, encodedLength + TEST_MAP_FIELD_LIST_BUF_SLACK) << "encodedLength=" << encodedLength;
+		ASSERT_EQ(0u, rsslGetEncodedBufferLength(&eIter)) << "Rollback failed";
+		return;
+	}
+
+	ASSERT_EQ(RSSL_RET_SUCCESS, ret) << "encodedLength=" << encodedLength;
+	ASSERT_EQ(encodedLength, rsslGetEncodedBufferLength(&eIter));
+
+	buf.length = rsslGetEncodedBufferLength(&eIter);
+	_decodeSeriesAllContainers(&buf, typeIndex, entryCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+	SeriesContainersBufferSizes,
+	SeriesContainersBufferSizeEncodeTest,
+	::testing::Combine(
+		::testing::Range(0u, (RsslUInt32)TEST_FIELD_LIST_ALL_CONTAINERS_COUNT),	/* container type */
+		::testing::Values(0u, 1u, 2u, 3u, 5u),				/* number of series entries */
+		::testing::Values(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1024u, (RsslUInt32)TEST_MAP_FIELD_LIST_MAX_BUF_SIZE)	/* encode buffer size */
+	),
+	[](const ::testing::TestParamInfo<SeriesContainersBufferSizeParams>& info)
+	{
+		const RsslBuffer &typeName = elementListAllContainerNames[std::get<0>(info.param)];
+		return std::string(typeName.data, typeName.length)
+			+ "_Entries" + std::to_string(std::get<1>(info.param))
+			+ "_BufSize" + std::to_string(std::get<2>(info.param));
+	});
 
 TEST(elementListEncDecTest,elementListEncDecTest)
 {
