@@ -621,7 +621,8 @@ public class ViewTests extends TestCase
             long handle3 = consumer.registerClient(createViewRequest(itemName, 4, 14, 15), consumerClient);
             consumerClient.expectView(handle3, asList(4, 14, 15));
 
-            Thread.sleep(500);
+            /* Uncomment this delay to close the first handle while requesting the others */
+            //Thread.sleep(500);
 
             // Close handle1 while handle2/handle3 are in-flight
             // The close for handle1 should be deferred if refresh is pending
@@ -639,6 +640,9 @@ public class ViewTests extends TestCase
             List<Integer> expectedAggregatedFinalView = asList(4, 6, 10, 14, 15);
             assertTrue("Final handles should receive aggregated-view fields without blanks",
                     consumerClient.waitForAllFinalHandlesLatestFields(finalHandles, expectedAggregatedFinalView, 15000));
+            
+            assertEquals(0, consumerClient.blankRefreshCount());
+            assertEquals(0, consumerClient.mismatchedRefreshCount());
 
             // Verify no blank or mismatched refreshes
             assertEquals("No blank refreshes should occur during transitions", 0, consumerClient.blankRefreshCount());
@@ -729,6 +733,9 @@ public class ViewTests extends TestCase
 					consumerClient.waitForAllFinalHandlesLatestFields(refreshHandleOnly, expectedAggregatedView, 15000));
 			assertTrue("Refresh-enabled request should receive another solicited refresh after snapshot-close reissue",
 					consumerClient.waitForHandleRefreshCount(refreshHandle, 2, 15000));
+			
+		    assertEquals(0, consumerClient.blankRefreshCount());
+	        assertEquals(0, consumerClient.mismatchedRefreshCount());
 
 			assertEquals("No blank refreshes expected in natural snapshot-close path", 0, consumerClient.blankRefreshCount());
 			assertEquals("No mismatched refreshes expected in natural snapshot-close path", 0, consumerClient.mismatchedRefreshCount());

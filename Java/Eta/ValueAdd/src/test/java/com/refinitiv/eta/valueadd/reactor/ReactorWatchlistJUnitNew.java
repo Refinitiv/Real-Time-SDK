@@ -25662,7 +25662,556 @@ public class ReactorWatchlistJUnitNew
             tearDownConsumerAndProvider(consumerReactor, providerReactor, consumer, provider);
         }
     }
+    
+    /*
+     * Verifies that the watchlist correctly handles three requests for the same MarketPrice item—two normal and one private—when one normal request is cancelled
+     * before a refresh arrives. It checks timeout statuses for the remaining requests, confirms the provider-side streams are closed and re-requested as needed,
+     * and ensures the surviving normal request receives exactly one valid refresh.
+     */
+    @Test
+    public void WatchlistThreeItems_OnePrivate_CancelOneRequestWhileWaitingForARefreshAndRequestTimeoutTest()
+    {
+        ReactorSubmitOptions submitOptions = new ReactorSubmitOptions();
+        TestReactorEvent evt;
+        ReactorMsgEvent msgEvent;
+        RequestMsg requestMsg = (RequestMsg)CodecFactory.createMsg();
+        RequestMsg receivedRequestMsg;
+        int providerStreamId;
+        int providerPrivateStreamId;
+        int testUserSpecObj = 997;
+        StatusMsg statusMsg;
+        RefreshMsg refreshMsg = (RefreshMsg)CodecFactory.createMsg();
 
+        /* Connect the consumer and provider. Setup login & directory streams automatically. */
+        ConsumerProviderSessionOptions opts = new ConsumerProviderSessionOptions();
+        opts.setupDefaultLoginStream(true);
+        opts.setupDefaultDirectoryStream(true);
+
+        TestReactor consumerReactor = new TestReactor();
+        TestReactor providerReactor = new TestReactor();
+
+        Consumer consumer = new Consumer(consumerReactor);
+        ConsumerRole consumerRole = (ConsumerRole)consumer.reactorRole();
+        consumerRole.initDefaultRDMLoginRequest();
+        consumerRole.initDefaultRDMDirectoryRequest();
+        consumerRole.channelEventCallback(consumer);
+        consumerRole.loginMsgCallback(consumer);
+        consumerRole.directoryMsgCallback(consumer);
+        consumerRole.dictionaryMsgCallback(consumer);
+        consumerRole.defaultMsgCallback(consumer);
+        consumerRole.watchlistOptions().enableWatchlist(true);
+        consumerRole.watchlistOptions().channelOpenCallback(consumer);
+        consumerRole.watchlistOptions().requestTimeout(2000);
+
+        /* Create provider. */
+        Provider provider = new Provider(providerReactor);
+        ProviderRole providerRole = (ProviderRole)provider.reactorRole();
+        providerRole.channelEventCallback(provider);
+        providerRole.loginMsgCallback(provider);
+        providerRole.directoryMsgCallback(provider);
+        providerRole.dictionaryMsgCallback(provider);
+        providerRole.defaultMsgCallback(provider);
+
+        opts.setupDefaultLoginStream(true);
+        opts.setupDefaultDirectoryStream(true);
+
+
+        provider.bind(opts);
+
+        TestReactor.openSession(consumer, provider, opts);
+
+        /* Consumer sends streaming request. */
+        requestMsg.clear();
+        requestMsg.msgClass(MsgClasses.REQUEST);
+        requestMsg.streamId(5);
+        requestMsg.domainType(DomainTypes.MARKET_PRICE);
+        requestMsg.applyStreaming();
+        requestMsg.msgKey().applyHasName();
+        requestMsg.msgKey().name().data("TRI.N");
+        requestMsg.applyHasQos();
+        requestMsg.qos().timeliness(QosTimeliness.REALTIME);
+        requestMsg.qos().rate(QosRates.TICK_BY_TICK);
+        submitOptions.clear();
+        submitOptions.serviceName(Provider.defaultService().info().serviceName().toString());
+        submitOptions.requestMsgOptions().userSpecObj(testUserSpecObj);
+        assertTrue(consumer.submit((Msg)requestMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+
+        providerReactor.dispatch(1);
+
+        /* Provider receives request. */
+        evt = providerReactor.pollEvent();
+        assertEquals(TestReactorEventTypes.MSG, evt.type());
+        msgEvent = (ReactorMsgEvent)evt.reactorEvent();
+        assertEquals(MsgClasses.REQUEST, msgEvent.msg().msgClass());
+        receivedRequestMsg = (RequestMsg)msgEvent.msg();
+
+        providerStreamId = receivedRequestMsg.streamId();
+
+        /* Consumer sends streaming request for same item . */
+        requestMsg.streamId(6);
+        submitOptions.clear();
+        submitOptions.serviceName(Provider.defaultService().info().serviceName().toString());
+        submitOptions.requestMsgOptions().userSpecObj(testUserSpecObj);
+        assertTrue(consumer.submitAndDispatch((Msg)requestMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+
+        providerReactor.dispatch(1);
+
+        /* Provider receives priority change due to second request. */
+        evt = providerReactor.pollEvent();
+        assertEquals(TestReactorEventTypes.MSG, evt.type());
+        msgEvent = (ReactorMsgEvent)evt.reactorEvent();
+        assertEquals(MsgClasses.REQUEST, msgEvent.msg().msgClass());
+        receivedRequestMsg = (RequestMsg)msgEvent.msg();
+
+        assertEquals(providerStreamId, receivedRequestMsg.streamId());
+
+        /* Consumer sends private streaming request for same item . */
+        requestMsg.streamId(7);
+        requestMsg.flags(requestMsg.flags() | RequestMsgFlags.PRIVATE_STREAM);
+        submitOptions.clear();
+        submitOptions.serviceName(Provider.defaultService().info().serviceName().toString());
+        submitOptions.requestMsgOptions().userSpecObj(testUserSpecObj);
+        assertTrue(consumer.submitAndDispatch((Msg)requestMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+
+        providerReactor.dispatch(1);
+
+        /* Provider receives request. */
+        evt = providerReactor.pollEvent();
+        assertEquals(TestReactorEventTypes.MSG, evt.type());
+        msgEvent = (ReactorMsgEvent)evt.reactorEvent();
+        assertEquals(MsgClasses.REQUEST, msgEvent.msg().msgClass());
+        receivedRequestMsg = (RequestMsg)msgEvent.msg();
+        providerPrivateStreamId = receivedRequestMsg.streamId();
+
+        CloseMsg closeMsg = (CloseMsg)CodecFactory.createMsg();
+        closeMsg.streamId(5);
+
+        closeMsg.msgClass(MsgClasses.CLOSE);
+        closeMsg.domainType((int)DomainTypes.MARKET_PRICE);
+        submitOptions.clear();
+        assertTrue(consumer.submitAndDispatch((Msg)closeMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+        
+        consumerReactor.dispatch(2, 1800);
+        
+        evt = consumerReactor.pollEvent();
+        assertEquals(TestReactorEventTypes.MSG, evt.type());
+        msgEvent = (ReactorMsgEvent)evt.reactorEvent();
+        assertEquals(MsgClasses.STATUS, msgEvent.msg().msgClass());
+        statusMsg = (StatusMsg)msgEvent.msg();
+        assertEquals(6,statusMsg.streamId());
+        assertTrue(statusMsg.checkHasState());
+        assertEquals(StreamStates.OPEN, statusMsg.state().streamState());
+        assertEquals(DataStates.SUSPECT, statusMsg.state().dataState());
+        assertTrue(statusMsg.state().text().toString().equals("Request timeout"));
+        
+        /* Receives the CLOSED_RECOVER as this is private stream */
+        evt = consumerReactor.pollEvent();
+        assertEquals(TestReactorEventTypes.MSG, evt.type());
+        msgEvent = (ReactorMsgEvent)evt.reactorEvent();
+        assertEquals(MsgClasses.STATUS, msgEvent.msg().msgClass());
+        statusMsg = (StatusMsg)msgEvent.msg();
+        assertEquals(7,statusMsg.streamId());
+        assertTrue(statusMsg.checkHasState());
+        assertEquals(StreamStates.CLOSED_RECOVER, statusMsg.state().streamState());
+        assertEquals(DataStates.SUSPECT, statusMsg.state().dataState());
+        assertTrue(statusMsg.state().text().toString().equals("Request timeout"));
+
+        providerReactor.dispatch(3, 100);
+        
+        /* Receives the closed message for the normal item stream. */
+        evt = providerReactor.pollEvent();
+        assertEquals(TestReactorEventTypes.MSG, evt.type());
+        msgEvent = (ReactorMsgEvent)evt.reactorEvent();
+        assertEquals(MsgClasses.CLOSE, msgEvent.msg().msgClass());
+        closeMsg = (CloseMsg)msgEvent.msg();
+        assertEquals(providerStreamId,closeMsg.streamId());
+        
+        /* Receives a new request */
+        evt = providerReactor.pollEvent();
+        assertEquals(TestReactorEventTypes.MSG, evt.type());
+        msgEvent = (ReactorMsgEvent)evt.reactorEvent();
+        assertEquals(MsgClasses.REQUEST, msgEvent.msg().msgClass());
+        receivedRequestMsg = (RequestMsg)msgEvent.msg();
+        
+        providerStreamId = 5; /* The stream ID for the item request */
+        
+        assertEquals(providerStreamId,receivedRequestMsg.streamId());
+        
+        /* Receives the closed message for the private stream. */
+        evt = providerReactor.pollEvent();
+        assertEquals(TestReactorEventTypes.MSG, evt.type());
+        msgEvent = (ReactorMsgEvent)evt.reactorEvent();
+        assertEquals(MsgClasses.CLOSE, msgEvent.msg().msgClass());
+        closeMsg = (CloseMsg)msgEvent.msg();
+        assertEquals(providerPrivateStreamId,closeMsg.streamId());
+        
+        /* Provider sends refresh. */
+        refreshMsg.clear();
+        refreshMsg.msgClass(MsgClasses.REFRESH);
+        refreshMsg.domainType(DomainTypes.MARKET_PRICE);
+        refreshMsg.streamId(providerStreamId);
+        refreshMsg.containerType(DataTypes.NO_DATA);
+        refreshMsg.applyHasMsgKey();
+        refreshMsg.msgKey().applyHasServiceId();
+        refreshMsg.msgKey().serviceId(Provider.defaultService().serviceId());
+        refreshMsg.msgKey().applyHasName();
+        refreshMsg.msgKey().name().data("TRI.N");
+        refreshMsg.state().streamState(StreamStates.OPEN);
+        refreshMsg.state().dataState(DataStates.OK);
+        refreshMsg.applySolicited();
+        refreshMsg.applyRefreshComplete();
+
+        assertTrue(provider.submitAndDispatch(refreshMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+
+        /* Consumer receives only one refresh for the TRI.N */
+        consumerReactor.dispatch(1,500);
+        evt = consumerReactor.pollEvent();
+        assertEquals(TestReactorEventTypes.MSG, evt.type());
+        msgEvent = (ReactorMsgEvent)evt.reactorEvent();
+        assertEquals(MsgClasses.REFRESH, msgEvent.msg().msgClass());
+
+        RefreshMsg receivedRefreshMsg = (RefreshMsg)msgEvent.msg();
+        assertEquals(6,receivedRefreshMsg.streamId());
+        assertTrue(receivedRefreshMsg.checkHasMsgKey());
+        assertTrue(receivedRefreshMsg.msgKey().checkHasServiceId());
+        assertEquals(Provider.defaultService().serviceId(), receivedRefreshMsg.msgKey().serviceId());
+        assertTrue(receivedRefreshMsg.msgKey().checkHasName());
+        assertTrue(receivedRefreshMsg.msgKey().name().toString().equals("TRI.N"));
+        assertEquals(DomainTypes.MARKET_PRICE, receivedRefreshMsg.domainType());
+        assertEquals(DataTypes.NO_DATA, receivedRefreshMsg.containerType());
+        assertEquals(StreamStates.OPEN, receivedRefreshMsg.state().streamState());
+        assertEquals(DataStates.OK, receivedRefreshMsg.state().dataState());
+        assertNotNull(msgEvent.streamInfo());
+        assertNotNull(msgEvent.streamInfo().serviceName());
+        assertTrue(receivedRefreshMsg.checkSolicited());
+        assertTrue(receivedRefreshMsg.checkRefreshComplete());
+        assertTrue(msgEvent.streamInfo().serviceName().equals(Provider.defaultService().info().serviceName().toString()));
+        
+        /* Ensure that there is not others message on consumer */
+        consumerReactor.dispatch(0,2000);
+
+        consumerReactor.close();
+        providerReactor.close();
+    }
+    
+    class CloseByStreamIdFromCallbackConsumer extends Consumer
+    {
+        private final int streamId;
+        private boolean sendCloseMsg = true;
+
+        CloseByStreamIdFromCallbackConsumer(TestReactor testReactor, int streamId)
+        {
+            super(testReactor);
+            this.streamId = streamId;
+        }
+
+        @Override
+        public int defaultMsgCallback(ReactorMsgEvent event)
+        {
+            super.defaultMsgCallback(event);
+
+            if (sendCloseMsg)
+            {
+                CloseMsg closeMsg = (CloseMsg)CodecFactory.createMsg();
+                ReactorSubmitOptions submitOptions = ReactorFactory.createReactorSubmitOptions();
+                closeMsg.msgClass(MsgClasses.CLOSE);
+                closeMsg.streamId(streamId);
+                closeMsg.domainType(DomainTypes.MARKET_PRICE);
+                assertTrue(submit(closeMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+                sendCloseMsg = false;
+            }
+
+            return ReactorCallbackReturnCodes.SUCCESS;
+        }
+    }
+
+
+    @Test
+    public void watchlistTwoItemsCloseFirstAndSecondInCallback()
+    {
+        int[] streamIdList = {5, 6};
+
+        for (int streamIdToClose : streamIdList)
+        {
+            ReactorSubmitOptions submitOptions = ReactorFactory.createReactorSubmitOptions();
+            RequestMsg requestMsg = (RequestMsg)CodecFactory.createMsg();
+            RefreshMsg refreshMsg = (RefreshMsg)CodecFactory.createMsg();
+            TestReactor consumerReactor = new TestReactor();
+            TestReactor providerReactor = new TestReactor();
+
+            Consumer consumer = new CloseByStreamIdFromCallbackConsumer(consumerReactor, streamIdToClose);
+            ConsumerRole consumerRole = (ConsumerRole)consumer.reactorRole();
+            consumerRole.initDefaultRDMLoginRequest();
+            consumerRole.initDefaultRDMDirectoryRequest();
+            consumerRole.channelEventCallback(consumer);
+            consumerRole.loginMsgCallback(consumer);
+            consumerRole.directoryMsgCallback(consumer);
+            consumerRole.dictionaryMsgCallback(consumer);
+            consumerRole.defaultMsgCallback(consumer);
+            consumerRole.watchlistOptions().enableWatchlist(true);
+            consumerRole.watchlistOptions().channelOpenCallback(consumer);
+            consumerRole.watchlistOptions().requestTimeout(15000);
+
+            Provider provider = new Provider(providerReactor);
+            ProviderRole providerRole = (ProviderRole)provider.reactorRole();
+            providerRole.channelEventCallback(provider);
+            providerRole.loginMsgCallback(provider);
+            providerRole.directoryMsgCallback(provider);
+            providerRole.dictionaryMsgCallback(provider);
+            providerRole.defaultMsgCallback(provider);
+
+            try
+            {
+                ConsumerProviderSessionOptions opts = new ConsumerProviderSessionOptions();
+                opts.setupDefaultLoginStream(true);
+                opts.setupDefaultDirectoryStream(true);
+                setupWebsocket(false, null, consumer, provider, opts);
+                provider.bind(opts);
+                TestReactor.openSession(consumer, provider, opts);
+
+                requestMsg.msgClass(MsgClasses.REQUEST);
+                requestMsg.streamId(streamIdList[0]);
+                requestMsg.domainType(DomainTypes.MARKET_PRICE);
+                requestMsg.applyStreaming();
+                requestMsg.applyHasQos();
+                requestMsg.qos().timeliness(QosTimeliness.REALTIME);
+                requestMsg.qos().rate(QosRates.TICK_BY_TICK);
+                requestMsg.msgKey().applyHasName();
+                requestMsg.msgKey().name().data("TRI.N");
+                submitOptions.serviceName(Provider.defaultService().info().serviceName().toString());
+                assertTrue(consumer.submitAndDispatch(requestMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+
+                providerReactor.dispatch(1);
+                TestReactorEvent event = providerReactor.pollEvent();
+                assertEquals(TestReactorEventTypes.MSG, event.type());
+                ReactorMsgEvent msgEvent = (ReactorMsgEvent)event.reactorEvent();
+                assertEquals(MsgClasses.REQUEST, msgEvent.msg().msgClass());
+                RequestMsg receivedRequestMsg = (RequestMsg)msgEvent.msg();
+                int providerStreamId = receivedRequestMsg.streamId();
+
+                /* Aggregate the second request onto the same provider stream. */
+                requestMsg.streamId(streamIdList[1]);
+                assertTrue(consumer.submitAndDispatch(requestMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+
+                providerReactor.dispatch(1);
+                event = providerReactor.pollEvent();
+                assertEquals(TestReactorEventTypes.MSG, event.type());
+                msgEvent = (ReactorMsgEvent)event.reactorEvent();
+                assertEquals(MsgClasses.REQUEST, msgEvent.msg().msgClass());
+                receivedRequestMsg = (RequestMsg)msgEvent.msg();
+                assertEquals(providerStreamId, receivedRequestMsg.streamId());
+                assertTrue(receivedRequestMsg.checkHasPriority());
+                assertEquals(1, receivedRequestMsg.priority().priorityClass());
+                assertEquals(2, receivedRequestMsg.priority().count());
+                /* Java preserves the refresh request while the initial refresh is pending. */
+                assertFalse(receivedRequestMsg.checkNoRefresh());
+
+                refreshMsg.msgClass(MsgClasses.REFRESH);
+                refreshMsg.domainType(DomainTypes.MARKET_PRICE);
+                refreshMsg.streamId(providerStreamId);
+                refreshMsg.containerType(DataTypes.NO_DATA);
+                refreshMsg.applyRefreshComplete();
+                refreshMsg.applySolicited();
+                refreshMsg.applyClearCache();
+                refreshMsg.state().streamState(StreamStates.OPEN);
+                refreshMsg.state().dataState(DataStates.OK);
+                refreshMsg.applyHasQos();
+                refreshMsg.qos().timeliness(QosTimeliness.REALTIME);
+                refreshMsg.qos().rate(QosRates.TICK_BY_TICK);
+                submitOptions.clear();
+                assertTrue(provider.submitAndDispatch(refreshMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+                
+                try {
+					Thread.sleep(1000);
+				} catch (InterruptedException e) {
+					e.printStackTrace();
+				}
+
+                /* Closing stream 5 preserves fanout to 6; closing 6 suppresses its refresh. */
+                int expectedRefreshCount = streamIdToClose == streamIdList[0] ? 2 : 1;
+                consumerReactor.dispatch(expectedRefreshCount);
+                for (int i = 0; i < expectedRefreshCount; ++i)
+                {
+                    event = consumerReactor.pollEvent();
+                    assertEquals(TestReactorEventTypes.MSG, event.type());
+                    msgEvent = (ReactorMsgEvent)event.reactorEvent();
+                    assertEquals(MsgClasses.REFRESH, msgEvent.msg().msgClass());
+                    RefreshMsg receivedRefreshMsg = (RefreshMsg)msgEvent.msg();
+                    assertEquals(DomainTypes.MARKET_PRICE, receivedRefreshMsg.domainType());
+                    assertEquals(DataTypes.NO_DATA, receivedRefreshMsg.containerType());
+                    assertEquals(StreamStates.OPEN, receivedRefreshMsg.state().streamState());
+                    assertEquals(DataStates.OK, receivedRefreshMsg.state().dataState());
+                    assertEquals(streamIdList[i], receivedRefreshMsg.streamId());
+                }
+
+                if (streamIdToClose == streamIdList[1])
+                    consumerReactor.dispatch(0, 7000);
+
+                /* The remaining request keeps the provider stream open with priority count 1. */
+                providerReactor.dispatch(1);
+                event = providerReactor.pollEvent();
+                assertEquals(TestReactorEventTypes.MSG, event.type());
+                msgEvent = (ReactorMsgEvent)event.reactorEvent();
+                assertEquals(MsgClasses.REQUEST, msgEvent.msg().msgClass());
+                receivedRequestMsg = (RequestMsg)msgEvent.msg();
+                assertEquals(providerStreamId, receivedRequestMsg.streamId());
+                assertTrue(receivedRequestMsg.checkHasPriority());
+                assertEquals(1, receivedRequestMsg.priority().priorityClass());
+                assertEquals(1, receivedRequestMsg.priority().count());
+                assertTrue(receivedRequestMsg.checkNoRefresh());
+                consumerReactor.dispatch(0);
+                providerReactor.dispatch(0);
+            }
+            finally
+            {
+                consumer.close();
+                provider.close();
+                tearDownConsumerAndProvider(consumerReactor, providerReactor, consumer, provider);
+            }
+        }
+    }
+    
+    @Test
+    public void watchlistThreeItems_TwoRequestsRefreshRequest_NoRefreshAbsent()
+    {
+        ReactorSubmitOptions submitOptions = ReactorFactory.createReactorSubmitOptions();
+        RequestMsg requestMsg = (RequestMsg)CodecFactory.createMsg();
+        RequestMsg receivedRequestMsg;
+        TestReactorEvent event;
+        ReactorMsgEvent msgEvent;
+        int providerStreamId;
+        int testUserSpecObj = 997;
+
+        TestReactor consumerReactor = new TestReactor();
+        TestReactor providerReactor = new TestReactor();
+        Consumer consumer = new Consumer(consumerReactor);
+        Provider provider = new Provider(providerReactor);
+        ConsumerRole consumerRole = (ConsumerRole)consumer.reactorRole();
+        consumerRole.initDefaultRDMLoginRequest();
+        consumerRole.initDefaultRDMDirectoryRequest();
+        consumerRole.channelEventCallback(consumer);
+        consumerRole.loginMsgCallback(consumer);
+        consumerRole.directoryMsgCallback(consumer);
+        consumerRole.dictionaryMsgCallback(consumer);
+        consumerRole.defaultMsgCallback(consumer);
+        consumerRole.watchlistOptions().enableWatchlist(true);
+        consumerRole.watchlistOptions().channelOpenCallback(consumer);
+        ProviderRole providerRole = (ProviderRole)provider.reactorRole();
+        providerRole.channelEventCallback(provider);
+        providerRole.loginMsgCallback(provider);
+        providerRole.directoryMsgCallback(provider);
+        providerRole.dictionaryMsgCallback(provider);
+        providerRole.defaultMsgCallback(provider);
+
+        try
+        {
+            ConsumerProviderSessionOptions opts = new ConsumerProviderSessionOptions();
+            opts.setupDefaultLoginStream(true);
+            opts.setupDefaultDirectoryStream(true);
+            provider.bind(opts);
+            TestReactor.openSession(consumer, provider, opts);
+
+            requestMsg.clear();
+            requestMsg.msgClass(MsgClasses.REQUEST);
+            requestMsg.streamId(5);
+            requestMsg.domainType(DomainTypes.MARKET_PRICE);
+            requestMsg.applyStreaming();
+            requestMsg.msgKey().applyHasName();
+            requestMsg.msgKey().name().data("TRI.N");
+            requestMsg.applyHasQos();
+            requestMsg.qos().timeliness(QosTimeliness.REALTIME);
+            requestMsg.qos().rate(QosRates.TICK_BY_TICK);
+            submitOptions.clear();
+            submitOptions.serviceName(Provider.defaultService().info().serviceName().toString());
+            submitOptions.requestMsgOptions().userSpecObj(testUserSpecObj);
+            assertTrue(consumer.submit(requestMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+
+            providerReactor.dispatch(1);
+            event = providerReactor.pollEvent();
+            assertEquals(TestReactorEventTypes.MSG, event.type());
+            msgEvent = (ReactorMsgEvent)event.reactorEvent();
+            assertEquals(MsgClasses.REQUEST, msgEvent.msg().msgClass());
+            receivedRequestMsg = (RequestMsg)msgEvent.msg();
+            assertTrue(receivedRequestMsg.msgKey().checkHasServiceId());
+            assertTrue(receivedRequestMsg.checkStreaming());
+            assertFalse(receivedRequestMsg.checkNoRefresh());
+            assertEquals(Provider.defaultService().serviceId(), receivedRequestMsg.msgKey().serviceId());
+            assertTrue(receivedRequestMsg.msgKey().checkHasName());
+            assertEquals("TRI.N", receivedRequestMsg.msgKey().name().toString());
+            assertEquals(DomainTypes.MARKET_PRICE, receivedRequestMsg.domainType());
+            providerStreamId = receivedRequestMsg.streamId();
+
+            requestMsg.streamId(6);
+            submitOptions.clear();
+            submitOptions.serviceName(Provider.defaultService().info().serviceName().toString());
+            submitOptions.requestMsgOptions().userSpecObj(testUserSpecObj);
+            assertTrue(consumer.submitAndDispatch(requestMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+
+            providerReactor.dispatch(1);
+            event = providerReactor.pollEvent();
+            assertEquals(TestReactorEventTypes.MSG, event.type());
+            msgEvent = (ReactorMsgEvent)event.reactorEvent();
+            assertEquals(MsgClasses.REQUEST, msgEvent.msg().msgClass());
+            receivedRequestMsg = (RequestMsg)msgEvent.msg();
+            assertTrue(receivedRequestMsg.msgKey().checkHasServiceId());
+            assertTrue(receivedRequestMsg.checkStreaming());
+            assertEquals(Provider.defaultService().serviceId(), receivedRequestMsg.msgKey().serviceId());
+            assertTrue(receivedRequestMsg.msgKey().checkHasName());
+            assertEquals("TRI.N", receivedRequestMsg.msgKey().name().toString());
+            assertTrue(receivedRequestMsg.checkHasPriority());
+            assertEquals(1, receivedRequestMsg.priority().priorityClass());
+            assertEquals(2, receivedRequestMsg.priority().count());
+            assertEquals(DomainTypes.MARKET_PRICE, receivedRequestMsg.domainType());
+            assertEquals(providerStreamId, receivedRequestMsg.streamId());
+
+            RefreshMsg refreshMsg = (RefreshMsg)CodecFactory.createMsg();
+            refreshMsg.clear();
+            refreshMsg.msgClass(MsgClasses.REFRESH);
+            refreshMsg.domainType(DomainTypes.MARKET_PRICE);
+            refreshMsg.streamId(providerStreamId);
+            refreshMsg.containerType(DataTypes.NO_DATA);
+            refreshMsg.applyHasMsgKey();
+            refreshMsg.msgKey().applyHasServiceId();
+            refreshMsg.applyRefreshComplete();
+            refreshMsg.applySolicited();
+            refreshMsg.msgKey().serviceId(Provider.defaultService().serviceId());
+            refreshMsg.state().streamState(StreamStates.OPEN);
+            refreshMsg.state().dataState(DataStates.OK);
+            refreshMsg.applyClearCache();
+            submitOptions.clear();
+            assertTrue(provider.submitAndDispatch(refreshMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+
+            consumerReactor.dispatch(-1, 3000);
+            while (consumerReactor.pollEvent() != null) { }
+
+            requestMsg.streamId(7);
+            submitOptions.clear();
+            submitOptions.serviceName(Provider.defaultService().info().serviceName().toString());
+            submitOptions.requestMsgOptions().userSpecObj(testUserSpecObj);
+            assertTrue(consumer.submitAndDispatch(requestMsg, submitOptions) >= ReactorReturnCodes.SUCCESS);
+
+            providerReactor.dispatch(1);
+            event = providerReactor.pollEvent();
+            assertEquals(TestReactorEventTypes.MSG, event.type());
+            msgEvent = (ReactorMsgEvent)event.reactorEvent();
+            assertEquals(MsgClasses.REQUEST, msgEvent.msg().msgClass());
+            receivedRequestMsg = (RequestMsg)msgEvent.msg();
+            assertTrue(receivedRequestMsg.msgKey().checkHasServiceId());
+            assertTrue(receivedRequestMsg.checkStreaming());
+            assertFalse("NO_REFRESH must be absent on the third request", receivedRequestMsg.checkNoRefresh());
+            assertEquals(Provider.defaultService().serviceId(), receivedRequestMsg.msgKey().serviceId());
+            assertTrue(receivedRequestMsg.msgKey().checkHasName());
+            assertEquals("TRI.N", receivedRequestMsg.msgKey().name().toString());
+            assertEquals(DomainTypes.MARKET_PRICE, receivedRequestMsg.domainType());
+
+            while (consumerReactor.pollEvent() != null) { }
+            TestReactorComponent.closeSession(consumer, provider);
+        }
+        finally
+        {
+            tearDownConsumerAndProvider(consumerReactor, providerReactor, consumer, provider);
+        }
+    }
 
     private void tearDownConsumerAndProvider(TestReactor consumerReactor, TestReactor providerReactor, Consumer consumer, Provider provider) {
         consumerReactor.close();

@@ -820,6 +820,11 @@ class WlLoginHandler implements WlHandler
 			wlStream.responseReceived();
 		}
 		
+        if (((RefreshMsg) msg).checkSolicited())
+        {
+        	wlStream.numRequestVsRefreshCount(Math.max(0, wlStream.numRequestVsRefreshCount() - 1));
+        }
+		
 		// convert to rdm login refresh and save
 		_loginRefresh.decode(dIter, msg);
 		// alter login refresh for user
@@ -888,6 +893,11 @@ class WlLoginHandler implements WlHandler
 		// convert to rdm login status and save
 		_loginStatus.decode(dIter, msg);
 
+		if(wlStream.requestPending())
+		{
+			wlStream.numRequestVsRefreshCount(Math.max(0, wlStream.numRequestVsRefreshCount() - 1));
+		}
+		
 		// notify stream that response received
 		wlStream.responseReceived();
 

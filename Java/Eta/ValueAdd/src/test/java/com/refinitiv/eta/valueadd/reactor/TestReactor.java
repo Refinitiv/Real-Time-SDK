@@ -323,6 +323,7 @@ public class TestReactor {
                 do
                 {
 	                dispatchOpts.clear();
+	                dispatchOpts.maxMessages(600);
 	                lastDispatchRet = _reactor.dispatchAll(_selector.selectedKeys(), dispatchOpts, _errorInfo);
 	                assertTrue("Dispatch failed: " + lastDispatchRet + "(" + _errorInfo.location() + " -- "+ _errorInfo.error().text() + ")", 
 	                		lastDispatchRet >= 0);

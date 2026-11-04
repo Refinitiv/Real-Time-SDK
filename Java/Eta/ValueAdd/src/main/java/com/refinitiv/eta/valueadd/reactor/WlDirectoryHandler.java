@@ -834,6 +834,11 @@ class WlDirectoryHandler implements WlHandler
         {
             wlStream.responseReceived();
         }
+        
+        if (((RefreshMsg) msg).checkSolicited())
+        {
+        	wlStream.numRequestVsRefreshCount(Math.max(0, wlStream.numRequestVsRefreshCount() - 1));
+        }
 
         // convert to rdm directory refresh and save
         _directoryRefresh.decode(dIter, msg);
@@ -1003,6 +1008,11 @@ class WlDirectoryHandler implements WlHandler
     	int ret = ReactorCallbackReturnCodes.SUCCESS;
         // convert to rdm directory status and save
         ret = _directoryStatus.decode(dIter, msg);
+        
+		if(wlStream.requestPending())
+		{
+			wlStream.numRequestVsRefreshCount(Math.max(0, wlStream.numRequestVsRefreshCount() - 1));
+		}
 
         // notify stream that response received
         wlStream.responseReceived();

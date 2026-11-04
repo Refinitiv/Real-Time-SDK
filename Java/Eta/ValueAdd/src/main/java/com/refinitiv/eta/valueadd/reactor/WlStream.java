@@ -126,6 +126,10 @@ class WlStream extends VaNode
      * in oder to remove it from the list before returning back to its pool.
      */
     boolean _addedToTimeOutList;
+    
+    private int _requestVsRefreshCount = 0;
+    
+    private boolean _isInCallback = false;
 
     WlStream()
     {
@@ -274,6 +278,7 @@ class WlStream extends VaNode
     {
         _refreshState = RefreshStates.REFRESH_NOT_REQUIRED;
         _requestPending = false;
+        _requestVsRefreshCount = 0;
     }
     
     /* Response received for this stream. */
@@ -309,6 +314,7 @@ class WlStream extends VaNode
                 {
                     // reset request pending flag
                 	_requestPending = false;
+                	_requestVsRefreshCount = Math.max(0, _requestVsRefreshCount - 1);
                     
                     // notify handler of request timeout
                     ret = _handler.requestTimeout(this, errorInfo);
@@ -542,6 +548,10 @@ class WlStream extends VaNode
 	                // start request timer if request and refresh expected and refresh not already pending
 	                if (msg.msgClass() == MsgClasses.REQUEST)
 	                {
+	                	/* Increases the number of requests waiting for a refresh */
+	                	if(!((RequestMsg)msg).checkNoRefresh())
+	                		_requestVsRefreshCount += 1;
+	                	
 	                    // copy submitted request message to cached request message if not done already
 	                    if (msg != _requestMsg)
 	                    {
@@ -1010,7 +1020,28 @@ class WlStream extends VaNode
     void numPausedRequestsCount(int numPausedRequestCount)
     {
     	_requestsPausedCount = numPausedRequestCount;
-    }    
+    }
+    
+    int numRequestVsRefreshCount()
+    {
+    	return _requestVsRefreshCount;
+    }
+    
+    /* Sets number of requests waiting for refresh */
+    void numRequestVsRefreshCount(int numRequestVsRefreshCount)
+    {
+    	_requestVsRefreshCount = numRequestVsRefreshCount;
+    }
+    
+    boolean isInCallback()
+    {
+    	return _isInCallback;
+    }
+    
+    void isInCallback(boolean isCalledByCallback)
+    {
+    	_isInCallback = isCalledByCallback;
+    }
         
     /* Clear state of watchlist stream for re-use. */
     void clear()
@@ -1065,6 +1096,8 @@ class WlStream extends VaNode
         _reactorChannel = null;
         _reactor = null;
         _addedToTimeOutList = false;
+        _requestVsRefreshCount = 0;
+        _isInCallback = false;
     }
     
 	WlView aggregateView()
