@@ -994,7 +994,7 @@ namespace LSEG.Ema.Access
                 throw new OmmInvalidConfigurationException("Missing DirectoryList element");
             }
 
-            CurrNode2 = CurrNode.SelectSingleNode("DefaultDirectory");
+            CurrNode2 = DirectoryNode.SelectSingleNode("DefaultDirectory");
             if (CurrNode2 != null)
             {
                 // Get the Value from the DefaultConsumer, if present

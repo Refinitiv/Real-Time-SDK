@@ -2392,7 +2392,7 @@ public class OmmConfigTests
         innerServiceElementList.Clear();
 
         // Default directory of progDirectory.
-        encodeGroupList.AddAscii("DefaultDirectory", "progDirectory_1");
+        encodeGroupList.AddAscii("DefaultDirectory", "ProgDirectory_1");
 
         // Start encoding the first directory here, starting with the first service
         // Encode the InfoFilter
@@ -3008,7 +3008,7 @@ public class OmmConfigTests
         innerServiceElementList.Clear();
 
         // Default directory of progDirectory.
-        encodeGroupList.AddAscii("DefaultDirectory", "progDirectory_1");
+        encodeGroupList.AddAscii("DefaultDirectory", "ProgDirectory_1");
 
         // Start encoding the first directory here, starting with the first service
         // Encode the InfoFilter
@@ -3569,7 +3569,7 @@ public class OmmConfigTests
         innerServiceElementList.Clear();
 
         // Default directory of progDirectory.
-        encodeGroupList.AddAscii("DefaultDirectory", "progDirectory_1");
+        encodeGroupList.AddAscii("DefaultDirectory", "ProgDirectory_1");
 
         // Start encoding the first directory here, starting with the first service
         // Encode the InfoFilter
@@ -3950,6 +3950,364 @@ public class OmmConfigTests
         Assert.False(testServiceConfig.Service.Load.HasLoadFactor);
 
         niProvConfigImpl.VerifyConfiguration();
+    }
+
+    [Fact]
+    public void NiProviderProgrammaticConfig_NonEmptyXml_OverlayTest()
+    {
+        OmmNiProviderConfig niProvConfig;
+        NiProviderConfig testNiProvConfig;
+
+        // Top level map
+        Map outerMap = new Map();
+        // Middle map for consumers, channels, loggers, dictionaries
+        Map innerMap = new Map();
+        // Outer element list 
+        ElementList encodeGroupList = new ElementList();
+        ElementList encodeObjectList = new ElementList();
+
+        // Service Map
+        Map serviceMap = new Map();
+        ElementList serviceElementList = new ElementList();
+        ElementList serviceFilterList = new ElementList();
+        ElementList innerServiceElementList = new ElementList();
+        Series qosSeries = new Series();
+        OmmArray serviceArray = new OmmArray();
+
+        // Load a blank config so we can be sure that everything added is from the programmtic config
+        // This doesn't use the default behavior(loading EmaConfig.xml) because an EmaConfig.xml file may be present in the directory for other example apps
+        niProvConfig = new OmmNiProviderConfig(TEST_CONFIG_FILE_PATH);
+
+        OmmNiProviderConfigImpl niProvConfigImpl = niProvConfig.OmmNiProvConfigImpl;
+
+        // Loaded the Config, now make sure everything's in it.
+
+        // There should be nothing in there.
+        Assert.NotEmpty(niProvConfigImpl.NiProviderConfigMap);
+        Assert.NotEmpty(niProvConfigImpl.ClientChannelConfigMap);
+        Assert.NotEmpty(niProvConfigImpl.LoggerConfigMap);
+        Assert.NotEmpty(niProvConfigImpl.DictionaryConfigMap);
+
+        outerMap.Clear();
+
+        innerMap.Clear();
+
+        encodeGroupList.Clear();
+
+        encodeObjectList.Clear();
+
+        // Encode ProgNiProvider_1
+        //
+        encodeObjectList.AddAscii("Channel", "ProgChannel_1")
+            .AddAscii("Logger", "ProgLogger_1")
+            .AddAscii("Directory", "ProgDirectory_1")
+            .AddUInt("LoginRequestTimeOut", 2030)
+            .AddInt("DispatchTimeoutApiThread", 2040)
+            .AddUInt("ItemCountHint", 2050)
+            .AddUInt("MaxDispatchCountApiThread", 2060)
+            .AddUInt("MaxDispatchCountUserThread", 2070)
+            .AddUInt("MergeSourceDirectoryStreams", 0)
+            .AddUInt("RecoverUserSubmitSourceDirectory", 0)
+            .AddUInt("RefreshFirstRequired", 0)
+            .AddUInt("RemoveItemsOnDisconnect", 0)
+            .AddUInt("RequestTimeout", 2140)
+            .AddInt("ReconnectAttemptLimit", 2100)
+            .AddInt("ReconnectMaxDelay", 2120)
+            .AddInt("ReconnectMinDelay", 2110)
+            .AddUInt("ServiceCountHint", 2160)
+            // XML tracing block
+            .AddUInt("XmlTraceToStdout", 0)
+            .AddUInt("XmlTraceToFile", 1)
+            .AddUInt("XmlTraceMaxFileSize", (ulong)5_000_000)
+            .AddAscii("XmlTraceFileName", "NotEmaTrace")
+            .AddUInt("XmlTraceToMultipleFiles", 1)
+            .AddUInt("XmlTraceWrite", 0)
+            .AddUInt("XmlTraceRead", 0)
+            .AddUInt("XmlTracePing", 1)
+            .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgNiProvider_1", MapAction.ADD, encodeObjectList);
+
+        encodeObjectList.Clear();
+
+        encodeObjectList.AddAscii("ChannelSet", "ProgChannel_1, ProgChannel_2")
+            .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgNiProvider_2", MapAction.ADD, encodeObjectList);
+
+        innerMap.MarkForClear().Complete();
+
+        encodeGroupList.Clear();
+
+        encodeGroupList.AddAscii("DefaultNiProvider", "ProgNiProvider_1")
+            .AddMap("NiProviderList", innerMap)
+            .MarkForClear().Complete();
+
+        outerMap.AddKeyAscii("NiProviderGroup", MapAction.ADD, encodeGroupList);
+
+
+        // Start encoding the channel connection information
+        encodeGroupList.Clear();
+        innerMap.Clear();
+        encodeObjectList.Clear();
+
+        encodeObjectList.AddEnum("ChannelType", ConnectionTypeEnum.ENCRYPTED)
+            .AddEnum("EncryptedProtocolType", ConnectionTypeEnum.ENCRYPTED)
+            .AddUInt("ConnectionPingTimeout", 1000)
+            .AddUInt("EnableSessionManagement", 1)
+            .AddUInt("GuaranteedOutputBuffers", 1010)
+            .AddUInt("HighWaterMark", 1020)
+            .AddUInt("InitializationTimeout", 1030)
+            .AddUInt("AuthenticationTimeout", 15000)
+            .AddAscii("InterfaceName", "ProgInterface_1")
+            .AddAscii("Location", "ProgLocation_1")
+            .AddUInt("NumInputBuffers", 1040)
+            .AddUInt("ServiceDiscoveryRetryCount", 1050)
+            .AddUInt("SysRecvBufSize", 1060)
+            .AddUInt("SysSendBufSize", 1070)
+            .AddEnum("CompressionType", CompressionTypeEnum.LZ4)
+            .AddUInt("DirectWrite", 1)
+            .AddAscii("Host", "ProgHost_1")
+            .AddAscii("Port", "ProgPort_1")
+            .AddAscii("ProxyHost", "ProgProxyHost_1")
+            .AddAscii("ProxyPort", "ProgProxyPort_1")
+            .AddUInt("TcpNodelay", 1)
+            .AddUInt("SecurityProtocol", EncryptedTLSProtocolFlags.TLSv1_2 | 0x01)
+            .AddUInt("CompressionThreshold", 666)
+            .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgChannel_1", MapAction.ADD, encodeObjectList);
+
+
+        // Second channel is all defaults, so add an empty Element List
+        encodeObjectList.Clear();
+        encodeObjectList.MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgChannel_2", MapAction.ADD, encodeObjectList)
+            .MarkForClear().Complete();
+
+        encodeGroupList.AddMap("ChannelList", innerMap)
+            .MarkForClear().Complete();
+
+        outerMap.AddKeyAscii("ChannelGroup", MapAction.ADD, encodeGroupList);
+
+        // Start encoding the Logger information
+        encodeGroupList.Clear();
+        innerMap.Clear();
+        encodeObjectList.Clear();
+
+        encodeObjectList.AddAscii("FileName", "ProgLogFile")
+            .AddUInt("IncludeDateInLoggerOutput", 1)
+            .AddUInt("NumberOfLogFiles", 20)
+            .AddUInt("MaxLogFileSize", 100)
+            .AddEnum("LoggerSeverity", LoggerLevelEnum.INFO)
+            .AddEnum("LoggerType", LoggerTypeEnum.STDOUT)
+            .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgLogger_1", MapAction.ADD, encodeObjectList);
+
+        // Blank logger config
+        encodeObjectList.Clear();
+        encodeObjectList.MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgLogger_2", MapAction.ADD, encodeObjectList)
+            .MarkForClear().Complete();
+
+        encodeGroupList.AddMap("LoggerList", innerMap)
+            .MarkForClear().Complete();
+
+        outerMap.AddKeyAscii("LoggerGroup", MapAction.ADD, encodeGroupList);
+
+        // Start encoding the Dictionary information
+        encodeGroupList.Clear();
+        innerMap.Clear();
+        encodeObjectList.Clear();
+
+        encodeObjectList.AddAscii("EnumTypeDefFileName", "ProgEnumFile")
+            .AddAscii("EnumTypeDefItemName", "ProgEnumItem")
+            .AddAscii("RdmFieldDictionaryFileName", "ProgFieldFile")
+            .AddAscii("RdmFieldDictionaryItemName", "ProgFieldItem")
+            .AddEnum("DictionaryType", DictionaryTypeEnum.FILE)
+            .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgDictionary_1", MapAction.ADD, encodeObjectList);
+
+        encodeObjectList.Clear();
+        encodeObjectList.MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgDictionary_2", MapAction.ADD, encodeObjectList)
+            .MarkForClear().Complete();
+
+        encodeGroupList.AddMap("DictionaryList", innerMap)
+            .MarkForClear().Complete();
+
+        outerMap.AddKeyAscii("DictionaryGroup", MapAction.ADD, encodeGroupList);
+
+        // Encode a couple of directories.
+        // Directory Group element list
+        encodeGroupList.Clear();
+        // DirectoryList map
+        innerMap.Clear();
+        // Services map
+        serviceMap.Clear();
+        // element list for the filter entries(info, state, etc.)
+        serviceFilterList.Clear();
+        // Filter elements element list
+        serviceElementList.Clear();
+
+        // Additional elements that need to be encoded.
+        qosSeries.Clear();
+        serviceArray.Clear();
+        innerServiceElementList.Clear();
+
+        // Default directory of progDirectory.
+        //encodeGroupList.AddAscii("DefaultDirectory", "progDirectory_1"); DON'T SET DEFAULT DIRECTORY!
+
+        // Start encoding the first directory here, starting with the first service
+        // Encode the InfoFilter
+        serviceElementList.AddUInt("ServiceId", 11)
+                            .AddAscii("Vendor", "progVendor")
+                            .AddUInt("IsSource", 1);
+
+        serviceArray.AddUInt(130)
+                    .AddUInt(5)
+                    .MarkForClear().Complete();
+
+        serviceElementList.AddArray("Capabilities", serviceArray)
+                            .AddUInt("AcceptingConsumerStatus", 1)
+                            .AddAscii("ItemList", "progItem");
+
+        serviceArray.Clear();
+        serviceArray.AddAscii("ProgDictionary_1")
+                    .AddAscii("ProgDictionary_2")
+                    .MarkForClear().Complete();
+        serviceElementList.AddArray("DictionariesProvided", serviceArray);
+
+        serviceArray.Clear();
+        serviceArray.AddAscii("ProgDictionary_1")
+                    .AddAscii("ProgDictionary_2")
+                    .MarkForClear().Complete();
+        serviceElementList.AddArray("DictionariesUsed", serviceArray);
+
+        qosSeries.Clear();
+        innerServiceElementList.Clear();
+        innerServiceElementList.AddAscii("Timeliness", "Timeliness::InexactDelayed")
+                                .AddAscii("Rate", "Rate::JustInTimeConflated")
+                                .MarkForClear().Complete();
+
+        qosSeries.AddEntry(innerServiceElementList);
+
+        innerServiceElementList.Clear();
+        innerServiceElementList.AddUInt("Timeliness", 100)
+                                .AddUInt("Rate", 200)
+                                .MarkForClear().Complete();
+        qosSeries.AddEntry(innerServiceElementList)
+                    .MarkForClear().Complete();
+
+        serviceElementList.AddSeries("QoS", qosSeries);
+
+        serviceElementList.AddUInt("SupportsQoSRange", 1)
+                            .AddUInt("SupportsOutOfBandSnapshots", 1)
+                            .MarkForClear().Complete();
+
+        serviceFilterList.AddElementList("InfoFilter", serviceElementList);
+
+        // Encode the State filter
+        serviceElementList.Clear();
+
+        serviceElementList.AddUInt("ServiceState", 0)
+                            .AddUInt("AcceptingRequests", 1);
+
+        innerServiceElementList.Clear();
+        innerServiceElementList.AddAscii("StreamState", "StreamState::ClosedRedirected")
+                                .AddAscii("DataState", "DataState::Suspect")
+                                .AddAscii("StatusCode", "StatusCode::NotOpen")
+                                .AddAscii("StatusText", "ProgStatusText")
+                                .MarkForClear().Complete();
+
+        serviceElementList.AddElementList("Status", innerServiceElementList)
+                            .MarkForClear().Complete();
+
+        serviceFilterList.AddElementList("StateFilter", serviceElementList);
+
+        // Encode the Load Filter
+        serviceElementList.Clear();
+
+        serviceElementList.AddUInt("OpenLimit", 500)
+                            .AddUInt("OpenWindow", 600)
+                            .AddUInt("LoadFactor", 700)
+                            .MarkForClear().Complete();
+        serviceFilterList.AddElementList("LoadFilter", serviceElementList)
+                            .MarkForClear().Complete();
+
+        serviceMap.AddKeyAscii("ProgService_1", MapAction.ADD, serviceFilterList);
+
+        // Encode an all-default service, except for service Id and capabilities
+        serviceFilterList.Clear();
+
+        serviceElementList.Clear();
+        serviceArray.Clear();
+        serviceElementList.AddUInt("ServiceId", 12)
+                            .AddUInt("IsSource", 1);
+
+        serviceArray.AddAscii("MMT_HISTORY")
+                    .MarkForClear().Complete();
+
+        serviceElementList.AddArray("Capabilities", serviceArray)
+                            .MarkForClear().Complete();
+        serviceFilterList.AddElementList("InfoFilter", serviceElementList)
+                        .MarkForClear().Complete();
+
+        serviceMap.AddKeyAscii("ProgService_2", MapAction.ADD, serviceFilterList)
+                    .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgDirectory_1", MapAction.ADD, serviceMap)
+                .MarkForClear().Complete();
+
+        encodeGroupList.AddMap("DirectoryList", innerMap)
+                        .MarkForClear().Complete();
+
+        outerMap.AddKeyAscii("DirectoryGroup", MapAction.ADD, encodeGroupList);
+
+        outerMap.MarkForClear().Complete();
+
+        niProvConfigImpl.Config(outerMap);
+
+        Assert.Empty(niProvConfigImpl.ConfigErrorLog!.ErrorList);
+
+        testNiProvConfig = niProvConfigImpl.NiProviderConfigMap["ProgNiProvider_1"];
+
+        Assert.Equal("ProgNiProvider_1", testNiProvConfig.Name);
+        Assert.Single(testNiProvConfig.ChannelSet);
+        Assert.Equal("ProgChannel_1", testNiProvConfig.ChannelSet[0]);
+        Assert.Equal("ProgLogger_1", testNiProvConfig.Logger);
+        Assert.Equal("ProgDirectory_1", testNiProvConfig.Directory);
+        Assert.Equal((long)2030, testNiProvConfig.LoginRequestTimeOut);
+        Assert.Equal(2040, testNiProvConfig.DispatchTimeoutApiThread);
+        Assert.Equal((ulong)2050, testNiProvConfig.ItemCountHint);
+        Assert.Equal((int)2060, testNiProvConfig.MaxDispatchCountApiThread);
+        Assert.Equal((int)2070, testNiProvConfig.MaxDispatchCountUserThread);
+        Assert.False(testNiProvConfig.MergeSourceDirectoryStreams);
+        Assert.Equal(2100, testNiProvConfig.ReconnectAttemptLimit);
+        Assert.Equal(2120, testNiProvConfig.ReconnectMaxDelay);
+        Assert.Equal(2110, testNiProvConfig.ReconnectMinDelay);
+        Assert.False(testNiProvConfig.RecoverUserSubmitSourceDirectory);
+        Assert.False(testNiProvConfig.RefreshFirstRequired);
+        Assert.False(testNiProvConfig.RemoveItemsOnDisconnect);
+        Assert.Equal((ulong)2140, testNiProvConfig.RequestTimeout);
+        Assert.Equal((int)2160, testNiProvConfig.ServiceCountHint);
+        // XML tracing block
+        Assert.False(testNiProvConfig.XmlTraceToStdout);
+        Assert.True(testNiProvConfig.XmlTraceToFile);
+        Assert.Equal((ulong)5_000_000, testNiProvConfig.XmlTraceMaxFileSize);
+        Assert.Equal("NotEmaTrace", testNiProvConfig.XmlTraceFileName);
+        Assert.True(testNiProvConfig.XmlTraceToMultipleFiles);
+        Assert.False(testNiProvConfig.XmlTraceWrite);
+        Assert.False(testNiProvConfig.XmlTraceRead);
+        Assert.True(testNiProvConfig.XmlTracePing);
+        
+        
+        Assert.Equal("TestDirectory_1", niProvConfigImpl.DefaultDirectory);
     }
 
     // Tests the addadminmsg functionality.
@@ -5064,7 +5422,7 @@ public class OmmConfigTests
         innerServiceElementList.Clear();
 
         // Default directory of progDirectory.
-        encodeGroupList.AddAscii("DefaultDirectory", "progDirectory_1");
+        encodeGroupList.AddAscii("DefaultDirectory", "ProgDirectory_1");
 
         // Start encoding the first directory here, starting with the first service
         // Encode the InfoFilter
@@ -5699,7 +6057,7 @@ public class OmmConfigTests
         innerServiceElementList.Clear();
 
         // Default directory of progDirectory.
-        encodeGroupList.AddAscii("DefaultDirectory", "progDirectory_1");
+        encodeGroupList.AddAscii("DefaultDirectory", "ProgDirectory_1");
 
         // Start encoding the first directory here, starting with the first service
         // Encode the InfoFilter
@@ -6268,7 +6626,7 @@ public class OmmConfigTests
         innerServiceElementList.Clear();
 
         // Default directory of progDirectory.
-        encodeGroupList.AddAscii("DefaultDirectory", "progDirectory_1");
+        encodeGroupList.AddAscii("DefaultDirectory", "ProgDirectory_1");
 
         // Start encoding the first directory here, starting with the first service
         // Encode the InfoFilter
@@ -6656,6 +7014,365 @@ public class OmmConfigTests
 
         // Verify that the config works here
         iProvConfigImpl.VerifyConfiguration();
+    }
+
+    [Fact]
+    public void IProviderProgrammaticConfig_XmlNotEmpty_OverlayTest()
+    {
+        OmmIProviderConfig iProvConfig;
+        IProviderConfig testIProvConfig;
+
+        // Top level map
+        Map outerMap = new Map();
+        // Middle map for consumers, channels, loggers, dictionaries
+        Map innerMap = new Map();
+        // Outer element list 
+        ElementList encodeGroupList = new ElementList();
+        ElementList encodeObjectList = new ElementList();
+
+        // Service Map
+        Map serviceMap = new Map();
+        ElementList serviceElementList = new ElementList();
+        ElementList serviceFilterList = new ElementList();
+        ElementList innerServiceElementList = new ElementList();
+        Series qosSeries = new Series();
+        OmmArray serviceArray = new OmmArray();
+
+        // Load a blank config so we can be sure that everything added is from the programmtic config
+        // This doesn't use the default behavior(loading EmaConfig.xml) because an EmaConfig.xml file may be present in the directory for other example apps
+        iProvConfig = new OmmIProviderConfig(TEST_CONFIG_FILE_PATH);
+
+        OmmIProviderConfigImpl iProvConfigImpl = iProvConfig.OmmIProvConfigImpl;
+
+        // Loaded the Config, now make sure everything's in it.
+
+        // There should be nothing in there.
+        Assert.NotEmpty(iProvConfigImpl.IProviderConfigMap);
+        Assert.NotEmpty(iProvConfigImpl.ServerConfigMap);
+        Assert.NotEmpty(iProvConfigImpl.LoggerConfigMap);
+        Assert.NotEmpty(iProvConfigImpl.DictionaryConfigMap);
+
+        outerMap.Clear();
+
+        innerMap.Clear();
+
+        encodeGroupList.Clear();
+
+        encodeObjectList.Clear();
+
+        // Encode ProgNiProvider_1
+        //
+        encodeObjectList.AddAscii("Server", "ProgServer_1")
+            .AddAscii("Logger", "ProgLogger_1")
+            .AddAscii("Directory", "ProgDirectory_1")
+            .AddInt("DispatchTimeoutApiThread", 2020)
+            .AddUInt("ItemCountHint", 2030)
+            .AddUInt("MaxDispatchCountApiThread", 2040)
+            .AddUInt("MaxDispatchCountUserThread", 2050)
+            .AddUInt("RefreshFirstRequired", 0)
+            .AddUInt("RequestTimeout", 2060)
+            .AddUInt("ServiceCountHint", 2070)
+            // XML trace params have values differing from defaults
+            .AddUInt("XmlTraceToStdout", 0)
+            .AddUInt("XmlTraceToFile", 1)
+            .AddUInt("XmlTraceMaxFileSize", (ulong)5_000_000)
+            .AddAscii("XmlTraceFileName", "NotEmaTrace")
+            .AddUInt("XmlTraceToMultipleFiles", 1)
+            .AddUInt("XmlTraceWrite", 0)
+            .AddUInt("XmlTraceRead", 0)
+            .AddUInt("XmlTracePing", 1)
+            .AddUInt("AcceptDirMessageWithoutMinFilters", 1)
+            .AddUInt("AcceptMessageSameKeyButDiffStream", 1)
+            .AddUInt("AcceptMessageThatChangesService", 1)
+            .AddUInt("AcceptMessageWithoutAcceptingRequests", 1)
+            .AddUInt("AcceptMessageWithoutBeingLogin", 1)
+            .AddUInt("AcceptMessageWithoutQosInRange", 1)
+            .AddUInt("EnforceAckIDValidation", 1)
+            .AddUInt("EnumTypeFragmentSize", 2080)
+            .AddUInt("FieldDictionaryFragmentSize", 2090)
+            .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgIProvider_1", MapAction.ADD, encodeObjectList);
+
+        encodeObjectList.Clear();
+
+        encodeObjectList.AddAscii("Server", "ProgServer_2")
+            .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgIProvider_2", MapAction.ADD, encodeObjectList);
+
+        innerMap.MarkForClear().Complete();
+
+        encodeGroupList.Clear();
+
+        encodeGroupList.AddAscii("DefaultIProvider", "ProgIProvider_1")
+            .AddMap("IProviderList", innerMap)
+            .MarkForClear().Complete();
+
+        outerMap.AddKeyAscii("IProviderGroup", MapAction.ADD, encodeGroupList);
+
+
+        // Start encoding the channel connection information
+        encodeGroupList.Clear();
+        innerMap.Clear();
+        encodeObjectList.Clear();
+
+        encodeObjectList.AddEnum("ServerType", ConnectionTypeEnum.ENCRYPTED)
+            .AddUInt("ConnectionMinPingTimeout", 3010000)
+            .AddUInt("ConnectionPingTimeout", 3020000)
+            .AddUInt("CompressionThreshold", 3030)
+            .AddEnum("CompressionType", CompressionTypeEnum.ZLIB)
+            .AddUInt("DirectWrite", 1)
+            .AddUInt("GuaranteedOutputBuffers", 3040)
+            .AddUInt("HighWaterMark", 3050)
+            .AddUInt("InitializationTimeout", 3060)
+            .AddAscii("InterfaceName", "ProgInterface_1")
+            .AddUInt("MaxFragmentSize", 3070)
+            .AddUInt("NumInputBuffers", 3080)
+            .AddAscii("Port", "ProgPort_1")
+            .AddUInt("SysRecvBufSize", 3090)
+            .AddUInt("SysSendBufSize", 3100)
+            .AddUInt("TcpNodelay", 1)
+            .AddAscii("ServerCert", "ProgCert_1")
+            .AddAscii("ServerPrivateKey", "ProgKey_1")
+            .AddUInt("SecurityProtocol", 6)
+            .AddAscii("CipherSuite", "TLS_RSA_WITH_NULL_MD5, TLS_RSA_WITH_NULL_SHA, 3, 5")
+            .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgServer_1", MapAction.ADD, encodeObjectList);
+
+
+        // Second channel is all defaults, so add an empty Element List
+        encodeObjectList.Clear();
+        encodeObjectList.MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgServer_2", MapAction.ADD, encodeObjectList)
+            .MarkForClear().Complete();
+
+        encodeGroupList.AddMap("ServerList", innerMap)
+            .MarkForClear().Complete();
+
+        outerMap.AddKeyAscii("ServerGroup", MapAction.ADD, encodeGroupList);
+
+        // Start encoding the Logger information
+        encodeGroupList.Clear();
+        innerMap.Clear();
+        encodeObjectList.Clear();
+
+        encodeObjectList.AddAscii("FileName", "ProgLogFile")
+            .AddUInt("IncludeDateInLoggerOutput", 1)
+            .AddUInt("NumberOfLogFiles", 20)
+            .AddUInt("MaxLogFileSize", 100)
+            .AddEnum("LoggerSeverity", LoggerLevelEnum.INFO)
+            .AddEnum("LoggerType", LoggerTypeEnum.STDOUT)
+            .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgLogger_1", MapAction.ADD, encodeObjectList);
+
+        // Blank logger config
+        encodeObjectList.Clear();
+        encodeObjectList.MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgLogger_2", MapAction.ADD, encodeObjectList)
+            .MarkForClear().Complete();
+
+        encodeGroupList.AddMap("LoggerList", innerMap)
+            .MarkForClear().Complete();
+
+        outerMap.AddKeyAscii("LoggerGroup", MapAction.ADD, encodeGroupList);
+
+        // Start encoding the Dictionary information
+        encodeGroupList.Clear();
+        innerMap.Clear();
+        encodeObjectList.Clear();
+
+        encodeObjectList.AddAscii("EnumTypeDefFileName", "ProgEnumFile")
+            .AddAscii("EnumTypeDefItemName", "ProgEnumItem")
+            .AddAscii("RdmFieldDictionaryFileName", "ProgFieldFile")
+            .AddAscii("RdmFieldDictionaryItemName", "ProgFieldItem")
+            .AddEnum("DictionaryType", DictionaryTypeEnum.FILE)
+            .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgDictionary_1", MapAction.ADD, encodeObjectList);
+
+        encodeObjectList.Clear();
+        encodeObjectList.MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgDictionary_2", MapAction.ADD, encodeObjectList)
+            .MarkForClear().Complete();
+
+        encodeGroupList.AddMap("DictionaryList", innerMap)
+            .MarkForClear().Complete();
+
+        outerMap.AddKeyAscii("DictionaryGroup", MapAction.ADD, encodeGroupList);
+
+        // Encode a couple of directories.
+        // Directory Group element list
+        encodeGroupList.Clear();
+        // DirectoryList map
+        innerMap.Clear();
+        // Services map
+        serviceMap.Clear();
+        // element list for the filter entries(info, state, etc.)
+        serviceFilterList.Clear();
+        // Filter elements element list
+        serviceElementList.Clear();
+
+        // Additional elements that need to be encoded.
+        qosSeries.Clear();
+        serviceArray.Clear();
+        innerServiceElementList.Clear();
+
+        // Default directory of progDirectory.
+        //encodeGroupList.AddAscii("DefaultDirectory", "progDirectory_1");
+
+        // Start encoding the first directory here, starting with the first service
+        // Encode the InfoFilter
+        serviceElementList.AddUInt("ServiceId", 11)
+                            .AddAscii("Vendor", "progVendor")
+                            .AddUInt("IsSource", 1);
+
+        serviceArray.AddUInt(130)
+                    .AddUInt(5)
+                    .MarkForClear().Complete();
+
+        serviceElementList.AddArray("Capabilities", serviceArray)
+                            .AddUInt("AcceptingConsumerStatus", 1)
+                            .AddAscii("ItemList", "progItem");
+
+        serviceArray.Clear();
+        serviceArray.AddAscii("ProgDictionary_1")
+                    .AddAscii("ProgDictionary_2")
+                    .MarkForClear().Complete();
+        serviceElementList.AddArray("DictionariesProvided", serviceArray);
+
+        serviceArray.Clear();
+        serviceArray.AddAscii("ProgDictionary_1")
+                    .AddAscii("ProgDictionary_2")
+                    .MarkForClear().Complete();
+        serviceElementList.AddArray("DictionariesUsed", serviceArray);
+
+        qosSeries.Clear();
+        innerServiceElementList.Clear();
+        innerServiceElementList.AddAscii("Timeliness", "Timeliness::InexactDelayed")
+                                .AddAscii("Rate", "Rate::JustInTimeConflated")
+                                .MarkForClear().Complete();
+
+        qosSeries.AddEntry(innerServiceElementList);
+
+        innerServiceElementList.Clear();
+        innerServiceElementList.AddUInt("Timeliness", 100)
+                                .AddUInt("Rate", 200)
+                                .MarkForClear().Complete();
+        qosSeries.AddEntry(innerServiceElementList)
+                    .MarkForClear().Complete();
+
+        serviceElementList.AddSeries("QoS", qosSeries);
+
+        serviceElementList.AddUInt("SupportsQoSRange", 1)
+                            .AddUInt("SupportsOutOfBandSnapshots", 1)
+                            .MarkForClear().Complete();
+
+        serviceFilterList.AddElementList("InfoFilter", serviceElementList);
+
+        // Encode the State filter
+        serviceElementList.Clear();
+
+        serviceElementList.AddUInt("ServiceState", 0)
+                            .AddUInt("AcceptingRequests", 1);
+
+        innerServiceElementList.Clear();
+        innerServiceElementList.AddAscii("StreamState", "StreamState::ClosedRedirected")
+                                .AddAscii("DataState", "DataState::Suspect")
+                                .AddAscii("StatusCode", "StatusCode::NotOpen")
+                                .AddAscii("StatusText", "ProgStatusText")
+                                .MarkForClear().Complete();
+
+        serviceElementList.AddElementList("Status", innerServiceElementList)
+                            .MarkForClear().Complete();
+
+        serviceFilterList.AddElementList("StateFilter", serviceElementList);
+
+        // Encode the Load Filter
+        serviceElementList.Clear();
+
+        serviceElementList.AddUInt("OpenLimit", 500)
+                            .AddUInt("OpenWindow", 600)
+                            .AddUInt("LoadFactor", 700)
+                            .MarkForClear().Complete();
+        serviceFilterList.AddElementList("LoadFilter", serviceElementList)
+                            .MarkForClear().Complete();
+
+        serviceMap.AddKeyAscii("ProgService_1", MapAction.ADD, serviceFilterList);
+
+        // Encode an all-default service, except for service Id and capabilities
+        serviceFilterList.Clear();
+
+        serviceElementList.Clear();
+        serviceArray.Clear();
+        serviceElementList.AddUInt("ServiceId", 12)
+                            .AddUInt("IsSource", 1);
+
+        serviceArray.AddAscii("MMT_HISTORY")
+                    .MarkForClear().Complete();
+
+        serviceElementList.AddArray("Capabilities", serviceArray)
+                            .MarkForClear().Complete();
+        serviceFilterList.AddElementList("InfoFilter", serviceElementList)
+                        .MarkForClear().Complete();
+
+        serviceMap.AddKeyAscii("ProgService_2", MapAction.ADD, serviceFilterList)
+                    .MarkForClear().Complete();
+
+        innerMap.AddKeyAscii("ProgDirectory_1", MapAction.ADD, serviceMap)
+                .MarkForClear().Complete();
+
+        encodeGroupList.AddMap("DirectoryList", innerMap)
+                        .MarkForClear().Complete();
+
+        outerMap.AddKeyAscii("DirectoryGroup", MapAction.ADD, encodeGroupList);
+
+        outerMap.MarkForClear().Complete();
+
+        // Apply the config and verify the contents
+        iProvConfigImpl.Config(outerMap);
+
+        Assert.Equal(4, iProvConfigImpl.IProviderConfigMap.Count);
+        Assert.Empty(iProvConfigImpl.ConfigErrorLog!.ErrorList);
+
+        testIProvConfig = iProvConfigImpl.IProviderConfigMap["ProgIProvider_1"];
+
+        Assert.Equal("ProgIProvider_1", testIProvConfig.Name);
+        Assert.Equal("ProgServer_1", testIProvConfig.Server);
+        Assert.Equal("ProgLogger_1", testIProvConfig.Logger);
+        Assert.Equal("ProgDirectory_1", testIProvConfig.Directory);
+        Assert.Equal((long)2020, testIProvConfig.DispatchTimeoutApiThread);
+        Assert.Equal((ulong)2030, testIProvConfig.ItemCountHint);
+        Assert.Equal((int)2040, testIProvConfig.MaxDispatchCountApiThread);
+        Assert.Equal((int)2050, testIProvConfig.MaxDispatchCountUserThread);
+        Assert.False(testIProvConfig.RefreshFirstRequired);
+        Assert.Equal((ulong)2060, testIProvConfig.RequestTimeout);
+        Assert.Equal((int)2070, testIProvConfig.ServiceCountHint);
+        // XML tracing block
+        Assert.False(testIProvConfig.XmlTraceToStdout);
+        Assert.True(testIProvConfig.XmlTraceToFile);
+        Assert.Equal((ulong)5_000_000, testIProvConfig.XmlTraceMaxFileSize);
+        Assert.Equal("NotEmaTrace", testIProvConfig.XmlTraceFileName);
+        Assert.True(testIProvConfig.XmlTraceToMultipleFiles);
+        Assert.False(testIProvConfig.XmlTraceWrite);
+        Assert.False(testIProvConfig.XmlTraceRead);
+        Assert.True(testIProvConfig.XmlTracePing);
+        Assert.True(testIProvConfig.AcceptDirMessageWithoutMinFilters);
+        Assert.True(testIProvConfig.AcceptMessageSameKeyButDiffStream);
+        Assert.True(testIProvConfig.AcceptMessageThatChangesService);
+        Assert.True(testIProvConfig.AcceptMessageWithoutAcceptingRequests);
+        Assert.True(testIProvConfig.AcceptMessageWithoutBeingLogin);
+        Assert.True(testIProvConfig.AcceptMessageWithoutQosInRange);
+        Assert.True(testIProvConfig.EnforceAckIDValidation);
+        Assert.Equal((int)2080, testIProvConfig.EnumTypeFragmentSize);
+        Assert.Equal((int)2090, testIProvConfig.FieldDictionaryFragmentSize);
+
+        Assert.NotEmpty(iProvConfigImpl.DefaultDirectory);
     }
 
     // Tests the addadminmsg functionality.

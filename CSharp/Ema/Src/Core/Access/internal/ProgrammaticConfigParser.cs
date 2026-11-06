@@ -106,7 +106,7 @@ namespace LSEG.Ema.Access
                     case "DirectoryGroup":
                         string defaultDirectoryName;
                         ParseDirectoryGroup((ElementList)entry.Load, out defaultDirectoryName, providerConfig.DirectoryConfigMap, true, providerConfig.ConfigErrorLog);
-                        if (string.IsNullOrEmpty(defaultDirectoryName))
+                        if (!string.IsNullOrEmpty(defaultDirectoryName))
                         {
                             providerConfig.DefaultDirectory = defaultDirectoryName;
                         }
@@ -159,7 +159,7 @@ namespace LSEG.Ema.Access
                     case "DirectoryGroup":
                         string defaultDirectoryName;
                         ParseDirectoryGroup((ElementList)entry.Load, out defaultDirectoryName, providerConfig.DirectoryConfigMap, false, providerConfig.ConfigErrorLog);
-                        if (string.IsNullOrEmpty(defaultDirectoryName))
+                        if (!string.IsNullOrEmpty(defaultDirectoryName))
                         {
                             providerConfig.DefaultDirectory = defaultDirectoryName;
                         }
