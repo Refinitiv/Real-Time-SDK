@@ -147,14 +147,14 @@ eclipse.classpath.file.whenMerged {
 }
 
 dependencies {
-    api group: 'org.json', name: 'json', version: '20260719'
+    api group: 'org.json', name: 'json', version: '20260814'
     api group: 'org.quartz-scheduler', name: 'quartz', version: '2.5.2'
-    implementation('org.apache.httpcomponents.client5:httpclient5:5.6.4') {
+    implementation('org.apache.httpcomponents.client5:httpclient5:5.6.5') {
         exclude group: 'org.slf4j', module: 'slf4j-api'
     }
-    api group: 'org.slf4j', name: 'slf4j-jdk14', version: '2.0.18'
-    api group: 'org.slf4j', name: 'slf4j-api', version: '2.0.18'
-	api group: 'org.bitbucket.b_c', name: 'jose4j', version: '0.9.6'
+    api group: 'org.slf4j', name: 'slf4j-jdk14', version: '2.0.20'
+    api group: 'org.slf4j', name: 'slf4j-api', version: '2.0.20'
+	api group: 'org.bitbucket.b_c', name: 'jose4j', version: '0.9.7'
 	
 	// Since eclipse does not distinguish between the testCompile and compile 
 	// we need to have this check for publishing to maven central to list the mockito
@@ -162,13 +162,13 @@ dependencies {
 	// needs to be executed with the -Pmavencentral
 	if (project.hasProperty("mavencentral"))
 	{
-        testImplementation('org.mockito:mockito-core:5.23.0'){
+        testImplementation('org.mockito:mockito-core:5.24.0'){
             exclude group: 'org.hamcrest'
         }
 	}
 	else
 	{
-        implementation('org.mockito:mockito-core:5.23.0'){
+        implementation('org.mockito:mockito-core:5.24.0'){
             exclude group: 'org.hamcrest'
         }
 	}
