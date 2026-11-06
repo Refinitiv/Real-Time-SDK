@@ -528,7 +528,7 @@ class BufferImpl implements Buffer
                 hashCode = _data.get(_position) + 31;
             }
         }
-        else if (_data != null)
+        else if (_data != null && _length != 0)
         {
             hashCode = _data.get(_position) + 31;
             int multiplier = 1;
