@@ -38,7 +38,9 @@ extern "C" {
  */
 RTR_C_ALWAYS_INLINE RsslBool rsslBufferIsEqual(const RsslBuffer *pBuf1, const RsslBuffer *pBuf2)
 {
-	return (pBuf1->length == pBuf2->length && !memcmp(pBuf1->data, pBuf2->data, pBuf1->length)) ? RSSL_TRUE : RSSL_FALSE;
+	/* Avoid memcmp with a null data pointer (UB even with length 0) when both buffers are empty. */
+	return (pBuf1->length == pBuf2->length &&
+		(pBuf1->length == 0 || !memcmp(pBuf1->data, pBuf2->data, pBuf1->length))) ? RSSL_TRUE : RSSL_FALSE;
 }
 
 /**

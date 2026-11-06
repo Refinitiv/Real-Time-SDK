@@ -8,6 +8,8 @@
 
 #include "watchlistTestFramework.h"
 #include "gtest/gtest.h"
+#include "rtr/rsslReactorImpl.h"
+#include "rtr/rsslWatchlistImpl.h"
 
 #ifndef INSTANTIATE_TEST_SUITE_P
 #define INSTANTIATE_TEST_SUITE_P INSTANTIATE_TEST_CASE_P
@@ -6045,4 +6047,133 @@ void warmStandbyTest_FailOverFromOneWSBGroup_ToAnotherWSBGroup_CloseStandbyThenA
 	ASSERT_FALSE(pEvent = wtfGetEvent());
 
 	wtfFinishTest();
+}
+
+/* Exercises the secondary-directory branch of wlServiceCacheInitCallback directly.
+ * Each test changes one service-info attribute and expects a standby-removal event
+ * identifying the channel and carrying the directory-mismatch error. */
+class WarmStandbyDirectoryMismatchTest : public ::testing::Test
+{
+protected:
+	RsslReactor *pReactor = NULL;
+	WlServiceCache *pCache = NULL;
+	RsslErrorInfo errorInfo;
+	RsslWatchlistImpl watchlist = {};
+	RsslReactorChannelImpl channel = {};
+	RsslReactorWarmStandByHandlerImpl handler = {};
+	RsslReactorWarmStandbyGroupImpl group = {};
+	RsslReactorWarmStandbyServiceImpl primaryService = {};
+	RDMCachedService standbyService = {};
+	WlServiceCacheUpdateEvent updateEvent = {};
+	RsslUInt primaryCapabilities[2] = { RSSL_DMT_MARKET_PRICE, RSSL_DMT_MARKET_BY_ORDER };
+	RsslUInt standbyCapabilities[2] = { RSSL_DMT_MARKET_PRICE, RSSL_DMT_MARKET_BY_ORDER };
+	RsslBuffer primaryDictionaries[2] = { { 6, const_cast<char*>("RWFFld") }, { 7, const_cast<char*>("RWFEnum") } };
+	RsslBuffer standbyDictionaries[2] = { { 6, const_cast<char*>("RWFFld") }, { 7, const_cast<char*>("RWFEnux") } };
+
+	void SetUp() override
+	{
+		RsslCreateReactorOptions reactorOptions;
+		rsslClearCreateReactorOptions(&reactorOptions);
+		ASSERT_TRUE(pReactor = rsslCreateReactor(&reactorOptions, &errorInfo));
+		channel.pParentReactor = (RsslReactorImpl*)pReactor;
+		channel.pWarmStandByHandlerImpl = &handler;
+		watchlist.base.watchlist.pUserSpec = &channel;
+		handler.warmStandbyGroupList = &group;
+		handler.warmStandByHandlerState = RSSL_RWSB_STATE_RECEIVED_PRIMARY_DIRECTORY_RESP;
+		rsslClearReactorWarmStandByGroupImpl(&group);
+		rsslClearReactorWarmStandbyServiceImpl(&primaryService);
+		primaryService.serviceID = 1;
+		primaryService.rdmServiceInfo.serviceName.length = 7;
+		primaryService.rdmServiceInfo.serviceName.data = const_cast<char*>("SERVICE");
+		primaryService.rdmServiceInfo.capabilitiesCount = 2;
+		primaryService.rdmServiceInfo.capabilitiesList = primaryCapabilities;
+		rsslQueueAddLinkToBack(&group._serviceList, &primaryService.queueLink);
+		rsslClearRDMService(&standbyService.rdm);
+		standbyService.rdm.serviceId = 1;
+		standbyService.rdm.info = primaryService.rdmServiceInfo;
+		standbyService.rdm.info.capabilitiesList = standbyCapabilities;
+		WlServiceCacheCreateOptions cacheOptions;
+		wlServiceCacheClearCreateOptions(&cacheOptions);
+		cacheOptions.pUserSpec = &watchlist;
+		ASSERT_TRUE(pCache = wlServiceCacheCreate(&cacheOptions, &errorInfo));
+		rsslHashTableInsertLink(&pCache->_servicesById, &standbyService._idLink,
+			&standbyService.rdm.serviceId, NULL);
+		rsslInitQueue(&updateEvent.updatedServiceList);
+	}
+
+	void TearDown() override
+	{
+		if (pCache)
+		{
+			rsslHashTableRemoveLink(&pCache->_servicesById, &standbyService._idLink);
+			wlServiceCacheDestroy(pCache);
+		}
+		if (pReactor)
+			rsslDestroyReactor(pReactor, &errorInfo);
+	}
+
+	void expectStandbyRejected()
+	{
+		ASSERT_EQ(RSSL_RET_SUCCESS, wlServiceCacheInitCallback(pCache, &updateEvent, &errorInfo));
+		RsslReactorImpl *pImpl = (RsslReactorImpl*)pReactor;
+		RsslRet ret;
+		RsslReactorEventImpl *pEvent = rsslReactorEventQueueGet(&pImpl->reactorEventQueue, 0, &ret);
+		ASSERT_TRUE(pEvent != NULL);
+		RsslReactorWarmStandbyEvent *pWarmStandbyEvent = (RsslReactorWarmStandbyEvent*)pEvent;
+		EXPECT_EQ(RSSL_RCIMPL_WSBET_REMOVE_SERVER_FROM_WSB_GROUP, pWarmStandbyEvent->reactorWarmStandByEventType);
+		EXPECT_EQ((RsslReactorChannel*)&channel, pWarmStandbyEvent->pReactorChannel);
+		if (pWarmStandbyEvent->pReactorErrorInfoImpl)
+		{
+			EXPECT_STREQ("The source directory response from standby server does not match with the primary server.",
+				pWarmStandbyEvent->pReactorErrorInfoImpl->rsslErrorInfo.rsslError.text);
+			rsslReactorReturnErrorInfoToPool(pWarmStandbyEvent->pReactorErrorInfoImpl, &pImpl->reactorWorker);
+			pWarmStandbyEvent->pReactorErrorInfoImpl = NULL;
+		}
+		else
+			ADD_FAILURE() << "Missing directory mismatch error information";
+	}
+};
+
+/* Equal counts and name lengths must not hide different contents in the second
+ * provided dictionary: RWFEnum versus RWFEnux. */
+TEST_F(WarmStandbyDirectoryMismatchTest, DictionariesProvidedContents)
+{
+	primaryService.rdmServiceInfo.flags |= RDM_SVC_IFF_HAS_DICTS_PROVIDED;
+	standbyService.rdm.info.flags |= RDM_SVC_IFF_HAS_DICTS_PROVIDED;
+	primaryService.rdmServiceInfo.dictionariesProvidedCount = standbyService.rdm.info.dictionariesProvidedCount = 2;
+	primaryService.rdmServiceInfo.dictionariesProvidedList = primaryDictionaries;
+	standbyService.rdm.info.dictionariesProvidedList = standbyDictionaries;
+	expectStandbyRejected();
+}
+
+/* Applies the same second-name mismatch to dictionaries used by the service,
+ * ensuring dictionary buffer contents are compared rather than their addresses. */
+TEST_F(WarmStandbyDirectoryMismatchTest, DictionariesUsedContents)
+{
+	primaryService.rdmServiceInfo.flags |= RDM_SVC_IFF_HAS_DICTS_USED;
+	standbyService.rdm.info.flags |= RDM_SVC_IFF_HAS_DICTS_USED;
+	primaryService.rdmServiceInfo.dictionariesUsedCount = standbyService.rdm.info.dictionariesUsedCount = 2;
+	primaryService.rdmServiceInfo.dictionariesUsedList = primaryDictionaries;
+	standbyService.rdm.info.dictionariesUsedList = standbyDictionaries;
+	expectStandbyRejected();
+}
+
+/* Changes only the second capability with equal counts. Comparing count bytes
+ * instead of count * sizeof(RsslUInt) would miss this mismatch. */
+TEST_F(WarmStandbyDirectoryMismatchTest, CapabilitiesContents)
+{
+	standbyCapabilities[1] = RSSL_DMT_MARKET_BY_PRICE;
+	expectStandbyRejected();
+}
+
+/* Equal-length itemList values differ only in their final byte (ITEM1/ITEM2),
+ * so matching lengths alone must not allow the standby directory. */
+TEST_F(WarmStandbyDirectoryMismatchTest, ItemListContents)
+{
+	primaryService.rdmServiceInfo.flags |= RDM_SVC_IFF_HAS_ITEM_LIST;
+	standbyService.rdm.info.flags |= RDM_SVC_IFF_HAS_ITEM_LIST;
+	primaryService.rdmServiceInfo.itemList.length = standbyService.rdm.info.itemList.length = 5;
+	primaryService.rdmServiceInfo.itemList.data = const_cast<char*>("ITEM1");
+	standbyService.rdm.info.itemList.data = const_cast<char*>("ITEM2");
+	expectStandbyRejected();
 }

@@ -259,6 +259,8 @@ void TestReactor::connect(ConsumerProviderSessionOptions* pOpts, TestReactorComp
 	RsslReactorConnectOptions connectOpts;
 	RsslReactorConnectInfo connectInfo;
 	RsslRet ret;
+	char address[] = "localhost";
+	char portStr[32];
 
 	rsslClearReactorConnectOptions(&connectOpts);
 	rsslClearReactorConnectInfo(&connectInfo);
@@ -276,8 +278,6 @@ void TestReactor::connect(ConsumerProviderSessionOptions* pOpts, TestReactorComp
 
 	if (pOpts->connectionType() != RSSL_CONN_TYPE_RELIABLE_MCAST)
 	{
-		char address[] = "localhost";
-		char portStr[32];
 		snprintf(portStr, 32, "%d", (int)port);
 		connectInfo.rsslConnectOptions.connectionInfo.unified.address = address;
 		connectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = portStr;

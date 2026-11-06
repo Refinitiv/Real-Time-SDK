@@ -24,6 +24,14 @@ RSSL_API RsslRet rsslDecodeSeries(RsslDecodeIterator *oIter,
 	_levelInfo = &oIter->_levelInfo[++oIter->_decodingLevel]; if (oIter->_decodingLevel >= RSSL_ITER_MAX_LEVELS) return RSSL_RET_ITERATOR_OVERRUN;
 	_rsslSetupDecodeIterator(_levelInfo, RSSL_DT_SERIES, oSeries); 
 
+	// Reset output fields so a caller reusing oSeries across decodes (e.g. pooled decoder)
+	// doesn't retain a stale summary-data pointer if this decode returns early.
+	oSeries->flags = 0;
+	oSeries->encSetDefs.data = 0;
+	oSeries->encSetDefs.length = 0;
+	oSeries->encSummaryData.data = 0;
+	oSeries->encSummaryData.length = 0;
+
 	_endBufPtr = _levelInfo->_endBufPtr;
 	position = oIter->_curBufPtr;
 
@@ -32,7 +40,7 @@ RSSL_API RsslRet rsslDecodeSeries(RsslDecodeIterator *oIter,
 		_endOfList(oIter);
 		return RSSL_RET_NO_DATA;
 	}
-	else if (_endBufPtr - position < 4)
+	if (_endBufPtr - position < 4)
 		return RSSL_RET_INCOMPLETE_DATA;
 
 	_levelInfo->_endBufPtr = _endBufPtr;

@@ -854,8 +854,12 @@ RSSL_API RsslRet rsslEncodeBuffer(RsslEncodeIterator *pIter, const RsslBuffer *p
 
 	if (_rsslIteratorOverrun(pIter,pBuffer->length))
 		return(RSSL_RET_BUFFER_TOO_SMALL);
-	MemCopyByInt(pIter->_curBufPtr, pBuffer->data, pBuffer->length);
-	pIter->_curBufPtr += pBuffer->length;
+	// pBuffer->data may be NULL when length is 0; avoid passing NULL to MemCopyByInt
+	if (pBuffer->length > 0)
+	{
+		MemCopyByInt(pIter->_curBufPtr, pBuffer->data, pBuffer->length);
+		pIter->_curBufPtr += pBuffer->length;
+	}
 	return RSSL_RET_SUCCESS;
 }
 
@@ -1540,8 +1544,12 @@ RsslRet RTR_FASTCALL _rsslEncodeBuffer(RsslEncodeIterator *pIter, const void *pD
 	RsslBuffer *pBuffer = (RsslBuffer*)pData;
 	if (_rsslIteratorOverrun(pIter,pBuffer->length))
 		return(RSSL_RET_BUFFER_TOO_SMALL);
-	MemCopyByInt(pIter->_curBufPtr, pBuffer->data, pBuffer->length);
-	pIter->_curBufPtr += pBuffer->length;
+	// pBuffer->data may be NULL when length is 0; avoid passing NULL to MemCopyByInt
+	if (pBuffer->length > 0)
+	{
+		MemCopyByInt(pIter->_curBufPtr, pBuffer->data, pBuffer->length);
+		pIter->_curBufPtr += pBuffer->length;
+	}
 	return RSSL_RET_SUCCESS;
 }
 

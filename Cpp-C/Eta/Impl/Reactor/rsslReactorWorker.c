@@ -20,6 +20,8 @@
 #include <unistd.h>
 #endif
 
+static RsslRet _UnregisterTokenSessionList(RsslReactorChannelImpl *pReactorChannel, RsslReactorImpl *pReactorImpl);
+
 /* Default notification timeout in milliseconds if the worker thread is not waiting on a new ping, reconnection, or connection timeout event. */
 static const int defaultSelectTimeoutMs = 5000;
 
@@ -262,6 +264,18 @@ RsslRet _reactorWorkerStart(RsslReactorImpl *pReactorImpl, RsslCreateReactorOpti
 /* Free reactor channel. */
 RTR_C_INLINE void _rsslFreeReactorChannel(RsslReactorChannelImpl* pReactorChannel)
 {
+	RsslErrorInfo errorInfo;
+
+	/* Reactor destruction can bypass normal channel close, so release its token-session and tunnel-manager resources here. */
+	if (pReactorChannel->pTokenSessionList != NULL || pReactorChannel->pCurrentTokenSession != NULL)
+		_UnregisterTokenSessionList(pReactorChannel, pReactorChannel->pParentReactor);
+	if (pReactorChannel->pTunnelManager != NULL)
+	{
+		memset(&errorInfo, 0, sizeof(errorInfo));
+		tunnelManagerClose(pReactorChannel->pTunnelManager, &errorInfo);
+		pReactorChannel->pTunnelManager = NULL;
+	}
+
 	_reactorWorkerFreeChannelRDMMsgs(pReactorChannel);
 	_rsslChannelFreeConnectionList(pReactorChannel);
 	_rsslCleanUpPackedBufferHashTable(pReactorChannel);
@@ -555,7 +569,7 @@ RsslRet _UnregisterTokenSession(RsslReactorTokenChannelInfo* pChannelInfo, RsslR
 	return RSSL_RET_SUCCESS;
 }
 
-RsslRet _UnregisterTokenSessionList(RsslReactorChannelImpl *pReactorChannel, RsslReactorImpl *pReactorImpl )
+static RsslRet _UnregisterTokenSessionList(RsslReactorChannelImpl *pReactorChannel, RsslReactorImpl *pReactorImpl )
 {
 	RsslRet ret;
 	int i;
@@ -988,6 +1002,13 @@ RsslRet _reactorWorkerProcessReconnect(RsslReactorChannelImpl* pReactorChannel, 
 		}
 		else
 		{
+			if (pReactorChannel->deepCopyRole == RSSL_TRUE
+				&& pReactorChannel->channelRole.ommConsumerRole.pLoginRequest != NULL
+				&& _reactorLoginRequestIsShared(&pReactorChannel->channelRole.ommConsumerRole) == RSSL_FALSE)
+			{
+				free(pReactorChannel->channelRole.ommConsumerRole.pLoginRequest);
+			}
+
 			/* Get the next login request message */
 			pReactorChannel->channelRole.ommConsumerRole.pLoginRequest = pReactorChannel->channelRole.ommConsumerRole.pLoginRequestList[pReactorConnectInfoImpl->base.loginReqIndex]->loginRequestMsg;
 		}
@@ -3061,8 +3082,17 @@ RSSL_THREAD_DECLARE(runReactorWorker, pArg)
 
 											if (pReactorChannelImpl->pCurrentTokenSession)
 											{
+												/* If the channel never became active, subtract it from the number of waiting channels. */
+												if (pReactorChannelImpl->pCurrentTokenSession->hasBeenActivated == RSSL_FALSE)
+													RTR_ATOMIC_DECREMENT(pTokenSessionImpl->numberOfWaitingChannels);
+
 												if (pReactorChannelImpl->pCurrentTokenSession->tokenSessionLink.next != NULL && pReactorChannelImpl->pCurrentTokenSession->tokenSessionLink.prev != NULL)
 													rsslQueueRemoveLink(&pTokenSessionImpl->reactorChannelList, &pReactorChannelImpl->pCurrentTokenSession->tokenSessionLink);
+
+												/* A single-credential record is separately allocated; list entries are owned by pTokenSessionList. */
+												if (pReactorChannelImpl->pTokenSessionList == NULL)
+													free(pReactorChannelImpl->pCurrentTokenSession);
+
 												pReactorChannelImpl->pCurrentTokenSession = NULL;
 											}
 
@@ -4330,16 +4360,38 @@ static void _reactorWorkerFreeChannelRDMMsgs(RsslReactorChannelImpl *pReactorCha
 			{
 				if (pConsRole->pLoginRequestList != NULL)
 				{
-					for (i = 0; i < pConsRole->loginRequestMsgCredentialCount; i++)
+					RsslReactorOMMConsumerRole* pHandlerConsRole = NULL;
+
+					if (pReactorChannel->pWarmStandByHandlerImpl != NULL)
+						pHandlerConsRole = (RsslReactorOMMConsumerRole*)&pReactorChannel->pWarmStandByHandlerImpl->mainReactorChannelImpl.channelRole;
+
+					/* A standby channel may own a copied login request while borrowing the handler's credential list. */
+					if (pHandlerConsRole != NULL && pConsRole->pLoginRequestList == pHandlerConsRole->pLoginRequestList)
 					{
-						if (pConsRole->pLoginRequestList[i]->loginRequestMsg)
+						/* Reconnection may have replaced the private request with a shared list entry. */
+						if (pConsRole->pLoginRequest != NULL && _reactorLoginRequestIsShared(pConsRole) == RSSL_FALSE)
 						{
-							free(pConsRole->pLoginRequestList[i]->loginRequestMsg);
-							pConsRole->pLoginRequestList[i]->loginRequestMsg = NULL;
+							free(pConsRole->pLoginRequest);
 						}
 					}
+					else
+					{
+						for (i = 0; i < pConsRole->loginRequestMsgCredentialCount; i++)
+						{
+							if (pConsRole->pLoginRequestList[i]->loginRequestMsg)
+							{
+								free(pConsRole->pLoginRequestList[i]->loginRequestMsg);
+								pConsRole->pLoginRequestList[i]->loginRequestMsg = NULL;
+							}
+						}
 
-					free(pConsRole->pLoginRequestList);
+						/* pLoginRequestList[0] is the base of the single contiguous struct array allocated in _reactorChannelCopyRole (via tmpLoginRequestArray) */
+						if (pConsRole->loginRequestMsgCredentialCount > 0)
+							free(pConsRole->pLoginRequestList[0]);
+
+						free(pConsRole->pLoginRequestList);
+					}
+
 					pConsRole->pLoginRequestList = NULL;
 					/* This has already been free'd in the above */
 					pConsRole->pLoginRequest = NULL;

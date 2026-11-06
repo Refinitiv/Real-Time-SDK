@@ -137,7 +137,8 @@ RTR_C_INLINE char * _rsslEncodeBuffer8(char *position, const RsslBuffer * buffer
 {
 	RsslUInt8 tlen = (RsslUInt8)buffer->length;
 	position += rwfPut8(position, tlen);
-	MemCopyByInt(position, buffer->data, tlen);
+	if (tlen > 0)
+		MemCopyByInt(position, buffer->data, tlen);
 	position += tlen;
 	return position;
 }
@@ -158,7 +159,8 @@ RTR_C_INLINE char * _rsslEncodeBuffer16(char *position, const RsslBuffer * buffe
 {
 	RsslUInt16 tlen = (RsslUInt16)buffer->length;
 	position += rwfPutOptByteU16( position, tlen );
-	MemCopyByInt( position, buffer->data, tlen );
+	if (tlen > 0)
+		MemCopyByInt(position, buffer->data, tlen);
 	position += tlen;
 	return position;
 }
@@ -245,7 +247,8 @@ RTR_C_INLINE char * _rsslEncodeCopyData(
 						char				*position,
 						const RsslBuffer	*pBuf )
 {
-	MemCopyByInt( position, pBuf->data, pBuf->length );
+	if (pBuf->length > 0)
+		MemCopyByInt(position, pBuf->data, pBuf->length);
 	position += pBuf->length;
 
 	return position;

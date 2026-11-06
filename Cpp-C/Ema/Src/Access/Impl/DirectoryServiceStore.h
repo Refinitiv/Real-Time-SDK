@@ -2,7 +2,7 @@
  *|            This source code is provided under the Apache 2.0 license
  *|  and is provided AS IS with no warranty or guarantee of fit for purpose.
  *|                See the project's LICENSE.md for details.
- *|           Copyright (C) 2016-2020,2023-2025 LSEG. All rights reserved.
+ *|           Copyright (C) 2016-2020,2023-2026 LSEG. All rights reserved.
  *|-----------------------------------------------------------------------------
  */
 
@@ -318,7 +318,8 @@ protected:
 
 	void populateDefaultService(Service&);
 
-	void loadConfigDirectory(DirectoryCache* directoryCache, EmaConfigBaseImpl*, EmaList<ServiceDictionaryConfig*>*);
+	void loadConfigDirectory(DirectoryCache* directoryCache, EmaConfigBaseImpl *pConfigImpl, EmaString &directoryName,
+		EmaList<ServiceDictionaryConfig*>* serviceDictionaryConfigList);
 
 	void notifyOnServiceStateChange(ClientSession* clientSession, RsslRDMService&);
 
@@ -343,7 +344,7 @@ public:
 
 	OmmIProviderDirectoryStore(OmmIProviderImpl&, OmmIProviderActiveConfig&);
 
-	void loadConfigDirectory(EmaConfigBaseImpl*, bool);
+	void loadConfigDirectory(EmaConfigServerImpl*, bool);
 
 	bool IsAcceptingRequests(RsslUInt64 serviceId);
 
@@ -369,7 +370,7 @@ public:
 
 	DirectoryCache& getApiControlDirectory();
 
-	void loadConfigDirectory(EmaConfigBaseImpl*);
+	void loadConfigDirectory(OmmNiProviderConfigImpl*);
 
 	virtual ~OmmNiProviderDirectoryStore();
 

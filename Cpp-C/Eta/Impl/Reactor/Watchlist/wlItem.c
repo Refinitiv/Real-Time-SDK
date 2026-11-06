@@ -1888,7 +1888,8 @@ static RsslRet _wlItemRequestSaveExtraInfo(WlItemRequest *pItemRequest, RsslRequ
 			pItemRequest->encDataBody.data = (char*)malloc(pRequestMsg->msgBase.encDataBody.length);
 			verify_malloc(pItemRequest->encDataBody.data, pErrorInfo, RSSL_RET_FAILURE);
 			pItemRequest->encDataBody.length = pRequestMsg->msgBase.encDataBody.length;
-			memcpy(pItemRequest->encDataBody.data, pRequestMsg->msgBase.encDataBody.data,
+			if (pRequestMsg->msgBase.encDataBody.length > 0)
+				memcpy(pItemRequest->encDataBody.data, pRequestMsg->msgBase.encDataBody.data,
 					pRequestMsg->msgBase.encDataBody.length);
 
 			ret = 1;

@@ -2,7 +2,7 @@
  *|            This source code is provided under the Apache 2.0 license
  *|  and is provided AS IS with no warranty or guarantee of fit for purpose.
  *|                See the project's LICENSE.md for details.
- *|           Copyright (C) 2016-2020,2022,2024 LSEG. All rights reserved.
+ *|           Copyright (C) 2016-2020,2022,2024,2026 LSEG. All rights reserved.
  *|-----------------------------------------------------------------------------
  */
 
@@ -147,4 +147,18 @@ OmmNiProviderConfig::OperationModel OmmNiProviderConfigImpl::getOperationModel()
 OmmNiProviderConfig::AdminControl OmmNiProviderConfigImpl::getAdminControlDirectory() const
 {
 	return _adminControlDirectory;
+}
+
+bool OmmNiProviderConfigImpl::getDirectoryName(const EmaString& instanceName, EmaString& retVal) const
+{
+	if (!_pProgrammaticConfigure || !_pProgrammaticConfigure->getActiveDirectoryName(instanceName, retVal))
+	{
+		EmaString nodeName(_instanceNodeName);
+		nodeName.append(instanceName);
+		nodeName.append("|Directory");
+
+		_pEmaConfig->get<EmaString>(nodeName, retVal);
+	}
+
+	return true;
 }

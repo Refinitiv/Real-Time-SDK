@@ -562,9 +562,10 @@ void RmtesBufferImpl::apply( const char* buf, UInt32 length )
 				{
 					throwMeeException( "Failed to allocate memory in RmtesBufferImpl::apply( const char*, UInt32 )" );
 					return;
-				}	
-				memcpy( (void*)newBuffer, (void*)_rsslCacheBuffer.data, _rsslCacheBuffer.length );
-				free( _rsslCacheBuffer.data );
+				}
+                if (_rsslCacheBuffer.length > 0)
+                    memcpy((void*)newBuffer, (void*)_rsslCacheBuffer.data, _rsslCacheBuffer.length);
+				free(_rsslCacheBuffer.data);
 				_rsslCacheBuffer.data = newBuffer;
 			}
 		}

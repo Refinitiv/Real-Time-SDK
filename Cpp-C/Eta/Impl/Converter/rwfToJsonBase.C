@@ -348,7 +348,8 @@ void rwfToJsonBase::int32ToString(RsslInt32 value)
 	}
 	else
 	{
-		tval = -value;
+		// Negate in unsigned arithmetic to avoid UB when value is INT32_MIN
+		tval = (RsslUInt64)0 - (RsslUInt32)value;
 		writeJsonString('-');
 	}
 
@@ -374,7 +375,8 @@ void rwfToJsonBase::int32ToStringOffBuffer(RsslInt32 value)
 	}
 	else
 	{
-		tval = -value;
+		// Negate in unsigned arithmetic to avoid UB when value is INT32_MIN
+		tval = (RsslUInt64)0 - (RsslUInt32)value;
 		*_pstr++ = '-';
 	}
 
@@ -422,7 +424,8 @@ void rwfToJsonBase::int64ToString(RsslInt64 value)
 	}
 	else
 	{
-		tval = -value;
+		// Negate in unsigned arithmetic to avoid UB when value is INT64_MIN
+		tval = (RsslUInt64)0 - (RsslUInt64)value;
 		writeJsonString('-');
 	}
 
@@ -597,59 +600,6 @@ const RsslBuffer* rwfToJsonBase::getAjaxMsg(RsslUInt32 streamId, bool solicited)
 	doSimpleMemCopy(_pstr,streamIdString,streamIdStringLen);
 	_pstr = pstrSave;
 	return &_buffer;
-}
-
-
-bool rwfToJsonBase::buildJsonTerminateStream(RJCBuffer &oMsg, int errorCode, RJCString &text)
-{
-	char *pstrSaved = _pstr;
-	u_32 sizeSaved = _size;
-
-	_pstr = oMsg.to_c(1);
-	_size = oMsg.capacity();
-
-	writeValue("t(");
-	writeOb();
-	writeCharDQ('e');
-	int32ToString(errorCode);
-	writeComma();
-	writeCharDQ('t');
-
-	*_pstr++ = '"';
-	for (int i = text.lower(); i <= text.upper(); i++)
-	{
-		switch(text[i])
-		{
-		case '\"':
-			*_pstr++ = '\\';
-			*_pstr++ = '\"';
-			break;
-		case '\\':
-			*_pstr++ = '\\';
-			*_pstr++ = '\\';
-			break;
-		default:
-			if (text[i] < ' ' || text[i] == 0x7F )
-			{
-				_pstr += sprintf(_pstr, "\\u%04x", text[i]);
-			}
-			else
-				*_pstr++ = text[i];
-			break;
-		}
-
-	}
-	*_pstr++ = '"';
-
-	writeOe();
-	writeValue(");");
-
-	oMsg.set_count((int)(_pstr - oMsg.to_c(1)));
-
-	_pstr = pstrSaved;
-	_size = sizeSaved;
-
-	return true;
 }
 
 //////////////////////////////////////////////////////////////////////

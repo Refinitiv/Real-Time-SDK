@@ -24,6 +24,9 @@ extern RsslBuffer g_clientSecret;
 extern RsslBuffer g_proxyHost;
 extern RsslBuffer g_proxyPort;
 
+// Allows long-running tests to exit early when shutdown is requested.
+extern RsslBool g_signalShutdown;
+
 #ifdef __cplusplus
 extern "C" {
 #endif

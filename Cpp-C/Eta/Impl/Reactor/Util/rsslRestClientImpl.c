@@ -246,7 +246,8 @@ void _rsslRestSetToRsslRestBufferImpl(RsslBuffer* memoryBuffer, RsslRestBufferIm
 	restBufferImpl->bufferLength = memoryBuffer->length;
 	restBufferImpl->pCurrentPos = memoryBuffer->data;
 	restBufferImpl->remainingLength = memoryBuffer->length;
-	memset(restBufferImpl->pStartPos, 0, restBufferImpl->bufferLength);
+    if (restBufferImpl->bufferLength > 0)
+    	memset(restBufferImpl->pStartPos, 0, restBufferImpl->bufferLength);
 }
 
 RsslRet _rsslRestGetBuffer(RsslBuffer* destBuffer, RsslUInt32 requiredSize, RsslRestBufferImpl* restBufferImpl)

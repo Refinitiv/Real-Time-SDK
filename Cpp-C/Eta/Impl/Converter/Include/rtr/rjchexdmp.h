@@ -60,7 +60,7 @@ protected:
 
 public:
 
-	RJCHexDump() : eobyte( 0 ), char_per_line( 60 ) {}
+	RJCHexDump() : char_per_line(60), eobyte(0), outchar{} {}
 
 	int	buffer_size_needed( int len );
 		// Size of the buffer needed.

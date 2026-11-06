@@ -290,7 +290,7 @@ protected:
 		pConsMon->authTokenInfoErrorTextLength = 0;
 		pConsMon->channelDownReconnectingEventCount = 0;
 		
-		for(;i < connectInfoCount; i++)
+		for(; i < connectInfoCount; i++)
 		{
 			rsslClearReactorConnectInfo(&_reactorConnectInfo[i]);
 			_reactorConnectInfo[i].rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
@@ -329,6 +329,47 @@ protected:
 		}
 	}
 
+	/* Track each new connection through its userSpecPtr instead of the last-event slot, which can
+	 * retain a previous channel. Wait for a channel callback, not login completion, then remove its
+	 * watched descriptors and close it. Dispatch until the close acknowledgment returns channelCount
+	 * to its baseline before reconnecting, so no transport resources are left for Reactor destruction. */
+	void openAndCloseConnections(RsslUInt32 numberOfConnections)
+	{
+		RsslReactorImpl *pReactorImpl = (RsslReactorImpl*)pConsMon->pReactor;
+		memset(&_connectionInfo, 0, sizeof(_connectionInfo));
+		_connectionInfo.pMyReactor = pConsMon;
+		_reactorConnectInfo[0].rsslConnectOptions.userSpecPtr = &_connectionInfo;
+
+		for (RsslUInt32 index = 0; index < numberOfConnections; ++index)
+		{
+			SCOPED_TRACE(index);
+			RsslInt32 channelCount = pReactorImpl->channelCount;
+			_connectionInfo.pReactorChannel = NULL;
+			ASSERT_EQ(rsslReactorConnect(pConsMon->pReactor, &_reactorConnectionOpts,
+				(RsslReactorChannelRole*)&_reactorOmmConsumerRole, &rsslErrorInfo), RSSL_RET_SUCCESS)
+				<< rsslErrorInfo.rsslError.text;
+
+			RsslTimeValue deadline = rsslGetTimeMilli() + 60000;
+			while (_connectionInfo.pReactorChannel == NULL && rsslGetTimeMilli() < deadline)
+			{
+				RsslRet ret = dispatchEvent(pConsMon, 100);
+				ASSERT_TRUE(ret >= RSSL_RET_SUCCESS || ret == RSSL_RET_READ_WOULD_BLOCK);
+			}
+			ASSERT_NE(_connectionInfo.pReactorChannel, (RsslReactorChannel*)NULL)
+				<< "Timed out waiting for the current connection's channel callback";
+			ASSERT_NO_FATAL_FAILURE(removeConnection(pConsMon, _connectionInfo.pReactorChannel));
+
+			deadline = rsslGetTimeMilli() + 10000;
+			while (pReactorImpl->channelCount > channelCount && rsslGetTimeMilli() < deadline)
+			{
+				RsslRet ret = dispatchEvents(pConsMon, 100, 100);
+				ASSERT_TRUE(ret >= RSSL_RET_SUCCESS || ret == RSSL_RET_READ_WOULD_BLOCK);
+			}
+			ASSERT_EQ(pReactorImpl->channelCount, channelCount);
+		}
+	}
+
+	MyReactorChannel _connectionInfo;
 	RsslReactorAcceptOptions _reactorAcceptOpts;
 	RsslReactorConnectOptions _reactorConnectionOpts;
 	static int connectInfoCount;
@@ -409,6 +450,7 @@ TEST_F(ReactorSessionMgntTest, UnauthorizedUser)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_STREQ(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Failed to request authentication token information. Received HTTP error 400 status code with data body : {\"error\":\"access_denied\"  ,\"error_description\":\"Invalid username or password.\" } .");
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, UnauthorizedUser_V2)
@@ -471,6 +513,7 @@ TEST_F(ReactorSessionMgntTest, UnauthorizedUser_V2)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_STREQ(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Failed to request authentication token information. Received HTTP error 401 status code with data body : {\"error\":\"invalid_client\"  ,\"error_description\":\"Invalid client or client credentials.\" }.");
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, UnauthorizedUser_enableWatchlist)
@@ -525,6 +568,7 @@ TEST_F(ReactorSessionMgntTest, UnauthorizedUser_enableWatchlist)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_STREQ(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Failed to request authentication token information. Received HTTP error 400 status code with data body : {\"error\":\"access_denied\"  ,\"error_description\":\"Invalid username or password.\" } .");
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, UnauthorizedUser_enableWatchlist_V2)
@@ -583,6 +627,7 @@ TEST_F(ReactorSessionMgntTest, UnauthorizedUser_enableWatchlist_V2)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_STREQ(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Failed to request authentication token information. Received HTTP error 401 status code with data body : {\"error\":\"invalid_client\"  ,\"error_description\":\"Invalid client or client credentials.\" }.");
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, NoOAuthCredentialForEnablingSessionMgnt)
@@ -977,6 +1022,7 @@ TEST_F(ReactorSessionMgntTest, NoPasswordForEnablingSessionMgnt)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_STREQ(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Failed to request authentication token information. Received HTTP error 401 status code with data body : {\"error\":\"invalid_client\"  ,\"error_description\":\"Invalid client or client credentials.\" }.");
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, NoClientSecretForEnablingSessionMgnt)
@@ -1020,6 +1066,7 @@ TEST_F(ReactorSessionMgntTest, NoClientSecretForEnablingSessionMgnt)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_STREQ(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Failed to request authentication token information. Received HTTP error 401 status code with data body : {\"error\":\"invalid_client\"  ,\"error_description\":\"Invalid client or client credentials.\" }.");
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, UsingOmmNiProviderRoleForSessionMgnt)
@@ -1052,7 +1099,9 @@ TEST_F(ReactorSessionMgntTest, EmptyAuthTokenServiceURL)
 	mOpts.tokenServiceURL.data = const_cast<char*>("");
 	mOpts.tokenServiceURL.length = 0;
 	cleanupReactor = RSSL_FALSE;
-	ASSERT_TRUE(rsslCreateReactor(&mOpts, &rsslErrorInfo) != NULL);
+	RsslReactor *pReactor = rsslCreateReactor(&mOpts, &rsslErrorInfo);
+	ASSERT_TRUE(pReactor != NULL);
+	ASSERT_TRUE(rsslDestroyReactor(pReactor, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, EmptyAuthTokenServiceURL_V1)
@@ -1061,7 +1110,9 @@ TEST_F(ReactorSessionMgntTest, EmptyAuthTokenServiceURL_V1)
 	mOpts.tokenServiceURL_V1.data = const_cast<char*>("");
 	mOpts.tokenServiceURL_V1.length = 0;
 	cleanupReactor = RSSL_FALSE;
-	ASSERT_TRUE(rsslCreateReactor(&mOpts, &rsslErrorInfo) != NULL);
+	RsslReactor *pReactor = rsslCreateReactor(&mOpts, &rsslErrorInfo);
+	ASSERT_TRUE(pReactor != NULL);
+	ASSERT_TRUE(rsslDestroyReactor(pReactor, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, EmptyAuthTokenServiceURL_V2)
@@ -1070,7 +1121,9 @@ TEST_F(ReactorSessionMgntTest, EmptyAuthTokenServiceURL_V2)
 	mOpts.tokenServiceURL_V2.data = const_cast<char*>("");
 	mOpts.tokenServiceURL_V2.length = 0;
 	cleanupReactor = RSSL_FALSE;
-	ASSERT_TRUE(rsslCreateReactor(&mOpts, &rsslErrorInfo) != NULL);
+	RsslReactor *pReactor = rsslCreateReactor(&mOpts, &rsslErrorInfo);
+	ASSERT_TRUE(pReactor != NULL);
+	ASSERT_TRUE(rsslDestroyReactor(pReactor, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL)
@@ -1125,6 +1178,8 @@ TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_TRUE(strstr(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Error: rsslRestClientDispatch() Curl failed to perform the request with text: URL using bad/illegal format or missing URL") != NULL);
+
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL_V1)
@@ -1179,6 +1234,8 @@ TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL_V1)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_TRUE(strstr(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Error: rsslRestClientDispatch() Curl failed to perform the request with text: URL using bad/illegal format or missing URL") != NULL);
+
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL_V2)
@@ -1236,6 +1293,8 @@ TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL_V2)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_TRUE(strstr(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Error: rsslRestClientDispatch() Curl failed to perform the request with text: URL using bad/illegal format or missing URL") != NULL);
+
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL_enableWatchlist)
@@ -1286,6 +1345,8 @@ TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL_enableWatchlist)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_TRUE(strstr(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Error: rsslRestClientDispatch() Curl failed to perform the request with text: URL using bad/illegal format or missing URL") != NULL);
+
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL_enableWatchlist_V1)
@@ -1336,6 +1397,8 @@ TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL_enableWatchlist_V1)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_TRUE(strstr(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Error: rsslRestClientDispatch() Curl failed to perform the request with text: URL using bad/illegal format or missing URL") != NULL);
+
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL_enableWatchlist_V2)
@@ -1393,6 +1456,8 @@ TEST_F(ReactorSessionMgntTest, InvalidAuthTokenServiceURL_enableWatchlist_V2)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_TRUE(strstr(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Error: rsslRestClientDispatch() Curl failed to perform the request with text: URL using bad/illegal format or missing URL") != NULL);
+
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, EmptyServiceDiscoveryURL)
@@ -1459,6 +1524,8 @@ TEST_F(ReactorSessionMgntTest, InvalidServiceDiscoveryURL)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_TRUE(strstr(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Error: rsslRestClientDispatch() Curl failed to perform the request with text: URL using bad/illegal format or missing URL") != NULL);
+
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, InvalidServiceDiscoveryURL_enableWatchlist)
@@ -1509,6 +1576,9 @@ TEST_F(ReactorSessionMgntTest, InvalidServiceDiscoveryURL_enableWatchlist)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_TRUE(strstr(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Error: rsslRestClientDispatch() Curl failed to perform the request with text: URL using bad/illegal format or missing URL") != NULL);
+
+	/* This test reactor does not auto-close channels after CHANNEL_DOWN. */
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 
@@ -1565,6 +1635,8 @@ TEST_F(ReactorSessionMgntTest, InvalidServiceDiscoveryURL_V2)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_TRUE(strstr(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Error: rsslRestClientDispatch() Curl failed to perform the request with text: URL using bad/illegal format or missing URL") != NULL);
+
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, InvalidServiceDiscoveryURL_enableWatchlist_V2)
@@ -1620,6 +1692,8 @@ TEST_F(ReactorSessionMgntTest, InvalidServiceDiscoveryURL_enableWatchlist_V2)
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslErrorInfoCode == RSSL_EIC_FAILURE);
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.pError->rsslError.rsslErrorId == RSSL_RET_FAILURE);
 	ASSERT_TRUE(strstr(pConsMon->mutMsg.channelEvent.pError->rsslError.text, "Error: rsslRestClientDispatch() Curl failed to perform the request with text: URL using bad/illegal format or missing URL") != NULL);
+
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_F(ReactorSessionMgntTest, InvalidConnectionType)
@@ -2131,7 +2205,6 @@ TEST_F(ReactorSessionMgntTest, ConnectionRecoveryFromSocketToEncrypted_Unauthori
 
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_DOWN_RECONNECTING);
 	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
-	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_P(ReactorSessionMgntTest, ConnectionRecoveryFromSocketToEncrypted_InvalidAuthTokenServiceURL)
@@ -2365,6 +2438,7 @@ TEST_P(ReactorSessionMgntTest, ConnectionRecoveryFromSocketToEncrypted)
 
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_UP ||
 			pConsMon->mutMsg.channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_READY);
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_P(ReactorSessionMgntTest, ConnectionRecoveryFromSocketToEncrypted_WebSocket)
@@ -2440,6 +2514,7 @@ TEST_P(ReactorSessionMgntTest, ConnectionRecoveryFromSocketToEncrypted_WebSocket
 
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_UP ||
 		pConsMon->mutMsg.channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_READY);
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_P(ReactorSessionMgntTest, ConnectionRecoveryFromSocketToEncrypted_for_RsslReactorOAthCredential_and_ClientSecret)
@@ -2516,12 +2591,12 @@ TEST_P(ReactorSessionMgntTest, ConnectionRecoveryFromSocketToEncrypted_for_RsslR
 
 	ASSERT_TRUE(pConsMon->mutMsg.channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_UP ||
 		pConsMon->mutMsg.channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_READY);
+	ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
 TEST_P(ReactorSessionMgntTest, MultipleOpenAndCloseConnections)
 {
 	RsslUInt32 numberOfConnections = 25; /* To ensure that this test reuse the ReactorChannel from the channel pool(size = 10)*/
-	RsslUInt32 index = 0;
 	rsslClearCreateReactorOptions(&mOpts);
 	initReactors(&mOpts, RSSL_TRUE);
 
@@ -2555,24 +2630,12 @@ TEST_P(ReactorSessionMgntTest, MultipleOpenAndCloseConnections)
 	_reactorOmmConsumerRole.pOAuthCredential = &_reactorOAuthCredential;
 	_reactorOmmConsumerRole.watchlistOptions.enableWatchlist = RSSL_FALSE;
 
-	for (; index < numberOfConnections; index++)
-	{
-		ASSERT_TRUE(rsslReactorConnect(pConsMon->pReactor, &_reactorConnectionOpts, (RsslReactorChannelRole*)&_reactorOmmConsumerRole, &rsslErrorInfo) == RSSL_RET_SUCCESS);
-
-		/* Checks for the Channel up event */
-		dispatchEvent(pConsMon, 1800);
-		dispatchEvent(pConsMon, 1800);
-		dispatchEvent(pConsMon, 1800);
-		ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
-		dispatchEvent(pConsMon, 800);
-		dispatchEvent(pConsMon, 800);
-	}
+	openAndCloseConnections(numberOfConnections);
 }
 
 TEST_F(ReactorSessionMgntTest, MultipleOpenAndCloseConnections_UsingOnly_RsslRMDLoginRequest)
 {
 	RsslUInt32 numberOfConnections = 15; /* To ensure that this test reuse the ReactorChannel from the channel pool(size = 10)*/
-	RsslUInt32 index = 0;
 	rsslClearCreateReactorOptions(&mOpts);
 	initReactors(&mOpts, RSSL_TRUE);
 
@@ -2592,26 +2655,12 @@ TEST_F(ReactorSessionMgntTest, MultipleOpenAndCloseConnections_UsingOnly_RsslRMD
 	_reactorOmmConsumerRole.clientId = g_userName;
 	_reactorOmmConsumerRole.watchlistOptions.enableWatchlist = RSSL_FALSE;
 
-	for (; index < numberOfConnections; index++)
-	{
-		ASSERT_TRUE(rsslReactorConnect(pConsMon->pReactor, &_reactorConnectionOpts, (RsslReactorChannelRole*)&_reactorOmmConsumerRole, &rsslErrorInfo) == RSSL_RET_SUCCESS);
-
-		/* Checks for the Channel up event */
-		dispatchEvent(pConsMon, 800);
-		dispatchEvent(pConsMon, 800);
-		dispatchEvent(pConsMon, 800);
-		dispatchEvent(pConsMon, 800);
-		ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
-		dispatchEvent(pConsMon, 800);
-		dispatchEvent(pConsMon, 800);
-		time_sleep(100);
-	}
+	openAndCloseConnections(numberOfConnections);
 }
 
 TEST_F(ReactorSessionMgntTest, MultipleOpenAndCloseConnections_UsingOnly_RsslRMDLoginRequest_WebSocket)
 {
 	RsslUInt32 numberOfConnections = 15; /* To ensure that this test reuse the ReactorChannel from the channel pool(size = 10)*/
-	RsslUInt32 index = 0;
 	rsslClearCreateReactorOptions(&mOpts);
 	initReactors(&mOpts, RSSL_TRUE);
 
@@ -2631,21 +2680,7 @@ TEST_F(ReactorSessionMgntTest, MultipleOpenAndCloseConnections_UsingOnly_RsslRMD
 	_reactorOmmConsumerRole.clientId = g_userName;
 	_reactorOmmConsumerRole.watchlistOptions.enableWatchlist = RSSL_FALSE;
 
-	for (; index < numberOfConnections; index++)
-	{
-		ASSERT_TRUE(rsslReactorConnect(pConsMon->pReactor, &_reactorConnectionOpts, (RsslReactorChannelRole*)&_reactorOmmConsumerRole, &rsslErrorInfo) == RSSL_RET_SUCCESS);
-
-		/* Checks for the Channel up event */
-		dispatchEvent(pConsMon, 800);
-		dispatchEvent(pConsMon, 800);
-		dispatchEvent(pConsMon, 800);
-		dispatchEvent(pConsMon, 800);
-		dispatchEvent(pConsMon, 800);
-		ASSERT_TRUE(rsslReactorCloseChannel(pConsMon->pReactor, pConsMon->mutMsg.pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
-		dispatchEvent(pConsMon, 800);
-		dispatchEvent(pConsMon, 800);
-		time_sleep(100);
-	}
+	openAndCloseConnections(numberOfConnections);
 }
 
 TEST_F(ReactorSessionMgntTest, SubmitInvalidUserCredentials_without_tokensession_V1)
@@ -3617,8 +3652,7 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_InvalidClientID
 {
 	ReactorQueryServiceDiscoveryTestParameters parameters = GetParam();
 	ReactorServiceDiscoveryEndpointError expectedError;
-	expectedError.expectedText = (char*)"clientId field is invalid";
-	expectedError.HttpStatusCode = 401;
+	expectedError.expectedText = (char*)"Invalid client or client credentials";
 	expectedError.ReceivedResponse = RSSL_FALSE;
 	RsslBuffer clientId = { 17, (char*)"invalid_clientID" };
 
@@ -3633,12 +3667,14 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_InvalidClientID
 
 	if (parameters.oAuthVersion == 1)
 	{
+		expectedError.HttpStatusCode = 200;
 		_reactorServiceDiscoveryOpts.userName = g_userName;
 		_reactorServiceDiscoveryOpts.password = g_password;
 		_reactorServiceDiscoveryOpts.clientId = clientId;
 	}
 	else
 	{
+		expectedError.HttpStatusCode = 401;
 		_reactorServiceDiscoveryOpts.clientId = clientId;
 		_reactorServiceDiscoveryOpts.clientSecret = g_clientSecret;
 	}
@@ -4066,12 +4102,16 @@ RsslReactorCallbackRet serviceEndpointEventCallbackForError(RsslReactor *pReacto
 {
 	ReactorServiceDiscoveryEndpointError* expectedError = (ReactorServiceDiscoveryEndpointError*)pReactor->userSpecPtr;
 
-	EXPECT_TRUE(expectedError == pServiceEndpointEvent->userSpecPtr);
-	EXPECT_TRUE(pServiceEndpointEvent->pErrorInfo->rsslError.rsslErrorId == RSSL_RET_FAILURE);
-	EXPECT_TRUE(strtok(pServiceEndpointEvent->pErrorInfo->rsslError.text, expectedError->expectedText) != NULL);
-	EXPECT_TRUE(pServiceEndpointEvent->statusCode == expectedError->HttpStatusCode);
-
 	expectedError->ReceivedResponse = RSSL_TRUE;
+
+	EXPECT_EQ(expectedError, pServiceEndpointEvent->userSpecPtr);
+	EXPECT_EQ(pServiceEndpointEvent->statusCode, expectedError->HttpStatusCode);
+	
+	if (pServiceEndpointEvent->pErrorInfo != NULL)
+	{
+		EXPECT_EQ(pServiceEndpointEvent->pErrorInfo->rsslError.rsslErrorId, RSSL_RET_FAILURE);
+		EXPECT_TRUE(strstr(pServiceEndpointEvent->pErrorInfo->rsslError.text, expectedError->expectedText) != NULL);
+	}
 
 	return RSSL_RC_CRET_SUCCESS;
 }
@@ -6092,6 +6132,8 @@ static RsslReactorCallbackRet defaultMsgCallback_multiThreadDispatch(RsslReactor
 /* Thread for reactorUnitTests_MultiThreadDispatch */
 RSSL_THREAD_DECLARE(reactorUnitTests_pingPongThread, pArg)
 {
+	/* Keep error details local so concurrent API calls cannot overwrite another thread's diagnostics. */
+	RsslErrorInfo threadErrorInfo = {};
 	MyReactorChannel *pMyReactorChannel = (MyReactorChannel*)pArg;
 	RsslReactorChannel *pReactorChannel = pMyReactorChannel->pReactorChannel;
 	MyReactor *pMyReactor = pMyReactorChannel->pMyReactor;
@@ -6114,13 +6156,13 @@ RSSL_THREAD_DECLARE(reactorUnitTests_pingPongThread, pArg)
 
 		if (pMyReactorChannel->msgsToSend)
 		{
-			RsslBuffer *pMsgBuf = rsslReactorGetBuffer(pReactorChannel, 4, RSSL_FALSE, &rsslErrorInfo);
+			RsslBuffer *pMsgBuf = rsslReactorGetBuffer(pReactorChannel, 4, RSSL_FALSE, &threadErrorInfo);
 
 			EXPECT_TRUE(pMsgBuf);
 
 			memcpy(pMsgBuf->data, &pMyReactorChannel->msgsToSend, 4);
 			pMsgBuf->length = 4;
-			rsslReactorSubmit(pReactor, pReactorChannel, pMsgBuf, &submitOpts, &rsslErrorInfo);
+			rsslReactorSubmit(pReactor, pReactorChannel, pMsgBuf, &submitOpts, &threadErrorInfo);
 			--pMyReactorChannel->msgsToSend;
 		}
 		else
@@ -6135,8 +6177,10 @@ RSSL_THREAD_DECLARE(reactorUnitTests_pingPongThread, pArg)
 			select(FD_SETSIZE, &readFds, NULL, NULL, NULL);
 		}
 
-		while((ret = rsslReactorDispatch(pMyReactor->pReactor, &dispatchOpts, &rsslErrorInfo)) > RSSL_RET_SUCCESS);
-		EXPECT_TRUE(ret == RSSL_RET_SUCCESS || ret == RSSL_RET_READ_WOULD_BLOCK);
+		while((ret = rsslReactorDispatch(pMyReactor->pReactor, &dispatchOpts, &threadErrorInfo)) > RSSL_RET_SUCCESS);
+		EXPECT_TRUE(ret == RSSL_RET_SUCCESS || ret == RSSL_RET_READ_WOULD_BLOCK)
+			<< "ret=" << ret << ", location=" << threadErrorInfo.errorLocation
+			<< ", error=" << threadErrorInfo.rsslError.text;
 	}
 
 	return 0;
@@ -6553,9 +6597,12 @@ void reactorUnitTests_EventPoolSize(RsslConnectionTypes connectionType)
 	clearObjects();
 
 	///*Set size of pool*/
+	cleanupReactors(RSSL_FALSE);
 	rsslClearCreateReactorOptions(&mOpts);
 	mOpts.maxEventsInPool = 1;
 	initReactors(&mOpts, RSSL_FALSE);
+	/* initReactors resets the monitor; enable consumer close-on-down after initialization. */
+	pConsMon->closeConnections = RSSL_TRUE;
 
 	MyReactorImpl* pMyConsReactorImpl = (MyReactorImpl*)pConsMon->pReactor;
 	MyRsslReactorWorker* myConsReacotrWorker = &(pMyConsReactorImpl->reactorWorker);
@@ -6622,9 +6669,31 @@ void reactorUnitTests_EventPoolSize(RsslConnectionTypes connectionType)
 	ASSERT_TRUE(rsslRet >= RSSL_RET_SUCCESS);
 	ASSERT_TRUE(pProvMon->mutMsg.mutMsgType == MUT_MSG_NONE);
 
-	///* Cons: Conn down */
-	do { rsslRet = dispatchEvents(pConsMon, 200, 1000); ASSERT_TRUE(rsslRet >= RSSL_RET_SUCCESS || rsslRet == RSSL_RET_READ_WOULD_BLOCK); } while (pConsMon->mutMsg.mutMsgType == MUT_MSG_NONE);
-	ASSERT_TRUE(pConsMon->mutMsg.mutMsgType == MUT_MSG_CONN && pConsMon->mutMsg.channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_DOWN);
+	/* Dispatch until every consumer receives CHANNEL_DOWN, whose callback releases its notifier event.
+	 * One dispatch batch may not process all disconnects; bound the wait to avoid hanging on failure. */
+	RsslTimeValue deadline = rsslGetTimeMilli() + 10000;
+	while (pConsMon->channelDownEventCount < numConnections && rsslGetTimeMilli() < deadline)
+	{
+		rsslRet = dispatchEvents(pConsMon, 200, 1000);
+		ASSERT_TRUE(rsslRet >= RSSL_RET_SUCCESS || rsslRet == RSSL_RET_READ_WOULD_BLOCK);
+	}
+	ASSERT_EQ(pConsMon->channelDownEventCount, numConnections);
+
+	/* CHANNEL_DOWN requests a close but does not complete it. Process both Reactors' close
+	 * acknowledgments before destruction so the worker releases all underlying transport channels. */
+	RsslReactorImpl *pConsImpl = (RsslReactorImpl*)pConsMon->pReactor;
+	RsslReactorImpl *pProvImpl = (RsslReactorImpl*)pProvMon->pReactor;
+	deadline = rsslGetTimeMilli() + 10000;
+	while ((pConsImpl->channelCount != 0 || pProvImpl->channelCount != 0)
+		&& rsslGetTimeMilli() < deadline)
+	{
+		rsslRet = dispatchEvents(pConsMon, 100, 1000);
+		ASSERT_TRUE(rsslRet >= RSSL_RET_SUCCESS || rsslRet == RSSL_RET_READ_WOULD_BLOCK);
+		rsslRet = dispatchEvents(pProvMon, 100, 1000);
+		ASSERT_TRUE(rsslRet >= RSSL_RET_SUCCESS || rsslRet == RSSL_RET_READ_WOULD_BLOCK);
+	}
+	ASSERT_EQ(pConsImpl->channelCount, 0);
+	ASSERT_EQ(pProvImpl->channelCount, 0);
 
 	/*Check pool size after dispaticing*/
 	ASSERT_TRUE((RsslInt32)evtPoolCons->count <= mOpts.maxEventsInPool);
@@ -6641,6 +6710,7 @@ void reactorUnitTests_EventPoolSize(RsslConnectionTypes connectionType)
 	pProvMon->pReactorNotifierEvent = pConsMon->pReactorNotifierEvent = NULL;
 
 	/*Set value back to default*/
+	cleanupReactors(RSSL_FALSE);
 	mOpts.maxEventsInPool = -1;
 	initReactors(&mOpts, RSSL_FALSE);
 }

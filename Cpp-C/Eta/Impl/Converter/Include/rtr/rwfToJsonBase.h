@@ -176,8 +176,6 @@ public:
 	void setSolicitedFlag(bool solicited);
 	void setStreamingState(int streamingState);
 
-	bool buildJsonTerminateStream(RJCBuffer &oMsg, int errorCode, RJCString &text);
-
 	void setDictionaryList(RsslDataDictionary **pDictionaryList, RsslUInt32 dictionaryCount)
 	{
 		_dictionaryList = pDictionaryList;

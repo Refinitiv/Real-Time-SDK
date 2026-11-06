@@ -134,7 +134,6 @@ void wlLoginSetNextUserToken(WlLogin *pLogin, WlBase *pBase)
 	WlLoginRequest *pLoginRequest = pLogin->pRequest[pLogin->index];
 	WlLoginStream *pLoginStream = pLogin->pStream;
 
-
 	if (pLoginRequest->pNextToken)
 	{
 		/* There is a pending token refresh.  
@@ -372,25 +371,31 @@ RsslRet wlLoginProcessConsumerMsg(WlLogin* pLogin, WlBase* pBase,
 
 	switch(pLoginMsg->rdmMsgBase.rdmMsgType)
 	{
-
 		case RDM_LG_MT_REQUEST:
 		{
 			RsslRDMLoginRequest *pLoginReqMsg = &pLoginMsg->request;
 			RsslBool newUserToken = RSSL_FALSE;
+			WlLoginRequest *pLoginRequest = pLogin->pRequest[pLogin->index];
 
-			if (pLogin->pRequest[pLogin->index])
+			if (pLoginRequest)
 			{
 				RsslBool pendingRequest = RSSL_FALSE;
-				WlLoginRequest* pLoginRequest = (WlLoginRequest*)pLogin->pRequest[pLogin->index];
 
-				RsslRDMLoginRequest* pOrigLoginReqMsg =
-					pLogin->pRequest[pLogin->index]->pLoginReqMsg;
+				RsslRDMLoginRequest* pOrigLoginReqMsg = pLoginRequest->pLoginReqMsg;
 
-				if (pLoginMsg->rdmMsgBase.streamId !=
-					pLogin->pRequest[pLogin->index]->base.streamId)
+				if (pLoginMsg->rdmMsgBase.streamId != pLoginRequest->base.streamId)
 				{
 					rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT,
 						__FILE__, __LINE__, "Only one login stream allowed.");
+
+					return RSSL_RET_INVALID_ARGUMENT;
+				}
+
+				/* A stream close clears pLogin->pStream at once, but base.pStream only later in wlStreamSubmitMsg. */
+				if (pLogin->pStream == NULL || pLoginRequest->base.pStream == NULL)
+				{
+					rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT,
+						__FILE__, __LINE__, "Cannot reissue a login request after the login stream has been closed.");
 
 					return RSSL_RET_INVALID_ARGUMENT;
 				}
@@ -410,8 +415,8 @@ RsslRet wlLoginProcessConsumerMsg(WlLogin* pLogin, WlBase* pBase,
 						return RSSL_RET_FAILURE;
 					}
 
-					free((void*)pLogin->pRequest[pLogin->index]->pLoginReqMsg);
-					pLogin->pRequest[pLogin->index]->pLoginReqMsg = pTmpMsg;
+					free((void*)pLoginRequest->pLoginReqMsg);
+					pLoginRequest->pLoginReqMsg = pTmpMsg;
 
 					pOrigLoginReqMsg = pTmpMsg;
 
@@ -635,7 +640,9 @@ RsslRet wlLoginProcessConsumerMsg(WlLogin* pLogin, WlBase* pBase,
 							pendingRequest = RSSL_TRUE;
 						}
 						/* If a next token is present, or the stream state is either in a PENDING_REQUEST or PENDING_RESPONSE, set the pNewToken */
-						else if (pLoginRequest->pNextToken || pLogin->pRequest[pLogin->index]->base.pStream->requestState == WL_STRS_PENDING_RESPONSE || pLogin->pRequest[pLogin->index]->base.pStream->requestState == WL_STRS_PENDING_REQUEST)
+						else if (pLoginRequest->pNextToken ||
+							pLoginRequest->base.pStream->requestState == WL_STRS_PENDING_RESPONSE ||
+							pLoginRequest->base.pStream->requestState == WL_STRS_PENDING_REQUEST)
 						{
 							/* If a pending next token is present, free it and set the new token to the next pending token */
 							if(pLoginRequest->pNextToken != NULL)
@@ -707,18 +714,20 @@ RsslRet wlLoginProcessConsumerMsg(WlLogin* pLogin, WlBase* pBase,
 				else
 					pOrigLoginReqMsg->flags &= ~RDM_LG_RQF_NO_REFRESH;
 
-				pStream = pLogin->pRequest[pLogin->index]->base.pStream;
+				pStream = pLoginRequest->base.pStream;
 				assert(pStream);
 
 				if (pendingRequest)
 					wlSetStreamMsgPending(pBase, pStream);
 
 				return RSSL_RET_SUCCESS;
-			}
+			} // if (pLoginRequest)
 
-			if (!(pLogin->pRequest[pLogin->index] = wlLoginRequestCreate(&pLoginMsg->request, 
+			if (!(pLogin->pRequest[pLogin->index] = wlLoginRequestCreate(&pLoginMsg->request,
 					pUserSpec, pErrorInfo)))
 				return pErrorInfo->rsslError.rsslErrorId;
+			/* Point pLoginRequest to the newly created login request */
+			pLoginRequest = pLogin->pRequest[pLogin->index];
 
 			if (pLoginReqMsg->flags & RDM_LG_RQF_HAS_SINGLE_OPEN)
 				pBase->config.singleOpen =
@@ -742,15 +751,14 @@ RsslRet wlLoginProcessConsumerMsg(WlLogin* pLogin, WlBase* pBase,
 				if (!(pLogin->pStream = wlLoginStreamCreate(pBase, pLogin, pErrorInfo)))
 					return pErrorInfo->rsslError.rsslErrorId;
 
-				pLogin->pRequest[pLogin->index]->base.pStream
-					= &pLogin->pStream->base;
+				pLoginRequest->base.pStream = &pLogin->pStream->base;
 			}
 			else
 			{
 				/* Set WlStreamBase as it is shared by multiple WlLoginRequest */
-				if (pLogin->pRequest[pLogin->index]->base.pStream == 0)
+				if (pLoginRequest->base.pStream == 0)
 				{
-					pLogin->pRequest[pLogin->index]->base.pStream = &pLogin->pStream->base;
+					pLoginRequest->base.pStream = &pLogin->pStream->base;
 				}
 
 				wlSetStreamMsgPending(pBase,
@@ -762,7 +770,8 @@ RsslRet wlLoginProcessConsumerMsg(WlLogin* pLogin, WlBase* pBase,
 
 		case RDM_LG_MT_CLOSE:
 		{
-			WlLoginRequest *pLoginRequest = (WlLoginRequest*)pLogin->pRequest[pLogin->index];
+			WlLoginRequest *pLoginRequest = pLogin->pRequest[pLogin->index];
+
 			if (!pLogin->pStream)
 			{
 				rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, 
@@ -770,10 +779,10 @@ RsslRet wlLoginProcessConsumerMsg(WlLogin* pLogin, WlBase* pBase,
 
 				return RSSL_RET_INVALID_ARGUMENT;
 			}
-			if (pLogin->pRequest[pLogin->index] != NULL)
+			if (pLoginRequest != NULL)
 			{
 				if (pLoginMsg->rdmMsgBase.streamId !=
-					pLogin->pRequest[pLogin->index]->base.streamId)
+					pLoginRequest->base.streamId)
 				{
 					rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT,
 						__FILE__, __LINE__, "Stream ID does not match login stream.");
@@ -783,10 +792,8 @@ RsslRet wlLoginProcessConsumerMsg(WlLogin* pLogin, WlBase* pBase,
 
 			*pAction = WL_LGCA_CLOSE;
 
-			pLogin->pStream->base.isClosing = RSSL_TRUE;
-			wlSetStreamMsgPending(pBase,
-					&pLogin->pStream->base);
-			pLogin->pStream = NULL;
+			/* The stream is freed by wlStreamSubmitMsg once the close message is sent. */
+			wlLoginStreamClose(pBase, pLogin, RSSL_TRUE);
 
 			return RSSL_RET_SUCCESS;
 		}
@@ -794,6 +801,7 @@ RsslRet wlLoginProcessConsumerMsg(WlLogin* pLogin, WlBase* pBase,
 		case RDM_LG_MT_RTT:
 		{
 			WlLoginRequest *pLoginRequest = (WlLoginRequest*)pLogin->pRequest[pLogin->index];
+
 			if (!pLoginRequest || !pLogin->pStream)
 			{
 				rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT,
@@ -810,7 +818,7 @@ RsslRet wlLoginProcessConsumerMsg(WlLogin* pLogin, WlBase* pBase,
 				return RSSL_RET_INVALID_ARGUMENT;
 			}
 
-			if (pLoginMsg->rdmMsgBase.streamId != pLogin->pRequest[pLogin->index]->base.streamId)
+			if (pLoginMsg->rdmMsgBase.streamId != pLoginRequest->base.streamId)
 			{
 				rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT,
 					__FILE__, __LINE__, "Stream ID does not match login stream.");

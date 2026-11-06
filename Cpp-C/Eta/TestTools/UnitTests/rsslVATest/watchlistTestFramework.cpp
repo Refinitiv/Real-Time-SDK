@@ -7,6 +7,7 @@
  */
 
 #include "watchlistTestFramework.h"
+#include "rtr/rsslReactorImpl.h"
 #include <assert.h>
 
 //#define WATCHLIST_TEST_FRAMEWORK_DEBUG
@@ -790,6 +791,8 @@ void wtfInit(WtfInitOpts *pOpts, RsslUInt32 maxOutputBufSize)
 	wtf.state = WTF_ST_INITIALIZED;
 }
 
+void wtfCleanupEvents();
+
 void wtfClearCallbacks()
 {
 	wtf.consumerLoginCallbackFunction = NULL;
@@ -810,10 +813,20 @@ void wtfCleanup()
 
 	rsslDestroyReactor(wtf.pProvReactor, &rsslErrorInfo); wtf.pProvReactor = NULL;
 	rsslDestroyReactor(wtf.pConsReactor, &rsslErrorInfo); wtf.pConsReactor = NULL;
+	/* Reactor shutdown callbacks may add copied events after the last test dispatch. */
+	wtfCleanupEvents();
 
 	rsslDeleteDataDictionary(&dataDictionary);
 
-	memset(wtf.pProvReactorChannelList, 0, sizeof(RsslReactorChannel*));
+	/* Release the arrays allocated by wtfInit before the next test replaces their pointers. */
+	free(wtf.pProvReactorChannelList);
+	wtf.pProvReactorChannelList = NULL;
+	wtf.provReactorChannelCount = 0;
+
+	free(wtf.pServerList);
+	wtf.pServerList = NULL;
+	wtf.serverCount = 0;
+	wtf.serverIt = 0;
 
 	rsslUninitialize();
 }
@@ -1403,7 +1416,7 @@ bool wtfStartTestInt()
 void wtfFinishTestInt()
 {
 	int index = 0;
-	ASSERT_TRUE(wtf.eventCount == wtf.eventPos);
+	EXPECT_EQ(wtf.eventCount, wtf.eventPos);
 
 	wtfCleanupEvents();
 	wtf.socketIdListCount = 0;
@@ -1416,6 +1429,31 @@ void wtfFinishTestInt()
 		if (wtf.pProvReactorChannelList[index] || wtf.pRawProvChannel)
 			wtfCloseChannel(WTF_TC_PROVIDER, index);
 	}
+
+	/* Channel close is asynchronous. Dispatch both Reactors until all channels and closing warm-standby
+	 * handlers are returned to their pools before the next test reuses the framework. Limit the wait to
+	 * 10 seconds, report incomplete cleanup, and release any callback events collected while draining. */
+	RsslReactorImpl *pConsImpl = (RsslReactorImpl*)wtf.pConsReactor;
+	RsslReactorImpl *pProvImpl = (RsslReactorImpl*)wtf.pProvReactor;
+	RsslReactorDispatchOptions dispatchOpts;
+	RsslErrorInfo errorInfo;
+	rsslClearReactorDispatchOptions(&dispatchOpts);
+	RsslInt64 deadline = rsslGetTimeMicro() + 10000000;
+	while ((pConsImpl->channelCount != 0 || pProvImpl->channelCount != 0
+		|| pConsImpl->closingWarmstandbyChannel.count != 0
+		|| pProvImpl->closingWarmstandbyChannel.count != 0)
+		&& rsslGetTimeMicro() < deadline)
+	{
+		ASSERT_GE(rsslReactorDispatch(wtf.pConsReactor, &dispatchOpts, &errorInfo), RSSL_RET_SUCCESS)
+			<< errorInfo.rsslError.text;
+		ASSERT_GE(rsslReactorDispatch(wtf.pProvReactor, &dispatchOpts, &errorInfo), RSSL_RET_SUCCESS)
+			<< errorInfo.rsslError.text;
+	}
+	EXPECT_EQ(pConsImpl->channelCount, 0);
+	EXPECT_EQ(pProvImpl->channelCount, 0);
+	EXPECT_EQ(pConsImpl->closingWarmstandbyChannel.count, 0u);
+	EXPECT_EQ(pProvImpl->closingWarmstandbyChannel.count, 0u);
+	wtfCleanupEvents();
 }
 
 void wtfInitDefaultLoginRequest(RsslRDMLoginRequest *pLoginRequest)
@@ -2033,7 +2071,8 @@ void wtfSendDefaultSourceDirectory(WtfSetupWarmStandbyOpts *pOpts, RsslRDMDirect
 }
 
 void wtfSetupWarmStandbyConnection(WtfSetupWarmStandbyOpts *pOpts, WtfWarmStandbyExpectedMode* pExpectedWarmStandbyMode, RsslRDMService *pActiveServerService,
-	RsslRDMService* pStandByServerService, RsslBool sendDirectoryRequest, RsslConnectionTypes connectionType, RsslBool multiLogin)
+	RsslRDMService* pStandByServerService, RsslBool sendDirectoryRequest, RsslConnectionTypes connectionType, RsslBool multiLogin,
+	RsslReactorLoginMsgRenewalEventCallback* pLoginRenewalEventCallback)
 {
 	RsslReactorSubmitMsgOptions submitOpts;
 	WtfEvent *pEvent;
@@ -2087,6 +2126,7 @@ void wtfSetupWarmStandbyConnection(WtfSetupWarmStandbyOpts *pOpts, WtfWarmStandb
 
 		pLoginRequests[0].userName = activeUserName;
 		ploginRequestCredentials[0].loginRequestMsg = &pLoginRequests[0];
+		ploginRequestCredentials[0].pLoginRenewalEventCallback = pLoginRenewalEventCallback;
 		pLoginRequestList[0] = &ploginRequestCredentials[0];
 
 		if (!pOpts->singleOpen)
@@ -2102,6 +2142,7 @@ void wtfSetupWarmStandbyConnection(WtfSetupWarmStandbyOpts *pOpts, WtfWarmStandb
 
 		pLoginRequests[1].userName = standbyUserName;
 		ploginRequestCredentials[1].loginRequestMsg = &pLoginRequests[1];
+		ploginRequestCredentials[1].pLoginRenewalEventCallback = pLoginRenewalEventCallback;
 		pLoginRequestList[1] = &ploginRequestCredentials[1];
 
 		wtf.ommConsumerRole.pLoginRequestList = pLoginRequestList;
@@ -2230,7 +2271,9 @@ void wtfSetupWarmStandbyConnection(WtfSetupWarmStandbyOpts *pOpts, WtfWarmStandb
 
 	if (multiLogin == RSSL_TRUE)
 	{
-		ASSERT_TRUE(rsslBufferIsEqual(&pEvent->rdmMsg.pRdmMsg->loginMsg.request.userName, &activeUserName));
+		RsslBuffer* pExpectedUserName = pOpts->reactorWarmStandbyGroupList[0].startingActiveServer.reactorConnectInfo.loginReqIndex == 0
+			? &activeUserName : &standbyUserName;
+		ASSERT_TRUE(rsslBufferIsEqual(&pEvent->rdmMsg.pRdmMsg->loginMsg.request.userName, pExpectedUserName));
 	}
 
 	if (!pOpts->provideLoginRefresh)
@@ -2429,7 +2472,9 @@ void wtfSetupWarmStandbyConnection(WtfSetupWarmStandbyOpts *pOpts, WtfWarmStandb
 
 	if (multiLogin == RSSL_TRUE)
 	{
-		ASSERT_TRUE(rsslBufferIsEqual(&pEvent->rdmMsg.pRdmMsg->loginMsg.request.userName, &standbyUserName));
+		RsslBuffer* pExpectedUserName = pOpts->reactorWarmStandbyGroupList[0].standbyServerList[0].reactorConnectInfo.loginReqIndex == 0
+			? &activeUserName : &standbyUserName;
+		ASSERT_TRUE(rsslBufferIsEqual(&pEvent->rdmMsg.pRdmMsg->loginMsg.request.userName, pExpectedUserName));
 	}
 
 	wtfInitDefaultLoginRefresh(&loginRefresh, true);
@@ -3185,6 +3230,16 @@ void wtfSubmitMsg(RsslReactorSubmitMsgOptions *pOpts, WtfComponent component,
 }
 
 RsslConnectionTypes wtfGetConnectionType() { return wtf.config.connType; }
+
+RsslReactor *wtfGetReactor(WtfComponent component)
+{
+	switch(component)
+	{
+		case WTF_TC_CONSUMER: return wtf.pConsReactor;
+		case WTF_TC_PROVIDER: return wtf.pProvReactor;
+		default: printf("wtfGetReactor: Unknown component type %d", component); abort(); return NULL;
+	}
+}
 
 RsslReactorChannel *wtfGetChannel(WtfComponent component, RsslUInt16 serverIndex)
 {

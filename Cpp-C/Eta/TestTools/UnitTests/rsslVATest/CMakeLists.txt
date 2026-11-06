@@ -43,6 +43,8 @@ target_include_directories(rsslVATest
 							PUBLIC
 								$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
 								#Needed for testing of internal functionality
+								$<BUILD_INTERFACE:${Eta_SOURCE_DIR}/Impl/Reactor>
+								$<BUILD_INTERFACE:${Eta_SOURCE_DIR}/Impl/Reactor/TunnelStream>
 								$<BUILD_INTERFACE:${Eta_SOURCE_DIR}/Impl/Reactor/Watchlist>
 								$<BUILD_INTERFACE:${Eta_SOURCE_DIR}/Impl/Reactor/Util>
 								$<BUILD_INTERFACE:${Eta_SOURCE_DIR}/Impl/Util/Include>

@@ -289,8 +289,11 @@ void OmmNiProviderImpl::removeItems()
 	_streamInfoList.clear();
 }
 
-void OmmNiProviderImpl::readCustomConfig( EmaConfigImpl* pConfigImpl )
+void OmmNiProviderImpl::readCustomConfig( EmaConfigImpl* pEmaConfigImpl )
 {
+	// Safety: only OmmNiProviderConfigImpl reaches readCustomConfig() on this class.
+	OmmNiProviderConfigImpl* pConfigImpl = static_cast<OmmNiProviderConfigImpl*>(pEmaConfigImpl);
+
 	_activeConfig.pDirectoryRefreshMsg = pConfigImpl->getDirectoryRefreshMsg();
 
 	try
@@ -342,7 +345,7 @@ void OmmNiProviderImpl::readCustomConfig( EmaConfigImpl* pConfigImpl )
 	if ( pConfigImpl->get<UInt64>( instanceNodeName + "RemoveItemsOnDisconnect", tmp ) )
 		_activeConfig.removeItemsOnDisconnect = ( tmp > 0 ? true : false );
 
-	_activeConfig.directoryAdminControl = static_cast<OmmNiProviderConfigImpl*>( pConfigImpl )->getAdminControlDirectory();
+	_activeConfig.directoryAdminControl = pConfigImpl->getAdminControlDirectory();
 
 	if ( ProgrammaticConfigure* ppc = pConfigImpl->getProgrammaticConfigure() )
 	{

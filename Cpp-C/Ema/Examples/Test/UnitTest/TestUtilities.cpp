@@ -1382,7 +1382,8 @@ void perfDecode( const FieldList& fl )
 
 bool comparingData(RsslBuffer& rsslBuffer, const refinitiv::ema::access::EmaString& emaString)
 {
-	if ( ( rsslBuffer.length == emaString.length() ) && ( memcmp(rsslBuffer.data, emaString.c_str(), rsslBuffer.length) == 0 ) )
+	if ((rsslBuffer.length == emaString.length()) &&
+        (rsslBuffer.length == 0 || memcmp(rsslBuffer.data, emaString.c_str(), rsslBuffer.length) == 0))
 	{
 		return true;
 	}

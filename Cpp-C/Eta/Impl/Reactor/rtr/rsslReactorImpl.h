@@ -253,7 +253,7 @@ RTR_C_INLINE void _reactorFreeSubmitMsgOptions(RsslReactorSubmitMsgOptionsImpl* 
 	{
 		RsslReactorSubmitMsgOptions* pSubmitMsgOptions = (RsslReactorSubmitMsgOptions*)pSubmitMsgOptionImpl;
 
-		if (pSubmitMsgOptions->pServiceName && pSubmitMsgOptions->pServiceName->data)
+		if (pSubmitMsgOptions->pServiceName)
 		{
 			free(pSubmitMsgOptions->pServiceName->data);
 			free(pSubmitMsgOptions->pServiceName);
@@ -281,6 +281,8 @@ RTR_C_INLINE void _reactorFreeSubmitMsgOptions(RsslReactorSubmitMsgOptionsImpl* 
 			}
 		}
 
+		/* copyReactorSubmitMsgOption allocates the RDM message separately from pMemoryLocation. */
+		free(pSubmitMsgOptions->pRDMMsg);
 		free(pSubmitMsgOptionImpl);
 	}
 }
@@ -688,7 +690,7 @@ RTR_C_INLINE RsslRet _rsslChannelCopyConnectionList(RsslReactorChannelImpl *pRea
 		}
 
 		rsslClearReactorChannelStatistic(pReactorChannel->pChannelStatistic);
-		pReactorChannel->statisticFlags = pOpts->statisticFlags;
+		pReactorChannel->statisticFlags = (RsslReactorChannelStatisticFlags)pOpts->statisticFlags;
 	}
 
 	if (rsslDeepCopyPreferredHostOpts(&(pReactorChannel->preferredHostOptions), &pOpts->preferredHostOptions) != RSSL_RET_SUCCESS)
@@ -846,6 +848,24 @@ RTR_C_INLINE void _rsslFreeReactorWSBServiceConfigImpl(RsslReactorWarmStandbyGro
 	}
 }
 
+/* Returns true if pLoginRequest aliases a login message in the credential list, rather than a private copy. */
+RTR_C_INLINE RsslBool _reactorLoginRequestIsShared(const RsslReactorOMMConsumerRole* pConsRole)
+{
+	RsslUInt32 credentialIndex;
+
+	if (pConsRole->pLoginRequestList == NULL)
+		return RSSL_FALSE;
+
+	for (credentialIndex = 0; credentialIndex < pConsRole->loginRequestMsgCredentialCount; credentialIndex++)
+	{
+		if (pConsRole->pLoginRequestList[credentialIndex] != NULL
+			&& pConsRole->pLoginRequest == pConsRole->pLoginRequestList[credentialIndex]->loginRequestMsg)
+			return RSSL_TRUE;
+	}
+
+	return RSSL_FALSE;
+}
+
 RTR_C_INLINE void _rsslFreeWarmStandbyHandler(RsslReactorWarmStandByHandlerImpl *pWarmStandByHandler, RsslUInt32 count, RsslBool freeWarmStandbyHandler)
 {
 	RsslUInt32 i, o, m;
@@ -862,10 +882,13 @@ RTR_C_INLINE void _rsslFreeWarmStandbyHandler(RsslReactorWarmStandByHandlerImpl 
 		for (o = 0; o < pReactorWarmStandByGroupImpl->startingActiveServer.perServiceBasedOptions.serviceNameCount; o++)
 		{
 			free(pReactorWarmStandByGroupImpl->startingActiveServer.perServiceBasedOptions.serviceNameList[o].data);
+			pReactorWarmStandByGroupImpl->startingActiveServer.perServiceBasedOptions.serviceNameList[o].data = NULL;
 		}
 		free(pReactorWarmStandByGroupImpl->startingActiveServer.perServiceBasedOptions.serviceNameList);
+		pReactorWarmStandByGroupImpl->startingActiveServer.perServiceBasedOptions.serviceNameList = NULL;
 
 		free(pReactorWarmStandByGroupImpl->startingActiveServer.reactorConnectInfoImpl.base.location.data);
+		pReactorWarmStandByGroupImpl->startingActiveServer.reactorConnectInfoImpl.base.location.data = NULL;
 		rsslFreeConnectOpts(&pReactorWarmStandByGroupImpl->startingActiveServer.reactorConnectInfoImpl.base.rsslConnectOptions);
 
 		for (m = 0; m < pReactorWarmStandByGroupImpl->standbyServerCount; m++)
@@ -873,14 +896,18 @@ RTR_C_INLINE void _rsslFreeWarmStandbyHandler(RsslReactorWarmStandByHandlerImpl 
 			for (o = 0; o < pReactorWarmStandByGroupImpl->standbyServerList[m].perServiceBasedOptions.serviceNameCount; o++)
 			{
 				free(pReactorWarmStandByGroupImpl->standbyServerList[m].perServiceBasedOptions.serviceNameList[o].data);
+				pReactorWarmStandByGroupImpl->standbyServerList[m].perServiceBasedOptions.serviceNameList[o].data = NULL;
 			}
 			free(pReactorWarmStandByGroupImpl->standbyServerList[m].perServiceBasedOptions.serviceNameList);
+			pReactorWarmStandByGroupImpl->standbyServerList[m].perServiceBasedOptions.serviceNameList = NULL;
 
 			free(pReactorWarmStandByGroupImpl->standbyServerList[m].reactorConnectInfoImpl.base.location.data);
+			pReactorWarmStandByGroupImpl->standbyServerList[m].reactorConnectInfoImpl.base.location.data = NULL;
 			rsslFreeConnectOpts(&pReactorWarmStandByGroupImpl->standbyServerList[m].reactorConnectInfoImpl.base.rsslConnectOptions);
 		}
 
 		free(pReactorWarmStandByGroupImpl->standbyServerList);
+		pReactorWarmStandByGroupImpl->standbyServerList = NULL;
 
 		/* Cleanup the service list */
 		while ((pLink = rsslQueueRemoveFirstLink(&pReactorWarmStandByGroupImpl->_serviceList)))
@@ -888,7 +915,9 @@ RTR_C_INLINE void _rsslFreeWarmStandbyHandler(RsslReactorWarmStandByHandlerImpl 
 			pReactorWarmStandbyServiceImpl = RSSL_QUEUE_LINK_TO_OBJECT(RsslReactorWarmStandbyServiceImpl, queueLink, pLink);
 			
 			free(pReactorWarmStandbyServiceImpl->pMemoryLocation);
+			pReactorWarmStandbyServiceImpl->pMemoryLocation = NULL;
 			free(pReactorWarmStandbyServiceImpl);
+			pReactorWarmStandbyServiceImpl = NULL;
 		}
 
 		rsslHashTableCleanup(&pReactorWarmStandByGroupImpl->_perServiceById);
@@ -897,12 +926,14 @@ RTR_C_INLINE void _rsslFreeWarmStandbyHandler(RsslReactorWarmStandByHandlerImpl 
 		{
 			_rsslFreeReactorWSBServiceConfigImpl(pReactorWarmStandByGroupImpl);
 			free(pReactorWarmStandByGroupImpl->pActiveServiceConfigList);
+			pReactorWarmStandByGroupImpl->pActiveServiceConfigList = NULL;
 		}
 
 		if (pReactorWarmStandByGroupImpl->pActiveServiceConfig)
 		{
 			rsslHashTableCleanup(pReactorWarmStandByGroupImpl->pActiveServiceConfig);
 			free(pReactorWarmStandByGroupImpl->pActiveServiceConfig);
+			pReactorWarmStandByGroupImpl->pActiveServiceConfig = NULL;
 		}
 	}
 
@@ -920,6 +951,10 @@ RTR_C_INLINE void _rsslFreeWarmStandbyHandler(RsslReactorWarmStandByHandlerImpl 
 					pConsRole->pLoginRequestList[j]->loginRequestMsg = NULL;
 				}
 			}
+
+			/* pLoginRequestList[0] is the base of the single contiguous struct array allocated in _reactorChannelCopyRole (via tmpLoginRequestArray) */
+			if (pConsRole->loginRequestMsgCredentialCount > 0)
+				free(pConsRole->pLoginRequestList[0]);
 
 			free(pConsRole->pLoginRequestList);
 			pConsRole->pLoginRequestList = NULL;
@@ -983,21 +1018,25 @@ RTR_C_INLINE void _rsslFreeWarmStandbyHandler(RsslReactorWarmStandByHandlerImpl 
 	if (pWarmStandByHandler->rdmLoginRefresh.userName.data)
 	{
 		free(pWarmStandByHandler->rdmLoginRefresh.userName.data);
+		pWarmStandByHandler->rdmLoginRefresh.userName.data = NULL;
 	}
 
 	if (pWarmStandByHandler->rdmLoginRefresh.applicationId.data)
 	{
 		free(pWarmStandByHandler->rdmLoginRefresh.applicationId.data);
+		pWarmStandByHandler->rdmLoginRefresh.applicationId.data = NULL;
 	}
 
 	if (pWarmStandByHandler->rdmLoginRefresh.applicationName.data)
 	{
 		free(pWarmStandByHandler->rdmLoginRefresh.applicationName.data);
+		pWarmStandByHandler->rdmLoginRefresh.applicationName.data = NULL;
 	}
 
 	if (pWarmStandByHandler->rdmLoginRefresh.position.data)
 	{
 		free(pWarmStandByHandler->rdmLoginRefresh.position.data);
+		pWarmStandByHandler->rdmLoginRefresh.position.data = NULL;
 	}
 
 	/* Free trace buffer name if any */
@@ -1015,11 +1054,17 @@ RTR_C_INLINE void _rsslFreeWarmStandbyHandler(RsslReactorWarmStandByHandlerImpl 
 	{
 		pSubmitMsgOptionsImpl = RSSL_QUEUE_LINK_TO_OBJECT(RsslReactorSubmitMsgOptionsImpl, submitMsgLink, pLink);
 		_reactorFreeSubmitMsgOptions(pSubmitMsgOptionsImpl);
+		pSubmitMsgOptionsImpl = NULL;
 	}
 
+	/* Clear pointers and count so a repeated release of the same handler does not free again. */
 	free(pWarmStandByHandler->wsbChannelInfoImpl.base.socketIdList);
+	pWarmStandByHandler->wsbChannelInfoImpl.base.socketIdList = NULL;
 	free(pWarmStandByHandler->wsbChannelInfoImpl.base.oldSocketIdList);
+	pWarmStandByHandler->wsbChannelInfoImpl.base.oldSocketIdList = NULL;
 	free(pWarmStandByHandler->warmStandbyGroupList);
+	pWarmStandByHandler->warmStandbyGroupList = NULL;
+	pWarmStandByHandler->warmStandbyGroupCount = 0;
 
 	if (freeWarmStandbyHandler)
 	{

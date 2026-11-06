@@ -482,7 +482,9 @@ void wtfSetupConnection(WtfSetupConnectionOpts *pOpts, RsslConnectionTypes conne
 void wtfSetupConnectionList(WtfSetupConnectionOpts* pOpts, RsslConnectionTypes connectionType, RsslBool noEventsExpected, RsslUInt16 serverIndex = 0);
 
 void wtfSetupWarmStandbyConnection(WtfSetupWarmStandbyOpts *pOpts, WtfWarmStandbyExpectedMode* pExpectedWarmStandbyMode, 
-	RsslRDMService *pActiveServerService, RsslRDMService* pStandByServerService, RsslBool sendDirectoryRequest = RSSL_FALSE, RsslConnectionTypes connectionType = RSSL_CONN_TYPE_SOCKET, RsslBool multiLogin = RSSL_FALSE);
+	RsslRDMService *pActiveServerService, RsslRDMService* pStandByServerService, RsslBool sendDirectoryRequest = RSSL_FALSE,
+		RsslConnectionTypes connectionType = RSSL_CONN_TYPE_SOCKET, RsslBool multiLogin = RSSL_FALSE,
+		RsslReactorLoginMsgRenewalEventCallback* pLoginRenewalEventCallback = NULL);
 
 void wtfSetupConnectionServerFromConnectionList(WtfSetupWarmStandbyOpts *pOpts, RsslConnectionTypes connectionType = RSSL_CONN_TYPE_SOCKET, RsslBool multiLogin = RSSL_FALSE);
 
@@ -510,6 +512,9 @@ void wtfInitDefaultLoginRequest(RsslRDMLoginRequest *pLoginRequest);
 
 /* Initializes a default login refresh for a provider to send. */
 void wtfInitDefaultLoginRefresh(RsslRDMLoginRefresh *pLoginRefresh, bool supportWarmStandby = false);
+
+/* Retrieves the reactor of the component. */
+RsslReactor *wtfGetReactor(WtfComponent component);
 
 /* Retrieves the channel of the component. */
 RsslReactorChannel *wtfGetChannel(WtfComponent component, RsslUInt16 serverIndex = 0);

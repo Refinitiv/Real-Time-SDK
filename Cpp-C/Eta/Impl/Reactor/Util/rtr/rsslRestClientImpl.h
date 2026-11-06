@@ -9,10 +9,6 @@
 #ifndef __RSSL_REST_CLIENT_IMPL
 #define __RSSL_REST_CLIENT_IMPL
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #include "rtr/rsslTypes.h"
 #include "rtr/rsslTransport.h"
 #include "rtr/rsslDataPackage.h"
@@ -28,6 +24,10 @@ extern "C" {
  *	@addtogroup RSSL REST CLIENT used internally by the Reactor and EMA C++
  *	@{
  */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 extern RsslBuffer rssl_rest_service_discovery_token_scope;
 extern RsslBuffer rssl_rest_authorization_text;
@@ -67,10 +67,6 @@ extern RsslBuffer rssl_rest_client_assertion;
 #define RSSL_REST_INIT_SVC_DIS_BUF_SIZE 9216
 #define RSSL_REST_ADDITIONAL_REQ_AUTH_LENGTH 95 /* Support for both password and refresh_token grant types*/
 #define RSSL_REST_STORE_HOST_AND_PORT_BUF_SIZE 256 /* Enough size to store max domain name(63) and port(5)*/
-    
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /**
 * @brief RsslRestProxyArgs provides users to specify proxy arguments

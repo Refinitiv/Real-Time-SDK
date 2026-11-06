@@ -420,32 +420,6 @@ RTR_C_INLINE void rsslClearRsslGetJsonErrorParams(RsslGetJsonErrorParams *pError
 RSSL_RJC_API RsslRet rsslGetConverterJsonMsg(RsslJsonConverter pConverter, RsslGetJsonMsgOptions *pOptions, RsslBuffer *pOutBuffer, RsslJsonConverterError *pError);
 
 /**
- * @brief Options for rsslJsonBuildTerminateStream.
- */
-typedef struct
-{
-	RsslInt32 errorCode;	/*!< Error code to use in message. */
-	RsslBuffer text;		/*!< Text to include in message. */
-} RsslJsonBuildTerminateStreamOptions;
-
-/**
- * @brief Clears an RsslJsonBuildTerminateStreamOptions structure.
- */
-RTR_C_INLINE void rsslClearJsonBuildTerminateStreamOptions(RsslJsonBuildTerminateStreamOptions *pOptions)
-{
-	memset(pOptions, 0, sizeof(RsslJsonBuildTerminateStreamOptions));
-}
-
-/**
- * @brief Builds a JSON message for terminating a stream. For Ajax connections only.
- * @param pConverter Converter object that will convert between JSON and RSSL.
- * @param pOutBuffer Output buffer to store the copied JSON-formatted message. RsslBuffer::data will be set to the converter's buffer memory.
- * @param pOptions Options structure.
- * @param pError Error structure that will be populated with additional information if an error occurs.
- **/
-RSSL_RJC_API RsslRet rsslJsonBuildTerminateStream(RsslJsonConverter pConverter, RsslJsonBuildTerminateStreamOptions *pOptions, RsslBuffer *pOutBuffer, RsslJsonConverterError *pError);
-
-/**
  * @brief Populates an RsslGetJsonErrorParam structure with current error state values
  * @param pConverter Converter object that will convert between JSON and RSSL.
  * @param pOptions Options structure.

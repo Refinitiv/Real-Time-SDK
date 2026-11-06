@@ -1103,6 +1103,7 @@ void tunnelStreamMaxMsgSizeTest(bool enableWatchlist)
 		rsslClearTunnelStreamInfo(&streamInfo);
 		ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamGetInfo(pConsTunnelStream, &streamInfo, &errorInfo));
 		ASSERT_EQ(1, streamInfo.buffersUsed);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamReleaseBuffer(pBuffer, &errorInfo));
 
 		/* Provider gets a tunnelstream buffer. This should succeed. */
 		ASSERT_TRUE((pBuffer = rsslTunnelStreamGetBuffer(pProvTunnelStream, &tsGetBufferOptions, &errorInfo)) != NULL);
@@ -1110,6 +1111,7 @@ void tunnelStreamMaxMsgSizeTest(bool enableWatchlist)
 		rsslClearTunnelStreamInfo(&streamInfo);
 		ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamGetInfo(pProvTunnelStream, &streamInfo, &errorInfo));
 		ASSERT_EQ(1, streamInfo.buffersUsed);
+		ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamReleaseBuffer(pBuffer, &errorInfo));
 
 		/* Close the tunnelstreams. */
 		rsslClearTunnelStreamCloseOptions(&tsCloseOptions);
@@ -1283,26 +1285,29 @@ void tunnelStreamBufferUsedTest(bool enableWatchlist)
 
 		}
 
-		/* release the tunnelstream buffers and check the numbers */
-		for (int i = BUFFERS_TO_TEST - 1; i >= 0; --i)
-		{
-			ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamReleaseBuffer(pConsBuffers[i], &errorInfo));
+		const auto releaseBuffers = [&]() {
+			/* release the tunnelstream buffers and check the numbers */
+			for (int i = BUFFERS_TO_TEST - 1; i >= 0; --i)
+			{
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamReleaseBuffer(pConsBuffers[i], &errorInfo));
 
-			rsslClearTunnelStreamInfo(&streamInfo);
-			ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamGetInfo(pConsTunnelStream, &streamInfo, &errorInfo));
-			ASSERT_EQ(i, streamInfo.buffersUsed);
+				rsslClearTunnelStreamInfo(&streamInfo);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamGetInfo(pConsTunnelStream, &streamInfo, &errorInfo));
+				ASSERT_EQ(i, streamInfo.buffersUsed);
 
-			/* check it twice : provider buffer is not released yet */
-			rsslClearTunnelStreamInfo(&streamInfo);
-			ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamGetInfo(pProvTunnelStream, &streamInfo, &errorInfo));
-			ASSERT_EQ(i + 1, streamInfo.buffersUsed);
+				/* check it twice : provider buffer is not released yet */
+				rsslClearTunnelStreamInfo(&streamInfo);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamGetInfo(pProvTunnelStream, &streamInfo, &errorInfo));
+				ASSERT_EQ(i + 1, streamInfo.buffersUsed);
 
-			ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamReleaseBuffer(pProvBuffers[i], &errorInfo));
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamReleaseBuffer(pProvBuffers[i], &errorInfo));
 
-			rsslClearTunnelStreamInfo(&streamInfo);
-			ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamGetInfo(pProvTunnelStream, &streamInfo, &errorInfo));
-			ASSERT_EQ(i, streamInfo.buffersUsed);
-		}
+				rsslClearTunnelStreamInfo(&streamInfo);
+				ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamGetInfo(pProvTunnelStream, &streamInfo, &errorInfo));
+				ASSERT_EQ(i, streamInfo.buffersUsed);
+			}
+		};
+		releaseBuffers();
 
 		/* do it again : getting tunnelstream buffers to check GetInfo value consistency */
 		for (int i = 0; i < BUFFERS_TO_TEST; ++i)
@@ -1318,8 +1323,9 @@ void tunnelStreamBufferUsedTest(bool enableWatchlist)
 			rsslClearTunnelStreamInfo(&streamInfo);
 			ASSERT_EQ(RSSL_RET_SUCCESS, rsslTunnelStreamGetInfo(pProvTunnelStream, &streamInfo, &errorInfo));
 			ASSERT_EQ(i + 1, streamInfo.buffersUsed);
-
 		}
+
+		releaseBuffers();
 
 		/* Close the tunnelstreams. */
 		rsslClearTunnelStreamCloseOptions(&tsCloseOptions);

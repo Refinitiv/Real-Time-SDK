@@ -2821,6 +2821,13 @@ RsslRet rsslUninitialize()
 
 		/* Unset the flag here as it is needed by rsslSocketUninitialize()*/
 		multiThread = 0;
+
+		/* Allow mutexFuncs to be re-selected on the next rsslInitialize() call based on
+		   its locking type. Otherwise mutexFuncs stays permanently pinned (real vs. dummy)
+		   to whichever locking type happened to be used by the very first rsslInitialize()
+		   call of the process, silently disabling real locking for every later re-init
+		   that requests actual locking (e.g. after an earlier RSSL_LOCK_NONE session). */
+		RTR_ATOMIC_SET(initMutexFucs,0);
 	}
 	
 	return RSSL_RET_SUCCESS;

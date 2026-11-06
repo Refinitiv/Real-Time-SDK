@@ -1673,6 +1673,22 @@ allocationFailed:
 	return RSSL_RET_FAILURE;
 }
 
+static RsslBool _compareRsslBufferLists(
+	const RsslBuffer *pBufList1, RsslUInt32 count1,
+	const RsslBuffer *pBufList2, RsslUInt32 count2)
+{
+	if (count1 != count2)
+		return RSSL_FALSE;
+
+	for (RsslUInt32 i = 0; i < count1; ++i)
+	{
+		if (rsslBufferIsEqual(&pBufList1[i], &pBufList2[i]) == RSSL_FALSE)
+			return RSSL_FALSE;
+	}
+
+	return RSSL_TRUE;
+}
+
 static RsslBool wlWarmStandbyCompareRDMServiceInfo(RsslReactorWarmStandbyGroupImpl *pReactorWarmStandByGroupImpl, WlServiceCache *pServiceCache)
 {
 	RsslQueueLink* pLink = NULL;
@@ -1698,21 +1714,15 @@ static RsslBool wlWarmStandbyCompareRDMServiceInfo(RsslReactorWarmStandbyGroupIm
 
 				/* Compares all attributes of service Info except Vendor and IsSource */
 
-				if (pServiceInfo->serviceName.length == pOtherServiceInfo->serviceName.length)
-				{
-					if (memcmp(pServiceInfo->serviceName.data, pOtherServiceInfo->serviceName.data, pServiceInfo->serviceName.length) != 0)
-					{
-						return RSSL_FALSE;
-					}
-				}
-				else
-				{
+				if (rsslBufferIsEqual(&pServiceInfo->serviceName, &pOtherServiceInfo->serviceName) == RSSL_FALSE)
 					return RSSL_FALSE;
-				}
 
 				if (pServiceInfo->capabilitiesCount == pOtherServiceInfo->capabilitiesCount)
 				{
-					if (memcmp(pServiceInfo->capabilitiesList, pOtherServiceInfo->capabilitiesList, pServiceInfo->capabilitiesCount) != 0)
+					if (pServiceInfo->capabilitiesCount > 0 &&
+						memcmp(pServiceInfo->capabilitiesList,
+							pOtherServiceInfo->capabilitiesList,
+							pServiceInfo->capabilitiesCount * sizeof(RsslUInt)) != 0)
 					{
 						return RSSL_FALSE;
 					}
@@ -1722,29 +1732,13 @@ static RsslBool wlWarmStandbyCompareRDMServiceInfo(RsslReactorWarmStandbyGroupIm
 					return RSSL_FALSE;
 				}
 
-				if (pServiceInfo->dictionariesProvidedCount == pOtherServiceInfo->dictionariesProvidedCount)
-				{
-					if (memcmp(pServiceInfo->dictionariesProvidedList, pOtherServiceInfo->dictionariesProvidedList, pServiceInfo->dictionariesProvidedCount) != 0)
-					{
-						return RSSL_FALSE;
-					}
-				}
-				else
-				{
+				if (_compareRsslBufferLists(pServiceInfo->dictionariesProvidedList, pServiceInfo->dictionariesProvidedCount,
+					pOtherServiceInfo->dictionariesProvidedList, pOtherServiceInfo->dictionariesProvidedCount) == RSSL_FALSE)
 					return RSSL_FALSE;
-				}
 
-				if (pServiceInfo->dictionariesUsedCount == pOtherServiceInfo->dictionariesUsedCount)
-				{
-					if (memcmp(pServiceInfo->dictionariesUsedList, pOtherServiceInfo->dictionariesUsedList, pServiceInfo->dictionariesUsedCount) != 0)
-					{
-						return RSSL_FALSE;
-					}
-				}
-				else
-				{
+				if (_compareRsslBufferLists(pServiceInfo->dictionariesUsedList, pServiceInfo->dictionariesUsedCount,
+					pOtherServiceInfo->dictionariesUsedList, pOtherServiceInfo->dictionariesUsedCount) == RSSL_FALSE)
 					return RSSL_FALSE;
-				}
 
 				if (pServiceInfo->qosCount == pOtherServiceInfo->qosCount)
 				{
@@ -1778,17 +1772,8 @@ static RsslBool wlWarmStandbyCompareRDMServiceInfo(RsslReactorWarmStandbyGroupIm
 					return RSSL_FALSE;
 				}
 
-				if (pServiceInfo->itemList.length == pOtherServiceInfo->itemList.length)
-				{
-					if (memcmp(pServiceInfo->itemList.data, pOtherServiceInfo->itemList.data, pServiceInfo->itemList.length) != 0)
-					{
-						return RSSL_FALSE;
-					}
-				}
-				else
-				{
+				if (rsslBufferIsEqual(&pServiceInfo->itemList, &pOtherServiceInfo->itemList) == RSSL_FALSE)
 					return RSSL_FALSE;
-				}
 
 				if (pServiceInfo->supportsOutOfBandSnapshots != pOtherServiceInfo->supportsOutOfBandSnapshots)
 				{
@@ -5148,8 +5133,14 @@ static RsslRet wlStreamSubmitMsg(RsslWatchlistImpl *pWatchlistImpl,
 					{
 						WlLoginStream *pLoginStream = (WlLoginStream*)pStream;
 						wlUnsetStreamFromPendingLists(&pWatchlistImpl->base, &pStream->base);
-						if (pWatchlistImpl->login.pStream)
+						/* Free the closed stream unless it is still the active login stream; RDM_LG_MT_CLOSE detaches it first. */
+						if (pLoginStream != pWatchlistImpl->login.pStream)
 						{
+							/* The current login request must not keep a pointer to the stream being freed. */
+							WlLoginRequest *pCurrentRequest = pWatchlistImpl->login.pRequest ? pWatchlistImpl->login.pRequest[pWatchlistImpl->login.index] : NULL;
+							if (pCurrentRequest && pCurrentRequest->base.pStream == &pLoginStream->base)
+								pCurrentRequest->base.pStream = NULL;
+
 							wlLoginStreamDestroy(pLoginStream);
 						}
 						break;

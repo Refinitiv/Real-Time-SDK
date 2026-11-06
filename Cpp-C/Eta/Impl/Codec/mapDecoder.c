@@ -25,6 +25,14 @@ RSSL_API RsslRet rsslDecodeMap(
 	_levelInfo = &oIter->_levelInfo[++oIter->_decodingLevel]; if (oIter->_decodingLevel >= RSSL_ITER_MAX_LEVELS) return RSSL_RET_ITERATOR_OVERRUN;
 	_rsslSetupDecodeIterator(_levelInfo, RSSL_DT_MAP, oMap); 
 
+	// Reset output fields so a caller reusing oMap across decodes (e.g. pooled decoder)
+	// doesn't retain a stale summary-data pointer if this decode returns early.
+	oMap->flags = 0;
+	oMap->encSetDefs.data = 0;
+	oMap->encSetDefs.length = 0;
+	oMap->encSummaryData.data = 0;
+	oMap->encSummaryData.length = 0;
+
 	_endBufPtr = _levelInfo->_endBufPtr;
 	position = oIter->_curBufPtr;
 
@@ -33,7 +41,7 @@ RSSL_API RsslRet rsslDecodeMap(
 		_endOfList(oIter);
 		return RSSL_RET_NO_DATA;
 	}
-	else if (_endBufPtr - position < 5)
+	if (_endBufPtr - position < 5)
 		return RSSL_RET_INCOMPLETE_DATA;
 
 	/* extract flags, keyDataFormat and _containerType */

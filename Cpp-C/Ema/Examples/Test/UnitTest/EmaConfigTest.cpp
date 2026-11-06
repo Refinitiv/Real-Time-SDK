@@ -10,6 +10,7 @@
 #include "EmaAppClient.h"
 #include "OmmConsumerConfigImpl.h"
 #include "OmmConsumerImpl.h"
+#include "OmmIProviderConfigImpl.h"
 #include "OmmIProviderImpl.h"
 #include "OmmNiProviderImpl.h"
 #include "OmmNiProviderConfigImpl.h"
@@ -97,6 +98,24 @@ const char* EmaConfigTest::enumTableFileNameTest = "./enumtypeTest.def";
 
 const char* EmaConfigTest::fieldDictionaryFileNameDefault = "./RDMFieldDictionary";
 const char* EmaConfigTest::enumTableFileNameDefault = "./enumtype.def";
+
+TEST_F(EmaConfigTest, testNiProviderDirectoryName)
+{
+	OmmNiProviderConfigImpl config(configPath);
+	EmaString directoryName;
+
+	EXPECT_TRUE(config.getDirectoryName(config.getConfiguredName(), directoryName));
+	EXPECT_TRUE(directoryName == "Directory_2");
+}
+
+TEST_F(EmaConfigTest, testIProviderDirectoryName)
+{
+	OmmIProviderConfigImpl config(configPath);
+	EmaString directoryName;
+
+	EXPECT_TRUE(config.getDirectoryName(config.getConfiguredName(), directoryName));
+	EXPECT_TRUE(directoryName == "Directory_2");
+}
 
 // change applicationId and applicationName, check that new values are
 // propagated to the login request message

@@ -75,6 +75,23 @@ protected:
     rtr_msgb_t* inputBuffer;
 	RsslSocketChannel* pRsslSocketChannel; // Cleaning up the socket channel after each test to avoid memory leaks
     
+    /* Releases pRsslSocketChannel and its session, then clears the member so it is not freed twice */
+    void releaseSocketChannel()
+    {
+        if (pRsslSocketChannel != NULL)
+        {
+            if (pRsslSocketChannel->rwsSession != NULL)
+            {
+                rwsReleaseSession((rwsSession_t*)pRsslSocketChannel->rwsSession);
+                free(pRsslSocketChannel->rwsSession);
+                pRsslSocketChannel->rwsSession = NULL;
+            }
+
+            free(pRsslSocketChannel);
+            pRsslSocketChannel = NULL;
+        }
+    }
+
     virtual void SetUp() override
     {
         memset(&error, 0, sizeof(RsslError));
@@ -97,18 +114,7 @@ protected:
             rtr_smplcDropRef(bufferPool);
             bufferPool = NULL;
         }
-        if (pRsslSocketChannel != NULL)
-        {
-            if (pRsslSocketChannel->rwsSession != NULL)
-            {
-                rwsReleaseSession((rwsSession_t*)pRsslSocketChannel->rwsSession);
-                free(pRsslSocketChannel->rwsSession);
-                pRsslSocketChannel->rwsSession = NULL;
-            }
-
-			free(pRsslSocketChannel);
-            pRsslSocketChannel = NULL;
-        }
+        releaseSocketChannel();
         rsslUninitialize();
 
         resetDeadlockTimer();
@@ -1125,7 +1131,7 @@ TEST_F(RwsValidateWebSocketRequestTests, MalformedPercentEscapesInGetRequest)
         wsServer.version = 13;
         serverSocketChannel.rwsServer = &wsServer;
 
-        RsslSocketChannel* pRsslSocketChannel = initSocketChannelWithMock(&serverSocketChannel, DEFAULT_INPUT_BUFFER_SIZE);
+        initSocketChannelWithMock(&serverSocketChannel, DEFAULT_INPUT_BUFFER_SIZE);
 
         std::string handshakeText = "GET /WebSocket?param=value=";
         handshakeText += malformedEscape;
@@ -1147,6 +1153,7 @@ TEST_F(RwsValidateWebSocketRequestTests, MalformedPercentEscapesInGetRequest)
         EXPECT_TRUE(strncmp("HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=UTF-8\r\nConnection: close\r\n\r\n", writeTransportBuffer, writeTransportBufferLength) == 0);
 
         free(handshake);
+        releaseSocketChannel();
     }
 }
 

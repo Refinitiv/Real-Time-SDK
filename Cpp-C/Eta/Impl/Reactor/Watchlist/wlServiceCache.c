@@ -732,11 +732,13 @@ RsslRet rscUpdateService(WlServiceCache *pServiceCache, RDMCachedService *pCache
 						pCachedInfo->qosCount = pUpdatedInfo->qosCount;
 						pCachedInfo->qosList = (RsslQos*)malloc(qosListSize);
 						verify_malloc(pCachedInfo->qosList, pErrorInfo, RSSL_RET_FAILURE);
-						memcpy(pCachedInfo->qosList, pUpdatedInfo->qosList, qosListSize);
+						if (qosListSize > 0)
+							memcpy(pCachedInfo->qosList, pUpdatedInfo->qosList, qosListSize);
 
 						/* Sort the QoS list from best to worst. */
-						qsort(pCachedInfo->qosList, pCachedInfo->qosCount, sizeof(RsslQos),
-								rscCompareQos);
+						if (pCachedInfo->qosCount > 1)
+							qsort(pCachedInfo->qosList, pCachedInfo->qosCount, sizeof(RsslQos),
+									rscCompareQos);
 					}
 					else if (!(pCachedInfo->flags & RDM_SVC_IFF_HAS_QOS))
 					{

@@ -715,7 +715,8 @@ char * rwfReal64tosOpts(char *str, RsslUInt32 strlen, RsslReal *iVal, rwfTosOpti
 
 	if (iVal->value < 0)
 	{
-		value = -iVal->value;
+		/* Negate in unsigned arithmetic; -iVal->value would be UB when iVal->value is INT64_MIN. */
+		value = (RsslUInt64)0 - (RsslUInt64)iVal->value;
 		isNegative = 1;
 	}
 	else
@@ -840,6 +841,7 @@ char * rwfReal64tosOpts(char *str, RsslUInt32 strlen, RsslReal *iVal, rwfTosOpti
 RsslRet rwf_atonumber_end_trailzero(const char** ptr, const char** endptr, volatile RsslInt64* result, int* foundDigit, RsslInt64* trailzerovalue, int* trailzerocount, RsslInt64 maxVal, int* nextDigit,
 	volatile RsslInt64* tempValue, int* isNeg, int* retValue)
 {
+	RsslInt64 sum;
 	while ((**ptr != '\0') && _rtr_acisdigit(**ptr))
 	{
 		/* Handle overflow from multiplication */
@@ -848,7 +850,7 @@ RsslRet rwf_atonumber_end_trailzero(const char** ptr, const char** endptr, volat
 			return RSSL_RET_INVALID_DATA;
 		}
 
-		*tempValue = (*result) * 10;
+		*tempValue = (RsslInt64)((RsslUInt64)(*result) * 10);
 
 		// Checks overflow for negative values.
 		if (*result < 0 && *tempValue >= 0)
@@ -857,14 +859,15 @@ RsslRet rwf_atonumber_end_trailzero(const char** ptr, const char** endptr, volat
 		}
 
 		*nextDigit = _rtr_actoint(**ptr);
+		sum = (RsslInt64)((RsslUInt64)*tempValue + (RsslUInt64)*nextDigit);
 		if (*isNeg)
 		{
-			if ((*tempValue + *nextDigit == -maxVal - 1))
+			if (sum == -maxVal - 1)
 			{
 				/* Checks to ensure that this is last digit */
 				if (*ptr == *endptr)
 				{
-					*result = (*tempValue) + *nextDigit;
+					*result = sum;
 					*trailzerocount = 0;
 					(*ptr)++;
 					return RSSL_RET_SUCCESS;
@@ -874,18 +877,18 @@ RsslRet rwf_atonumber_end_trailzero(const char** ptr, const char** endptr, volat
 		else
 		{
 			/* Handle overflow from addition */
-			if (*tempValue + *nextDigit < 0)
+			if (sum < 0)
 			{
 				return RSSL_RET_INVALID_DATA;
 			}
 		}
 
 		/* Handle overflow from addition */
-		if (*tempValue + *nextDigit < *tempValue)
+		if (sum < *tempValue)
 		{
-			if (isNeg && ((*tempValue + *nextDigit) == -maxVal - 1))
+			if (isNeg && (sum == -maxVal - 1))
 			{
-				*result = (*tempValue) + *nextDigit;
+				*result = sum;
 				*trailzerocount = 0;
 				(*ptr)++;
 				continue;
@@ -909,7 +912,7 @@ RsslRet rwf_atonumber_end_trailzero(const char** ptr, const char** endptr, volat
 		}
 		if (*foundDigit != 2)
 			*foundDigit = 1;
-		*result = (*tempValue) + *nextDigit;
+		*result = sum;
 		(*ptr)++;
 	}
 
@@ -978,13 +981,14 @@ RsslRet rwf_atonumber_end_trailzero(const char** ptr, const char** endptr, volat
 	returnVal = RSSL_RET_SUCCESS; \
 	while ((ptr <= endstr) && _rtr_acisdigit(*ptr)) \
 	{ \
+		RsslInt64 sum; \
 		if ( result > maxVal/10 ) \
 		{ \
 			returnVal = RSSL_RET_INVALID_DATA; \
 			break; \
 		} \
 		foundDigit = 1; \
-		tempValue = result * 10; \
+		tempValue = (RsslInt64)((RsslUInt64)(result) * 10); \
 		if (result < 0) \
 		{ \
 			if (tempValue > result) \
@@ -995,18 +999,19 @@ RsslRet rwf_atonumber_end_trailzero(const char** ptr, const char** endptr, volat
 			} \
 		} \
 		nextDigit = _rtr_actoint(*ptr); \
-		if (isNeg && (tempValue + nextDigit == -maxVal - 1)) \
+		sum = (RsslInt64)((RsslUInt64)tempValue + (RsslUInt64)nextDigit); \
+		if (isNeg && (sum == -maxVal - 1)) \
 		{ \
-			result = tempValue + nextDigit; \
+			result = sum; \
 			ptr++; \
 			break; \
 		} \
-		if ( tempValue + nextDigit < tempValue ) \
+		if ( sum < tempValue ) \
 		{ \
 			returnVal = RSSL_RET_INVALID_DATA; \
 			break; \
 		} \
-		result = tempValue + nextDigit; \
+		result = sum; \
 		ptr++; \
 	}
 
@@ -1173,7 +1178,7 @@ RsslRet rwf_storeal64( RsslReal *oReal64, const char *strptr )
 			{
 				oReal64->isBlank = RSSL_FALSE;
 				oReal64->hint = RSSL_RH_EXPONENT0 - exponent;
-				oReal64->value = (isNeg ? -1 * value : value);
+				oReal64->value = (isNeg ? (RsslInt64)((RsslUInt64)0 - (RsslUInt64)value) : value);
 			}
 			else
 				return RSSL_RET_INVALID_DATA;
@@ -1206,7 +1211,7 @@ RsslRet rwf_storeal64( RsslReal *oReal64, const char *strptr )
 			{
 				RsslInt64	multiplyValue;
 
-				multiplyValue = value * denominator;
+				multiplyValue = (RsslInt64)((RsslUInt64)value * (RsslUInt64)denominator);
 				/*Check overflow by multiplying*/
 				if (value != 0 && multiplyValue / value != denominator)
 					return RSSL_RET_INVALID_DATA;
@@ -1217,7 +1222,7 @@ RsslRet rwf_storeal64( RsslReal *oReal64, const char *strptr )
 
 				value = multiplyValue + numerator;
 				oReal64->isBlank = RSSL_FALSE;
-				oReal64->value = (isNeg ? -1 * value : value);
+				oReal64->value = (isNeg ? (RsslInt64)((RsslUInt64)0 - (RsslUInt64)value) : value);
 			}
 			else
 				return RSSL_RET_INVALID_DATA;
@@ -1239,7 +1244,7 @@ RsslRet rwf_storeal64( RsslReal *oReal64, const char *strptr )
 		{
 			/* value stays as value */
 			oReal64->isBlank = RSSL_FALSE;
-			oReal64->value = (isNeg ? -1 * value : value);
+			oReal64->value = (isNeg ? (RsslInt64)((RsslUInt64)0 - (RsslUInt64)value) : value);
 		}
 		else
 			return RSSL_RET_INVALID_DATA;
@@ -1275,19 +1280,19 @@ RsslRet rwf_storeal64( RsslReal *oReal64, const char *strptr )
 				{
 					if ( trailzerovalue > MAX_INT64DIV10 )
 						break;
-					trailzerovalue = trailzerovalue * 10;
+					trailzerovalue = (RsslInt64)((RsslUInt64)trailzerovalue * 10);
 					trailzerocount--;
 				}
 				if ( trailzerocount > 7 )
 					return RSSL_RET_INVALID_DATA;
 			}
 			oReal64->hint = RSSL_RH_EXPONENT0 + (RsslUInt8)trailzerocount;
-			oReal64->value = (isNeg ? -1 * value : value);
+			oReal64->value = (isNeg ? (RsslInt64)((RsslUInt64)0 - (RsslUInt64)value) : value);
 		}
 		else
 		{
 			oReal64->hint = RSSL_RH_EXPONENT0;
-			oReal64->value = (isNeg ? -1 * value : value);
+			oReal64->value = (isNeg ? (RsslInt64)((RsslUInt64)0 - (RsslUInt64)value) : value);
 		}
 	}
 	else if (*strptr == '\0')
@@ -1436,7 +1441,7 @@ RsslRet rwf_storeal64_size( RsslReal *oReal64, const char *strptr, const char *e
 			{
 				oReal64->isBlank = RSSL_FALSE;
 				oReal64->hint = RSSL_RH_EXPONENT0 - exponent;
-				oReal64->value = (isNeg ? -1 * value : value);
+				oReal64->value = (isNeg ? (RsslInt64)((RsslUInt64)0 - (RsslUInt64)value) : value);
 			}
 			else
 				return RSSL_RET_INVALID_DATA;
@@ -1480,7 +1485,7 @@ RsslRet rwf_storeal64_size( RsslReal *oReal64, const char *strptr, const char *e
 			{
 				RsslInt64	multiplyValue;
 
-				multiplyValue = value * denominator;
+				multiplyValue = (RsslInt64)((RsslUInt64)value * (RsslUInt64)denominator);
 				/*Check overflow by multiplying*/
 				if (value != 0 && multiplyValue / value != denominator)
 					return RSSL_RET_INVALID_DATA;
@@ -1491,7 +1496,7 @@ RsslRet rwf_storeal64_size( RsslReal *oReal64, const char *strptr, const char *e
 
 				value = multiplyValue + numerator;
 				oReal64->isBlank = RSSL_FALSE;
-				oReal64->value = (isNeg ? -1 * value : value);
+				oReal64->value = (isNeg ? (RsslInt64)((RsslUInt64)0 - (RsslUInt64)value) : value);
 			}
 			else
 				return RSSL_RET_INVALID_DATA;
@@ -1518,7 +1523,7 @@ RsslRet rwf_storeal64_size( RsslReal *oReal64, const char *strptr, const char *e
 		{
 			/* value stays as value */
 			oReal64->isBlank = RSSL_FALSE;
-			oReal64->value = (isNeg ? -1 * value : value);
+			oReal64->value = (isNeg ? (RsslInt64)((RsslUInt64)0 - (RsslUInt64)value) : value);
 		}
 		else
 			return RSSL_RET_INVALID_DATA;
@@ -1555,19 +1560,19 @@ RsslRet rwf_storeal64_size( RsslReal *oReal64, const char *strptr, const char *e
 				{
 					if ( trailzerovalue > MAX_INT64DIV10 )
 						break;
-					trailzerovalue = trailzerovalue * 10;
+					trailzerovalue = (RsslInt64)((RsslUInt64)trailzerovalue * 10);
 					trailzerocount--;
 				}
 				if ( trailzerocount > 7 )
 					return RSSL_RET_INVALID_DATA;
 			}
 			oReal64->hint = RSSL_RH_EXPONENT0 + (RsslUInt8)trailzerocount;
-			oReal64->value = (isNeg == 0) ? trailzerovalue : -(RsslInt)trailzerovalue;
+			oReal64->value = (isNeg == 0) ? trailzerovalue : (RsslInt64)((RsslUInt64)0 - (RsslUInt64)trailzerovalue);
 		}
 		else
 		{
 			oReal64->hint = RSSL_RH_EXPONENT0;
-			oReal64->value = (isNeg ? -1 * value : value);
+			oReal64->value = (isNeg ? (RsslInt64)((RsslUInt64)0 - (RsslUInt64)value) : value);
 			if ((value == 0) && (plusZero == 1))
 			{
 				/* this is actually blank */

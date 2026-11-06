@@ -255,7 +255,8 @@ void preferredHost_WSBLogin_ConnectionUp(PreferredHostTestParameters parameters)
  *  Call fallbackToPreferredHost, see that the consumer swaps the active and standby, meaning that sever 1 is now standby, server 0 is now active
  *  Make sure that the consumer gets the PREFERRED_HOST_COMPLETE event
  */
-void preferredHost_WSBLogin_FallbackWithinWSBGroup(PreferredHostTestParameters parameters);
+void preferredHost_WSBLogin_FallbackWithinWSBGroup(PreferredHostTestParameters parameters, const RsslUInt8 *sharedLoginReqIndex = NULL,
+	RsslReactorLoginMsgRenewalEventCallback* pLoginRenewalEventCallback = NULL);
 
 /* This test does the following:
  * Initial setup:
@@ -808,6 +809,9 @@ public:
 
 	virtual void TearDown()
 	{
+		/* Clean up channels and callback copies even when a fatal test assertion skips wtfFinishTest(). */
+		wtfFinishTest();
+
 		wtfCloseServer(0);
 		wtfCloseServer(1);
 		wtfCloseServer(2);
@@ -930,6 +934,185 @@ TEST_P(PreferredHostUnitTest, PHWSBServiceBasedConnectionUp)
 	preferredHost_WSBService_ConnectionUp(GetParam());
 }
 
+/* Uses the same credential index for both WSB connections, then closes the root channel
+ * to exercise cleanup of the standby's copied role while the handler owns the credentials. */
+void preferredHost_WSBMultiLoginSharedCredentialCleanup(RsslUInt8 sharedLoginReqIndex, RsslBool reconnectStandby = RSSL_FALSE)
+{
+	WtfSetupWarmStandbyOpts connOpts;
+	RsslReactorWarmStandbyGroup warmStandbyGroup;
+	RsslReactorWarmStandbyServerInfo standbyServer;
+	WtfWarmStandbyExpectedMode expectedMode[2];
+	RsslRDMService services[2];
+	RsslBuffer serviceName = { 8, const_cast<char*>("service1") };
+	WtfEvent* pEvent;
+
+	expectedMode[0].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_STANDBY;
+	expectedMode[1].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_ACTIVE;
+
+	ASSERT_TRUE(wtfStartTest());
+	wtfClearSetupWarmStandbyConnectionOpts(&connOpts);
+	connOpts.provideDefaultServiceLoad = RSSL_TRUE;
+	connOpts.reconnectAttemptLimit = reconnectStandby ? 1 : 0;
+	if (reconnectStandby)
+	{
+		connOpts.reconnectMinDelay = 100;
+		connOpts.reconnectMaxDelay = 100;
+	}
+
+	rsslClearReactorWarmStandbyGroup(&warmStandbyGroup);
+	warmStandbyGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionType = RSSL_CONN_TYPE_SOCKET;
+	warmStandbyGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	warmStandbyGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14011");
+	warmStandbyGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	warmStandbyGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+	warmStandbyGroup.startingActiveServer.reactorConnectInfo.loginReqIndex = sharedLoginReqIndex;
+
+	rsslClearReactorWarmStandbyServerInfo(&standbyServer);
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionType = RSSL_CONN_TYPE_SOCKET;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14012");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+	standbyServer.reactorConnectInfo.loginReqIndex = sharedLoginReqIndex;
+	standbyServer.perServiceBasedOptions.serviceNameCount = 1;
+	standbyServer.perServiceBasedOptions.serviceNameList = &serviceName;
+
+	warmStandbyGroup.standbyServerCount = 1;
+	warmStandbyGroup.standbyServerList = &standbyServer;
+	warmStandbyGroup.warmStandbyMode = RSSL_RWSB_MODE_SERVICE_BASED;
+	connOpts.warmStandbyGroupCount = 1;
+	connOpts.reactorWarmStandbyGroupList = &warmStandbyGroup;
+
+	wtfSetService1Info(&services[0]);
+	wtfSetService1Info(&services[1]);
+	wtfSetupWarmStandbyConnection(&connOpts, expectedMode, &services[0], &services[1], RSSL_FALSE, RSSL_CONN_TYPE_SOCKET, RSSL_TRUE);
+
+	if (reconnectStandby)
+	{
+		/* Reconnect the copied standby role so its private login request is replaced by a list entry. */
+		wtfCloseChannel(WTF_TC_PROVIDER, 1);
+		wtfDispatch(WTF_TC_CONSUMER, 400);
+		while (wtfGetEvent() != NULL) {}
+		wtfDispatch(WTF_TC_PROVIDER, 100, 0);
+		while (wtfGetEvent() != NULL) {}
+
+		wtfAccept(1);
+		wtfDispatch(WTF_TC_PROVIDER, 200, 1);
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
+		ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_UP);
+
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
+		ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_READY);
+
+		wtfDispatch(WTF_TC_CONSUMER, 100);
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
+		ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_FD_CHANGE);
+
+		wtfDispatch(WTF_TC_CONSUMER, 100);
+		wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_RDM_MSG);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_LOGIN);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_LG_MT_REQUEST);
+		RsslBuffer* pExpectedUserName = sharedLoginReqIndex == 0 ? &activeUserName : &standbyUserName;
+		ASSERT_TRUE(rsslBufferIsEqual(&pEvent->rdmMsg.pRdmMsg->loginMsg.request.userName, pExpectedUserName));
+	}
+
+	wtfFinishTest();
+}
+
+TEST_P(PreferredHostUnitTest, PHWSBMultiLoginSharedCredentialCleanup_Index0)
+{
+	if (!GetParam().multiLoginMsg)
+		GTEST_SKIP();
+	preferredHost_WSBMultiLoginSharedCredentialCleanup(0);
+}
+
+TEST_P(PreferredHostUnitTest, PHWSBMultiLoginSharedCredentialCleanup_Index1)
+{
+	if (!GetParam().multiLoginMsg)
+		GTEST_SKIP();
+	preferredHost_WSBMultiLoginSharedCredentialCleanup(1);
+}
+
+/* Uses the same login credential on both WSB channels, then reconnects the standby to exercise cleanup of its private login copy. */
+TEST_P(PreferredHostUnitTest, PHWSBMultiLoginSharedCredentialReconnectCleanup)
+{
+	if (!GetParam().multiLoginMsg)
+		GTEST_SKIP();
+	preferredHost_WSBMultiLoginSharedCredentialCleanup(0, RSSL_TRUE);
+}
+
+/* Repeats the standby reconnect cleanup scenario with the second shared credential. */
+TEST_P(PreferredHostUnitTest, PHWSBMultiLoginSharedCredentialReconnectCleanup_Index1)
+{
+	if (!GetParam().multiLoginMsg)
+		GTEST_SKIP();
+	preferredHost_WSBMultiLoginSharedCredentialCleanup(1, RSSL_TRUE);
+}
+
+/* Uses the same login credential on both WSB channels, then falls back to exercise cleanup while switching the preferred host. */
+TEST_P(PreferredHostUnitTest, PHWSBMultiLoginSharedCredentialPreferredHostCleanup)
+{
+	if (!GetParam().multiLoginMsg)
+		GTEST_SKIP();
+	RsslUInt8 sharedLoginReqIndex0 = 0;
+	preferredHost_WSBLogin_FallbackWithinWSBGroup(GetParam(), &sharedLoginReqIndex0);
+}
+
+/* Repeats preferred-host cleanup using the second shared credential index. */
+TEST_P(PreferredHostUnitTest, PHWSBMultiLoginSharedCredentialPreferredHostCleanup_Index1)
+{
+	if (!GetParam().multiLoginMsg)
+		GTEST_SKIP();
+	RsslUInt8 sharedLoginReqIndex1 = 1;
+	preferredHost_WSBLogin_FallbackWithinWSBGroup(GetParam(), &sharedLoginReqIndex1);
+}
+
+/* Records the standby credential and submits a replacement username during renewal. */
+static RsslUInt32 wsbLoginRenewalCallbackCount = 0;
+static RsslRet wsbLoginRenewalSubmitResult = RSSL_RET_FAILURE;
+static RsslBool wsbLoginRenewalReceivedStandbyUserName = RSSL_FALSE;
+static RsslReactorCallbackRet preferredHost_WSBLoginRenewalCallback(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslReactorLoginRenewalEvent* pEvent)
+{
+	static char renewedUserName[] = "renewedStandbyUser";
+	RsslReactorLoginCredentialRenewalOptions options;
+	RsslErrorInfo errorInfo;
+
+	++wsbLoginRenewalCallbackCount;
+	if (pEvent->pLoginMsg != NULL && rsslBufferIsEqual(&pEvent->pLoginMsg->userName, &standbyUserName))
+		wsbLoginRenewalReceivedStandbyUserName = RSSL_TRUE;
+
+	rsslClearReactorLoginCredentialRenewalOptions(&options);
+	options.userName.data = renewedUserName;
+	options.userName.length = (RsslUInt32)(sizeof(renewedUserName) - 1);
+	wsbLoginRenewalSubmitResult = rsslReactorSubmitLoginCredentialRenewal(pReactor, pReactorChannel, &options, &errorInfo);
+
+	return RSSL_RC_CRET_SUCCESS;
+}
+
+/* Renews credentials during standby initialization to exercise replacement of its private login copy. */
+TEST_P(PreferredHostUnitTest, PHWSBMultiLoginLoginRenewalPrivateCopyCleanup_Index1)
+{
+	if (!GetParam().multiLoginMsg)
+		GTEST_SKIP();
+
+
+	wsbLoginRenewalCallbackCount = 0;
+	wsbLoginRenewalSubmitResult = RSSL_RET_FAILURE;
+	wsbLoginRenewalReceivedStandbyUserName = RSSL_FALSE;
+
+	RsslUInt8 sharedLoginReqIndex = 1;
+	preferredHost_WSBLogin_FallbackWithinWSBGroup(GetParam(), &sharedLoginReqIndex, preferredHost_WSBLoginRenewalCallback);
+
+	ASSERT_GT(wsbLoginRenewalCallbackCount, 0U);
+	ASSERT_EQ(wsbLoginRenewalSubmitResult, RSSL_RET_SUCCESS);
+	ASSERT_TRUE(wsbLoginRenewalReceivedStandbyUserName);
+}
+
 TEST_P(PreferredHostUnitTest, PHWSBServiceFallbackFunctionCall)
 {
 	preferredHost_WSBService_FallbackFunctionCall(GetParam());
@@ -983,7 +1166,7 @@ TEST_P(PreferredHostUnitTest, PHWSBLoginFallbackTimer)
 
 TEST_P(PreferredHostUnitTest, PHWSBLoginBasedFallbackWithinWSBGroup)
 {
-	preferredHost_WSBLogin_FallbackWithinWSBGroup(GetParam());
+	preferredHost_WSBLogin_FallbackWithinWSBGroup(GetParam(), RSSL_FALSE);
 }
 
 TEST_P(PreferredHostUnitTest, PHWSBLoginFallbackFunctionCallFromChannelList)
@@ -2323,7 +2506,16 @@ void preferredHost_ChannelList_FallbackFunctionCall(PreferredHostTestParameters 
 	wtfSubmitMsg(&submitOpts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
 
 	wtfDispatch(WTF_TC_CONSUMER, 100);
-	ASSERT_FALSE(pEvent = wtfGetEvent());
+	ASSERT_FALSE(pEvent = wtfGetEvent())
+		<< "Unexpected consumer event type=" << (pEvent ? (int)pEvent->base.type : -1)
+		<< ", channelEventType=" << (pEvent && pEvent->base.type == WTF_DE_CHNL
+			? (int)pEvent->channelEvent.channelEventType : -1)
+		<< ", messageClass=" << (pEvent && pEvent->base.type == WTF_DE_RSSL_MSG
+			? (int)pEvent->rsslMsg.pRsslMsg->msgBase.msgClass : -1)
+		<< ", domainType=" << (pEvent && pEvent->base.type == WTF_DE_RSSL_MSG
+			? (int)pEvent->rsslMsg.pRsslMsg->msgBase.domainType
+			: (pEvent && pEvent->base.type == WTF_DE_RDM_MSG
+				? (int)pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType : -1));
 
 	/* Provider receives request. */
 	wtfDispatch(WTF_TC_PROVIDER, 100, 0);
@@ -2706,7 +2898,8 @@ void preferredHost_ChannelList_FallbackTimer(PreferredHostTestParameters paramet
 	connOpts.preferredHostOpts.fallBackWithInWSBGroup = RSSL_FALSE;
 	connOpts.preferredHostOpts.warmStandbyGroupListIndex = 0;
 	connOpts.preferredHostOpts.connectionListIndex = 2;
-	connOpts.preferredHostOpts.detectionTimeInterval = 2;
+	/* Arm the timer after the item refresh so setup cannot consume its notification. */
+	connOpts.preferredHostOpts.detectionTimeInterval = 0;
 
 	/* Setup warm standby connections and source directory information. */
 	wtfSetupConnectionList(&connOpts, RSSL_CONN_TYPE_SOCKET, RSSL_TRUE, 2);
@@ -2780,16 +2973,38 @@ void preferredHost_ChannelList_FallbackTimer(PreferredHostTestParameters paramet
 	ASSERT_TRUE(pRefreshMsg->state.dataState == RSSL_DATA_OK);
 	ASSERT_TRUE(rsslBufferIsEqual(&pRefreshMsg->msgBase.encDataBody, &mpDataBody));
 
+	ASSERT_FALSE(wtfGetEvent());
+	RsslErrorInfo errorInfo;
+	/* Arm the timer only after the initial refresh so setup cannot consume its callback.
+	 * Already connected to the preferred server, the consumer should receive NO_FALLBACK. */
+	connOpts.preferredHostOpts.detectionTimeInterval = 2;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorChannelIoctl(wtfGetChannel(WTF_TC_CONSUMER),
+		RSSL_REACTOR_CHANNEL_IOCTL_PREFERRED_HOST_OPTIONS, &connOpts.preferredHostOpts, &errorInfo))
+		<< errorInfo.rsslError.text;
 
-	if ((pEvent = wtfGetEvent()) == NULL)
+	/* Allow the detection interval plus two seconds for worker scheduling and dispatch,
+	 * failing rather than waiting indefinitely if the notification never arrives. */
+	RsslUInt timeoutMs = 0;
+	RsslUInt timeoutLimitMs = connOpts.preferredHostOpts.detectionTimeInterval * 1000 + 2000;
+	pEvent = wtfGetEvent();
+	while (pEvent == NULL && timeoutMs < timeoutLimitMs)
 	{
 		wtfDispatch(WTF_TC_CONSUMER, 400);
-		ASSERT_TRUE(pEvent = wtfGetEvent());
+		timeoutMs += 400;
+		pEvent = wtfGetEvent();
 	}
 
 	// Get PREFERRED_HOST_NO_FALLBACK
-	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_NO_FALLBACK);
+	ASSERT_TRUE(pEvent != NULL);
+	ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+	ASSERT_EQ(RSSL_RC_CET_PREFERRED_HOST_NO_FALLBACK, pEvent->channelEvent.channelEventType);
+	ASSERT_FALSE(wtfGetEvent());
+
+	/* Keep subsequent timer ticks out of the recovery login/directory exchange. */
+	connOpts.preferredHostOpts.detectionTimeInterval = 0;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorChannelIoctl(wtfGetChannel(WTF_TC_CONSUMER),
+		RSSL_REACTOR_CHANNEL_IOCTL_PREFERRED_HOST_OPTIONS, &connOpts.preferredHostOpts, &errorInfo))
+		<< errorInfo.rsslError.text;
 
 	/// Close the preferred host channel and server.
 	wtfCloseChannel(WTF_TC_PROVIDER, 2);
@@ -2984,6 +3199,12 @@ void preferredHost_ChannelList_FallbackTimer(PreferredHostTestParameters paramet
 
 	// Restart the preferred host server
 	wtfRestartServer(2);
+
+	/* Recovery is complete; resume timer-driven fallback to the preferred server. */
+	connOpts.preferredHostOpts.detectionTimeInterval = 2;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorChannelIoctl(wtfGetChannel(WTF_TC_CONSUMER),
+		RSSL_REACTOR_CHANNEL_IOCTL_PREFERRED_HOST_OPTIONS, &connOpts.preferredHostOpts, &errorInfo))
+		<< errorInfo.rsslError.text;
 
 	/* Consumer should the STARTING_FALLBACK event. */
 	wtfDispatch(WTF_TC_CONSUMER, 3000);
@@ -6779,7 +7000,8 @@ void preferredHost_WSBLogin_FallbackTimer(PreferredHostTestParameters parameters
 	connOpts.preferredHostOpts.fallBackWithInWSBGroup = RSSL_FALSE;
 	connOpts.preferredHostOpts.warmStandbyGroupListIndex = 2;
 	connOpts.preferredHostOpts.connectionListIndex = 2;
-	connOpts.preferredHostOpts.detectionTimeInterval = 3;
+	/* Arm the timer after setup so fallback callbacks cannot race login/directory assertions. */
+	connOpts.preferredHostOpts.detectionTimeInterval = 0;
 
 	wtfSetService1Info(&rdmService[0]);
 	wtfSetService1Info(&rdmService[1]);
@@ -6811,7 +7033,6 @@ void preferredHost_WSBLogin_FallbackTimer(PreferredHostTestParameters parameters
 	wtfAccept(0);
 
 	/* Established connection on the non-preferred host. */
-	/* ReactorWorker starts timer: fallback by timeout. */
 
 	/* Provider channel up & ready
 	 * (must be checked before consumer; in the case of raw providers,
@@ -6978,6 +7199,7 @@ void preferredHost_WSBLogin_FallbackTimer(PreferredHostTestParameters parameters
 
 	/* Consumer receives login response. */
 	wtfDispatch(WTF_TC_CONSUMER, 200);
+	ASSERT_FALSE(wtfGetEvent());
 
 	wtfDispatch(WTF_TC_PROVIDER, 200, 1, 1);
 
@@ -7040,25 +7262,48 @@ void preferredHost_WSBLogin_FallbackTimer(PreferredHostTestParameters parameters
 	submitOpts.pRDMMsg = (RsslRDMMsg*)&directoryRefresh;
 	wtfSubmitMsg(&submitOpts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 1);
 
+	/* Start the first timed attempt only when both server handshakes are complete. */
+	RsslErrorInfo errorInfo;
+	connOpts.preferredHostOpts.detectionTimeInterval = 3;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorChannelIoctl(wtfGetChannel(WTF_TC_CONSUMER),
+		RSSL_REACTOR_CHANNEL_IOCTL_PREFERRED_HOST_OPTIONS, &connOpts.preferredHostOpts, &errorInfo))
+		<< errorInfo.rsslError.text;
 
-	while (!(pEvent = wtfGetEvent()))
+	/* Allow the detection interval plus two seconds for scheduling and dispatch. */
+	RsslUInt timeoutMs = 0;
+	RsslUInt timeoutLimitMs = connOpts.preferredHostOpts.detectionTimeInterval * 1000 + 2000;
+	pEvent = wtfGetEvent();
+	while (pEvent == NULL && timeoutMs < timeoutLimitMs)
 	{
 		wtfDispatch(WTF_TC_CONSUMER, 500);
+		timeoutMs += 500;
+		pEvent = wtfGetEvent();
 	}
-	// Get PREFERRED_HOST_COMPLETE
 
 	ASSERT_TRUE(pEvent != NULL);
 	/* Consumer should the STARTING_FALLBACK and HOST_COMPLETE event. */
-	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_STARTING_FALLBACK);
+	ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+	ASSERT_EQ(RSSL_RC_CET_PREFERRED_HOST_STARTING_FALLBACK, pEvent->channelEvent.channelEventType);
 
-	while (!(pEvent = wtfGetEvent()))
+	timeoutMs = 0;
+	pEvent = wtfGetEvent();
+	while (pEvent == NULL && timeoutMs < timeoutLimitMs)
 	{
 		wtfDispatch(WTF_TC_CONSUMER, 500);
+		timeoutMs += 500;
+		pEvent = wtfGetEvent();
 	}
 
-	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_COMPLETE);
+	ASSERT_TRUE(pEvent != NULL);
+	ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+	ASSERT_EQ(RSSL_RC_CET_PREFERRED_HOST_COMPLETE, pEvent->channelEvent.channelEventType);
+	ASSERT_FALSE(wtfGetEvent());
+
+	/* Pause recurring attempts while the restarted servers and item refresh are prepared. */
+	connOpts.preferredHostOpts.detectionTimeInterval = 0;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorChannelIoctl(wtfGetChannel(WTF_TC_CONSUMER),
+		RSSL_REACTOR_CHANNEL_IOCTL_PREFERRED_HOST_OPTIONS, &connOpts.preferredHostOpts, &errorInfo))
+		<< errorInfo.rsslError.text;
 
 	// re-start the two servers closed earlier. This is to give enough time for Windows to startup the listening socket
 	wtfRestartServer(2);
@@ -7164,11 +7409,24 @@ void preferredHost_WSBLogin_FallbackTimer(PreferredHostTestParameters parameters
 	ASSERT_TRUE(pRefreshMsg->state.dataState == RSSL_DATA_OK);
 	ASSERT_TRUE(rsslBufferIsEqual(&pRefreshMsg->msgBase.encDataBody, &mpDataBody));
 
-	/* Consumer should the STARTING_FALLBACK event. */
-	wtfDispatch(WTF_TC_CONSUMER, 3500);
-	ASSERT_TRUE(pEvent = wtfGetEvent());
-	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_STARTING_FALLBACK);
+	/* Arm the next attempt after the refresh so its callback cannot precede that message. */
+	ASSERT_FALSE(wtfGetEvent());
+	connOpts.preferredHostOpts.detectionTimeInterval = 3;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorChannelIoctl(wtfGetChannel(WTF_TC_CONSUMER),
+		RSSL_REACTOR_CHANNEL_IOCTL_PREFERRED_HOST_OPTIONS, &connOpts.preferredHostOpts, &errorInfo))
+		<< errorInfo.rsslError.text;
+
+	timeoutMs = 0;
+	pEvent = wtfGetEvent();
+	while (pEvent == NULL && timeoutMs < timeoutLimitMs)
+	{
+		wtfDispatch(WTF_TC_CONSUMER, 500);
+		timeoutMs += 500;
+		pEvent = wtfGetEvent();
+	}
+	ASSERT_TRUE(pEvent != NULL);
+	ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+	ASSERT_EQ(RSSL_RC_CET_PREFERRED_HOST_STARTING_FALLBACK, pEvent->channelEvent.channelEventType);
 
 	/* Consumer should receive no more message from the standby server. */
 	ASSERT_FALSE(pEvent = wtfGetEvent());
@@ -7263,6 +7521,13 @@ void preferredHost_WSBLogin_FallbackTimer(PreferredHostTestParameters parameters
 	ASSERT_TRUE(pEvent = wtfGetEvent());
 	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
 	ASSERT_TRUE((pEvent->channelEvent.channelEventType == RSSL_RC_CET_CHANNEL_READY || pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_COMPLETE));
+
+	/* Keep recurring NO_FALLBACK notifications out of the preferred-group setup. */
+	ASSERT_FALSE(wtfGetEvent());
+	connOpts.preferredHostOpts.detectionTimeInterval = 0;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorChannelIoctl(wtfGetChannel(WTF_TC_CONSUMER),
+		RSSL_REACTOR_CHANNEL_IOCTL_PREFERRED_HOST_OPTIONS, &connOpts.preferredHostOpts, &errorInfo))
+		<< errorInfo.rsslError.text;
 
 	/* Provider channel up & ready */
 	wtfDispatch(WTF_TC_PROVIDER, 200, 2);
@@ -7418,6 +7683,7 @@ void preferredHost_WSBLogin_FallbackTimer(PreferredHostTestParameters parameters
 
 	/* Consumer receives login response. */
 	wtfDispatch(WTF_TC_CONSUMER, 200);
+	ASSERT_FALSE(wtfGetEvent());
 
 	wtfDispatch(WTF_TC_PROVIDER, 200, 3, 1);
 
@@ -7476,18 +7742,25 @@ void preferredHost_WSBLogin_FallbackTimer(PreferredHostTestParameters parameters
 	submitOpts.pRDMMsg = (RsslRDMMsg*)&directoryRefresh;
 	wtfSubmitMsg(&submitOpts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 3);
 
+	/* Verify NO_FALLBACK only after the preferred group's secondary setup is complete. */
+	connOpts.preferredHostOpts.detectionTimeInterval = 3;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorChannelIoctl(wtfGetChannel(WTF_TC_CONSUMER),
+		RSSL_REACTOR_CHANNEL_IOCTL_PREFERRED_HOST_OPTIONS, &connOpts.preferredHostOpts, &errorInfo))
+		<< errorInfo.rsslError.text;
 
-	while (!(pEvent = wtfGetEvent()))
+	timeoutMs = 0;
+	pEvent = wtfGetEvent();
+	while (pEvent == NULL && timeoutMs < timeoutLimitMs)
 	{
 		wtfDispatch(WTF_TC_CONSUMER, 500);
+		timeoutMs += 500;
+		pEvent = wtfGetEvent();
 	}
 
-	// Consumer gets RSSL_RC_CET_PREFERRED_HOST_NO_FALLBACK
-	if (pEvent != NULL)
-	{
-		ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-		ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_NO_FALLBACK);
-	}
+	ASSERT_TRUE(pEvent != NULL);
+	ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+	ASSERT_EQ(RSSL_RC_CET_PREFERRED_HOST_NO_FALLBACK, pEvent->channelEvent.channelEventType);
+	ASSERT_FALSE(wtfGetEvent());
 
 	/* Provider receives request. */
 	wtfDispatch(WTF_TC_PROVIDER, 100, 3);
@@ -7944,7 +8217,8 @@ void preferredHost_WSBService_InvalidWSBGroupFallbackFunctionCall(PreferredHostT
 	wtfFinishTest();
 }
 
-void preferredHost_WSBLogin_FallbackWithinWSBGroup(PreferredHostTestParameters parameters)
+void preferredHost_WSBLogin_FallbackWithinWSBGroup(PreferredHostTestParameters parameters, const RsslUInt8 *sharedLoginReqIndex,
+	RsslReactorLoginMsgRenewalEventCallback* pLoginRenewalEventCallback)
 {
 	RsslReactorSubmitMsgOptions opts;
 	WtfEvent* pEvent;
@@ -7993,7 +8267,7 @@ void preferredHost_WSBLogin_FallbackWithinWSBGroup(PreferredHostTestParameters p
 
 	if (parameters.multiLoginMsg)
 	{
-		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.loginReqIndex = 0;
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.loginReqIndex = sharedLoginReqIndex ? *sharedLoginReqIndex : 0;
 	}
 
 	rsslClearReactorWarmStandbyServerInfo(&standbyServer);
@@ -8007,7 +8281,7 @@ void preferredHost_WSBLogin_FallbackWithinWSBGroup(PreferredHostTestParameters p
 
 	if (parameters.multiLoginMsg)
 	{
-		standbyServer.reactorConnectInfo.loginReqIndex = 1;
+		standbyServer.reactorConnectInfo.loginReqIndex = sharedLoginReqIndex ? *sharedLoginReqIndex : 1;
 	}
 
 	reactorWarmstandByGroup.standbyServerCount = 1;
@@ -8029,7 +8303,8 @@ void preferredHost_WSBLogin_FallbackWithinWSBGroup(PreferredHostTestParameters p
 	wtfSetService1Info(&rdmService[1]);
 
 	/* Setup warm standby connections and source directory information. */
-	wtfSetupWarmStandbyConnection(&connOpts, &warmStandbyExpectedMode[0], &rdmService[0], &rdmService[1], RSSL_FALSE, RSSL_CONN_TYPE_SOCKET, parameters.multiLoginMsg);
+	wtfSetupWarmStandbyConnection(&connOpts, &warmStandbyExpectedMode[0], &rdmService[0],&rdmService[1],
+		RSSL_FALSE, RSSL_CONN_TYPE_SOCKET, parameters.multiLoginMsg, pLoginRenewalEventCallback);
 
 	consumerChannel = wtfGetChannel(WTF_TC_CONSUMER);
 	ASSERT_TRUE(RSSL_RET_SUCCESS == rsslReactorFallbackToPreferredHost(consumerChannel, &errorInfo));
@@ -11919,7 +12194,8 @@ void preferredHost_WSBService_FallbackTimer(PreferredHostTestParameters paramete
 	connOpts.preferredHostOpts.fallBackWithInWSBGroup = RSSL_FALSE;
 	connOpts.preferredHostOpts.warmStandbyGroupListIndex = 2;
 	connOpts.preferredHostOpts.connectionListIndex = 2;
-	connOpts.preferredHostOpts.detectionTimeInterval = 3;
+	/* Arm the detection timer after login setup so it cannot race the setup assertions. */
+	connOpts.preferredHostOpts.detectionTimeInterval = 0;
 
 	wtfSetService1Info(&rdmService[0]);
 	wtfSetService1Info(&rdmService[1]);
@@ -11954,7 +12230,6 @@ void preferredHost_WSBService_FallbackTimer(PreferredHostTestParameters paramete
 	wtfAccept(0);
 
 	/* Established connection on the non-preferred host. */
-	/* ReactorWorker starts timer: fallback by timeout. */
 
 	/* Provider channel up & ready
 	 * (must be checked before consumer; in the case of raw providers,
@@ -12105,6 +12380,10 @@ void preferredHost_WSBService_FallbackTimer(PreferredHostTestParameters paramete
 	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
 	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_FD_CHANGE);
 
+	/* The detection timer is not armed yet; catch unexpected consumer events before
+	 * provider dispatch clears the shared event batch. */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
 	/* Provider receives login request. */
 	wtfDispatch(WTF_TC_PROVIDER, 100, 1);
 	ASSERT_TRUE(pEvent = wtfGetEvent());
@@ -12125,11 +12404,21 @@ void preferredHost_WSBService_FallbackTimer(PreferredHostTestParameters paramete
 	/* Consumer receives login response. */
 	wtfDispatch(WTF_TC_CONSUMER, 200);
 
+	/* Start the timer only after both login exchanges, keeping setup independent of machine load. */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+	RsslErrorInfo errorInfo;
+	connOpts.preferredHostOpts.detectionTimeInterval = 3;
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslReactorChannelIoctl(wtfGetChannel(WTF_TC_CONSUMER),
+		RSSL_REACTOR_CHANNEL_IOCTL_PREFERRED_HOST_OPTIONS, &connOpts.preferredHostOpts, &errorInfo))
+		<< errorInfo.rsslError.text;
+
 	/* Consumer should the STARTING_FALLBACK event. */
 	RsslUInt timeoutMs = 0;
+	/* Allow the full detection interval plus two seconds for worker scheduling and event dispatch. */
+	RsslUInt timeoutLimitMs = connOpts.preferredHostOpts.detectionTimeInterval * 1000 + 2000;
 
 	pEvent = wtfGetEvent();
-	while (pEvent == NULL && timeoutMs < 2000)
+	while (pEvent == NULL && timeoutMs < timeoutLimitMs)
 	{
 		wtfDispatch(WTF_TC_CONSUMER, 500);
 		timeoutMs += 500;
@@ -12137,18 +12426,21 @@ void preferredHost_WSBService_FallbackTimer(PreferredHostTestParameters paramete
 		pEvent = wtfGetEvent();
 	}
 	ASSERT_TRUE(pEvent != NULL);
-	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_STARTING_FALLBACK);
+	ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+	ASSERT_EQ(RSSL_RC_CET_PREFERRED_HOST_STARTING_FALLBACK, pEvent->channelEvent.channelEventType);
 
-	while (!(pEvent = wtfGetEvent()))
+	timeoutMs = 0;
+	pEvent = wtfGetEvent();
+	while (pEvent == NULL && timeoutMs < timeoutLimitMs)
 	{
 		wtfDispatch(WTF_TC_CONSUMER, 500);
-	}
+		timeoutMs += 500;
 
-	// Get PREFERRED_HOST_COMPLETE
+		pEvent = wtfGetEvent();
+	}
 	ASSERT_TRUE(pEvent != NULL);
-	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_COMPLETE);
+	ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+	ASSERT_EQ(RSSL_RC_CET_PREFERRED_HOST_COMPLETE, pEvent->channelEvent.channelEventType);
 
 	while (!(pEvent = wtfGetEvent()))
 	{
@@ -12304,8 +12596,22 @@ void preferredHost_WSBService_FallbackTimer(PreferredHostTestParameters paramete
 	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
 
 	/* Consumer receives a refresh message from the active server only. */
+	/* The next timer-driven fallback can start before or after the refresh. Record
+	 * that notification now so it is not expected again after accepting server 2. */
+	RsslBool nextFallbackStarted = RSSL_FALSE;
 	wtfDispatch(WTF_TC_CONSUMER, 400);
 	ASSERT_TRUE(pEvent = wtfGetEvent());
+	if (pEvent->base.type == WTF_DE_CHNL)
+	{
+		ASSERT_EQ(RSSL_RC_CET_PREFERRED_HOST_STARTING_FALLBACK, pEvent->channelEvent.channelEventType);
+		nextFallbackStarted = RSSL_TRUE;
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+	}
+	ASSERT_EQ(WTF_DE_RSSL_MSG, pEvent->base.type)
+		<< "Before active item refresh: channelEventType="
+		<< (pEvent->base.type == WTF_DE_CHNL ? (int)pEvent->channelEvent.channelEventType : -1)
+		<< ", port=" << (pEvent->base.type == WTF_DE_CHNL ? pEvent->channelEvent.port : -1)
+		<< ", rsslErrorId=" << (pEvent->base.type == WTF_DE_CHNL ? pEvent->channelEvent.rsslErrorId : 0);
 	ASSERT_TRUE(pRefreshMsg = (RsslRefreshMsg*)wtfGetRsslMsg(pEvent));
 	ASSERT_TRUE(pRefreshMsg->msgBase.streamId == consumerStreamId);
 	ASSERT_TRUE(pRefreshMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
@@ -12318,8 +12624,17 @@ void preferredHost_WSBService_FallbackTimer(PreferredHostTestParameters paramete
 	ASSERT_TRUE(pRefreshMsg->state.dataState == RSSL_DATA_OK);
 	ASSERT_TRUE(rsslBufferIsEqual(&pRefreshMsg->msgBase.encDataBody, &mpDataBody));
 
-	/* Consumer should receive no more message from the standby server. */
-	ASSERT_FALSE(pEvent = wtfGetEvent());
+	/* No standby message is expected, but the timer may queue STARTING_FALLBACK after
+	 * the refresh. Record it for the later check and reject duplicate notifications. */
+	pEvent = wtfGetEvent();
+	if (pEvent != NULL)
+	{
+		ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+		ASSERT_EQ(RSSL_RC_CET_PREFERRED_HOST_STARTING_FALLBACK, pEvent->channelEvent.channelEventType);
+		ASSERT_FALSE(nextFallbackStarted);
+		nextFallbackStarted = RSSL_TRUE;
+	}
+	ASSERT_FALSE(wtfGetEvent());
 
 	// Accept the incomming connection for the fallback
 	wtfAccept(2);
@@ -12346,10 +12661,13 @@ void preferredHost_WSBService_FallbackTimer(PreferredHostTestParameters paramete
 	/* Consumer receives a update message from the active service. */
 	wtfDispatch(WTF_TC_CONSUMER, 100);
 
-	/* Consumer should the STARTING_FALLBACK event. */
-	ASSERT_TRUE(pEvent = wtfGetEvent());
-	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_STARTING_FALLBACK);
+	/* Expect STARTING_FALLBACK here only if it did not accompany the refresh. */
+	if (!nextFallbackStarted)
+	{
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+		ASSERT_EQ(RSSL_RC_CET_PREFERRED_HOST_STARTING_FALLBACK, pEvent->channelEvent.channelEventType);
+	}
 
 	ASSERT_TRUE(pEvent = wtfGetEvent());
 	if (pEvent->base.type == WTF_DE_RSSL_MSG)
@@ -12595,11 +12913,14 @@ void preferredHost_WSBService_FallbackTimer(PreferredHostTestParameters paramete
 
 	/* Consumer receives login response. */
 	wtfDispatch(WTF_TC_CONSUMER, 200);
-	pEvent = wtfGetEvent();
-	if (pEvent != NULL)
+	/* The fallback has already completed, so a subsequent timer tick may report NO_FALLBACK.
+	 * Drain all completion/no-fallback notifications before dispatching the provider. */
+	while ((pEvent = wtfGetEvent()) != NULL)
 	{
-		ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-		ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_COMPLETE);
+		ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+		ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_COMPLETE
+			|| pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_NO_FALLBACK)
+			<< "Unexpected channel event type=" << pEvent->channelEvent.channelEventType;
 	}
 
 	wtfDispatch(WTF_TC_PROVIDER, 200, 3, 1);
@@ -12642,21 +12963,23 @@ void preferredHost_WSBService_FallbackTimer(PreferredHostTestParameters paramete
 	submitOpts.pRDMMsg = (RsslRDMMsg*)&directoryRefresh;
 	wtfSubmitMsg(&submitOpts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 3);
 
-	// Dispatch to send requests.  Due to timing, the PREFERRED_HOST_COMPLETE event may fire here.
+	// Dispatch to send requests; completion or subsequent no-fallback timer notifications may arrive here.
 	wtfDispatch(WTF_TC_CONSUMER, 200);
-	pEvent = wtfGetEvent();
-	if(pEvent != NULL)
+	while ((pEvent = wtfGetEvent()) != NULL)
 	{
-		ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-		ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_COMPLETE);
+		ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+		ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_COMPLETE
+			|| pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_NO_FALLBACK)
+			<< "Unexpected channel event type=" << pEvent->channelEvent.channelEventType;
 	}
 
 	wtfDispatch(WTF_TC_CONSUMER, 200);
-	pEvent = wtfGetEvent();
-	if (pEvent != NULL)
+	while ((pEvent = wtfGetEvent()) != NULL)
 	{
-		ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
-		ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_COMPLETE);
+		ASSERT_EQ(WTF_DE_CHNL, pEvent->base.type);
+		ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_COMPLETE
+			|| pEvent->channelEvent.channelEventType == RSSL_RC_CET_PREFERRED_HOST_NO_FALLBACK)
+			<< "Unexpected channel event type=" << pEvent->channelEvent.channelEventType;
 	}
 
 	wtfDispatch(WTF_TC_PROVIDER, 400, 3, 1);

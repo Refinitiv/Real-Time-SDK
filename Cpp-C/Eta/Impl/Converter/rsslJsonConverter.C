@@ -385,22 +385,6 @@ RSSL_RJC_API RsslRet rsslGetConverterJsonMsg(RsslJsonConverter pConverter, RsslG
 	}
 }
 
-RSSL_RJC_API RsslRet rsslJsonBuildTerminateStream(RsslJsonConverter pConverter, RsslJsonBuildTerminateStreamOptions *pOptions, RsslBuffer *pOutBuffer, RsslJsonConverterError *pError)
-{
-	RsslJsonConverterImpl *pConverterImpl = (RsslJsonConverterImpl*)pConverter;
-
- 	rwfToJsonConverter *pIntConverter = pConverterImpl->_rwfToJsonConverter;
-	RJCBuffer rjcBuffer;
-	RJCString errorText(pOptions->text.data, pOptions->text.length);
-
-	if (!pIntConverter->buildJsonTerminateStream(rjcBuffer, pOptions->errorCode, errorText))
-		return RSSL_RET_FAILURE;
-
-	pOutBuffer->length = rjcBuffer.count();
-	pOutBuffer->data = rjcBuffer.to_c(1);
-	return RSSL_RET_SUCCESS;
-}
-
 RSSL_RJC_API RsslRet rsslJsonGetErrorMessage(RsslJsonConverter pConverter, RsslGetJsonErrorParams *pErrorParams, RsslBuffer *pOutBuffer)
 {
 	RsslJsonConverterImpl *pConverterImpl = (RsslJsonConverterImpl*)pConverter;

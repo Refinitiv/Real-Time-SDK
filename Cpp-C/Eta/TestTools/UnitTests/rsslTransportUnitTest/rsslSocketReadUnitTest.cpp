@@ -286,28 +286,13 @@ protected:
 };
 
 /* Fixture using RSSL_LOCK_GLOBAL_AND_CHANNEL (per-channel lock). */
-class RsslSocketReadChannelLockTests : public ::testing::Test
+class RsslSocketReadChannelLockTests : public RsslSocketReadTests
 {
 protected:
-    RsslServer*  pServer     = nullptr;
-    RsslChannel* pServerChnl = nullptr;
-    RsslChannel* pClientChnl = nullptr;
-
     virtual void SetUp() override
     {
         RsslError err;
         rsslInitialize(RSSL_LOCK_GLOBAL_AND_CHANNEL, &err);
-    }
-
-    virtual void TearDown() override
-    {
-        RsslError err;
-        if (pServerChnl) { rsslCloseChannel(pServerChnl, &err); pServerChnl = nullptr; }
-        if (pClientChnl) { rsslCloseChannel(pClientChnl, &err); pClientChnl = nullptr; }
-        if (pServer)     { rsslCloseServer(pServer, &err);       pServer     = nullptr; }
-        rsslUninitialize();
-
-        resetDeadlockTimer();
     }
 };
 
@@ -750,7 +735,7 @@ static RSSL_THREAD_DECLARE(concurrentReadThreadFn, pArg)
     return 0;
 }
 
-TEST_F(RsslSocketReadTests, Issue5_ConcurrentReadsOnSameChannelDoNotCrash)
+TEST_F(RsslSocketReadChannelLockTests, Issue5_ConcurrentReadsOnSameChannelDoNotCrash)
 {
     ASSERT_TRUE(setupReadChannelPair("17311", &pServer, &pServerChnl, &pClientChnl));
 
@@ -1786,7 +1771,7 @@ TEST_F(RsslSocketReadTests, FragK_DeepFragmentChainReassemblesWithoutCrash)
  * so their fragments may be interleaved on the wire.  The server must
  * reassemble both messages correctly without mixing their data.
  * --------------------------------------------------------------------- */
-TEST_F(RsslSocketReadTests, FragL_TwoConcurrentFragmentedMessagesReassembledCorrectly)
+TEST_F(RsslSocketReadChannelLockTests, FragL_TwoConcurrentFragmentedMessagesReassembledCorrectly)
 {
     const RsslUInt32 fragSize = 256;
     ASSERT_TRUE(setupReadChannelPair("15411", &pServer, &pServerChnl, &pClientChnl,
@@ -3245,7 +3230,7 @@ TEST_F(RsslSocketReadTests, Compress11_ZlibPackedMultiSubMessageRoundTrip)
  * Under RSSL_LOCK_GLOBAL, both threads share the decompression context;
  * this must not crash or corrupt decompressed data.
  * --------------------------------------------------------------------- */
-TEST_F(RsslSocketReadTests, Compress12_ZlibConcurrentReadsDoNotCrash)
+TEST_F(RsslSocketReadChannelLockTests, Compress12_ZlibConcurrentReadsDoNotCrash)
 {
     ASSERT_TRUE(setupReadChannelPair("15711", &pServer, &pServerChnl, &pClientChnl,
                                      RSSL_COMP_ZLIB, 6));

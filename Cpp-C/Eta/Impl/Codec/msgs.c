@@ -30,7 +30,6 @@
 #include <strings.h>
 #endif
 
-
 RSSL_API void rsslQueryMessagesLibraryVersion(RsslLibraryVersionInfo *pVerInfo)
 {
 	RSSL_ASSERT(pVerInfo, Invalid parameters or parameters passed in as NULL);
@@ -40,7 +39,6 @@ RSSL_API void rsslQueryMessagesLibraryVersion(RsslLibraryVersionInfo *pVerInfo)
 	pVerInfo->productVersion = rsslPackage;
 	pVerInfo->interfaceVersion = rsslInterfaceVersion;
 }
-
 
 RSSL_API const char* rsslMsgClassToString(RsslUInt8 msgClass)
 {
@@ -1445,7 +1443,13 @@ RTR_C_ALWAYS_INLINE void _rsslMsgMemberCopyInPlace(RsslBuffer *dstBuf, const Rss
 	}
 }
 
-RsslMsg *rsslCopyMsgInLine(const RsslMsg *pSrcMsg, RsslBuffer *pCopyBuffer)
+/* Checks that the inline message header and encoded buffer fit in caller-provided storage. */
+RTR_C_ALWAYS_INLINE RsslBool _rsslInlineMsgCopyFitsBuffer(rtrUInt32 encMsgBufferLength, size_t hdrSize, rtrUInt32 copyBufferLength)
+{
+	return encMsgBufferLength + hdrSize <= copyBufferLength;
+}
+
+RTR_C_ALWAYS_INLINE RsslMsg *_rsslCopyMsgInLine(const RsslMsg *pSrcMsg, RsslBuffer *pCopyBuffer)
 {
 	RsslMsg *retmsg =  (RsslMsg*)pCopyBuffer->data;
 	char *copyIter = pCopyBuffer->data;
@@ -1458,6 +1462,9 @@ RsslMsg *rsslCopyMsgInLine(const RsslMsg *pSrcMsg, RsslBuffer *pCopyBuffer)
 		case RSSL_MC_UPDATE:
 		{
 			RsslUpdateMsg *updateMsg = (RsslUpdateMsg *)pCopyBuffer->data; /* Target message */
+
+			if (!_rsslInlineMsgCopyFitsBuffer(pSrcMsg->msgBase.encMsgBuffer.length, sizeof(RsslUpdateMsg), pCopyBuffer->length))
+				return NULL;
 
 			*updateMsg = (*pSrcMsg).updateMsg; /* Do the soft copy */
 			copyIter += sizeof(RsslUpdateMsg);
@@ -1500,6 +1507,9 @@ RsslMsg *rsslCopyMsgInLine(const RsslMsg *pSrcMsg, RsslBuffer *pCopyBuffer)
 		case RSSL_MC_GENERIC:
 		{
 			RsslGenericMsg *genericMsg = (RsslGenericMsg *)pCopyBuffer->data; /* Target message */
+
+			if (!_rsslInlineMsgCopyFitsBuffer(pSrcMsg->msgBase.encMsgBuffer.length, sizeof(RsslGenericMsg), pCopyBuffer->length))
+				return NULL;
 
 			*genericMsg = (*pSrcMsg).genericMsg; /* Do the soft copy */
 			copyIter += sizeof(RsslGenericMsg);
@@ -1553,6 +1563,9 @@ RsslMsg *rsslCopyMsgInLine(const RsslMsg *pSrcMsg, RsslBuffer *pCopyBuffer)
 		case RSSL_MC_REFRESH:
 		{
 			RsslRefreshMsg *refreshMsg = (RsslRefreshMsg *)pCopyBuffer->data; /* Target message */
+
+			if (!_rsslInlineMsgCopyFitsBuffer(pSrcMsg->msgBase.encMsgBuffer.length, sizeof(RsslRefreshMsg), pCopyBuffer->length))
+				return NULL;
 
 			*refreshMsg = (*pSrcMsg).refreshMsg; /* Do the soft copy */
 			copyIter += sizeof(RsslRefreshMsg);
@@ -1608,6 +1621,9 @@ RsslMsg *rsslCopyMsgInLine(const RsslMsg *pSrcMsg, RsslBuffer *pCopyBuffer)
 		case RSSL_MC_STATUS:
 		{
 			RsslStatusMsg *statusMsg = (RsslStatusMsg *)pCopyBuffer->data; /* Target message */
+
+			if (!_rsslInlineMsgCopyFitsBuffer(pSrcMsg->msgBase.encMsgBuffer.length, sizeof(RsslStatusMsg), pCopyBuffer->length))
+				return NULL;
 
 			*statusMsg = (*pSrcMsg).statusMsg; /* Do the soft copy */
 			copyIter += sizeof(RsslStatusMsg);
@@ -1669,6 +1685,9 @@ RsslMsg *rsslCopyMsgInLine(const RsslMsg *pSrcMsg, RsslBuffer *pCopyBuffer)
 		{
 			RsslPostMsg *postMsg = (RsslPostMsg *)pCopyBuffer->data; /* Target message */
 
+			if (!_rsslInlineMsgCopyFitsBuffer(pSrcMsg->msgBase.encMsgBuffer.length, sizeof(RsslPostMsg), pCopyBuffer->length))
+				return NULL;
+
 			*postMsg = (*pSrcMsg).postMsg; /* Do the soft copy */
 			copyIter += sizeof(RsslPostMsg);
 
@@ -1711,6 +1730,9 @@ RsslMsg *rsslCopyMsgInLine(const RsslMsg *pSrcMsg, RsslBuffer *pCopyBuffer)
 		{
 			RsslRequestMsg *requestMsg = (RsslRequestMsg *)pCopyBuffer->data; /* Target message */
 
+			if (!_rsslInlineMsgCopyFitsBuffer(pSrcMsg->msgBase.encMsgBuffer.length, sizeof(RsslRequestMsg), pCopyBuffer->length))
+				return NULL;
+
 			*requestMsg = (*pSrcMsg).requestMsg; /* Do the soft copy */
 			copyIter += sizeof(RsslRequestMsg);
 
@@ -1746,6 +1768,9 @@ RsslMsg *rsslCopyMsgInLine(const RsslMsg *pSrcMsg, RsslBuffer *pCopyBuffer)
 		{
 			RsslCloseMsg *closeMsg = (RsslCloseMsg *)pCopyBuffer->data; /* Target message */
 
+			if (!_rsslInlineMsgCopyFitsBuffer(pSrcMsg->msgBase.encMsgBuffer.length, sizeof(RsslCloseMsg), pCopyBuffer->length))
+				return NULL;
+
 			*closeMsg = (*pSrcMsg).closeMsg; /* Do the soft copy */
 			copyIter += sizeof(RsslCloseMsg);
 
@@ -1772,6 +1797,9 @@ RsslMsg *rsslCopyMsgInLine(const RsslMsg *pSrcMsg, RsslBuffer *pCopyBuffer)
 		case RSSL_MC_ACK:
 		{
 			RsslAckMsg *ackMsg = (RsslAckMsg *)pCopyBuffer->data; /* Target message */
+
+			if (!_rsslInlineMsgCopyFitsBuffer(pSrcMsg->msgBase.encMsgBuffer.length, sizeof(RsslAckMsg), pCopyBuffer->length))
+				return NULL;
 
 			*ackMsg = (*pSrcMsg).ackMsg; /* Do the soft copy */
 			copyIter += sizeof(RsslAckMsg);
@@ -1830,7 +1858,6 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
 
     void   *mallocBuffer        = 0;
     char   *mallocBufferPos     = 0;
-	char   *mallocBufferStartPos = 0;
     const  RsslBuffer   *pStateTextBuffer    = 0;
     RsslUInt32			stateTextLength      = 0;
 
@@ -1858,7 +1885,7 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
 		(copyMsgFlags == RSSL_CMF_ALL_FLAGS) &&
 		(filterBlocks == 0) && rsslValidateEncodedMsgBuf( pSrcMsg ))
 	{
-		return rsslCopyMsgInLine(pSrcMsg, pCopyBuffer);
+		return _rsslCopyMsgInLine(pSrcMsg, pCopyBuffer);
 	}
 
     switch( pSrcMsg->msgBase.msgClass )
@@ -2066,31 +2093,35 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
     
 	if (pCopyBuffer)
 	{
+		// Make sure that the provided copy buffer has enough space for the source message.
+		RsslUInt32 srcMsgSize = rsslSizeOfMsg(pSrcMsg, copyMsgFlags);
+		if (pCopyBuffer->length < srcMsgSize)
+			return NULL;
+
 		mallocBuffer = pCopyBuffer->data;
 	}
 	else
 	{
 		if( ( mallocBuffer = malloc( mallocSize ) ) == NULL )
-			return  NULL;
+			return NULL;
 
-		 *( RsslUInt64 *)mallocBuffer = (RsslUInt64)copyMsgFlags;
+		*( RsslUInt64 *)mallocBuffer = (RsslUInt64)copyMsgFlags;
 
 	    mallocBuffer = (char *)mallocBuffer + __RSZUI64;
 	}
 
-    MemCopyByInt( mallocBuffer, pSrcMsg, copiedSize );
+	if (copiedSize > 0)
+        MemCopyByInt( mallocBuffer, pSrcMsg, copiedSize );
 	
     mallocBufferPos = ( char *)mallocBuffer + __RSZRSSLMSG;
-	mallocBufferStartPos = mallocBufferPos;
 
 	if( pKeyNameBuffer )
     {
         if( copyMsgFlags & RSSL_CMF_KEY_NAME )
         {
             ( ( RsslBuffer *)( ( char* )mallocBuffer + ( ( char* )pKeyNameBuffer - ( char* )pSrcMsg ) ) )->data = mallocBufferPos;
-			if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + keyNameLength) > pCopyBuffer->length))
-				return NULL;
-            MemCopyByInt( mallocBufferPos, pKeyNameBuffer->data, keyNameLength );
+			if (keyNameLength > 0)
+            	MemCopyByInt( mallocBufferPos, pKeyNameBuffer->data, keyNameLength );
             mallocBufferPos += keyNameLength;
 			copiedSize += keyNameLength;
         }
@@ -2106,9 +2137,8 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
         if( copyMsgFlags & RSSL_CMF_REQ_KEY_NAME )
         {
             ( ( RsslBuffer *)( ( char* )mallocBuffer + ( ( char* )pReqKeyNameBuffer - ( char* )pSrcMsg ) ) )->data = mallocBufferPos;
-			if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + reqKeyNameLength) > pCopyBuffer->length))
-				return NULL;
-            MemCopyByInt( mallocBufferPos, pReqKeyNameBuffer->data, reqKeyNameLength );
+			if (reqKeyNameLength > 0)
+            	MemCopyByInt( mallocBufferPos, pReqKeyNameBuffer->data, reqKeyNameLength );
             mallocBufferPos += reqKeyNameLength;
 			copiedSize += reqKeyNameLength;
         }
@@ -2124,9 +2154,8 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
         if( copyMsgFlags & RSSL_CMF_KEY_ATTRIB ) 
         {
             ( ( RsslBuffer *)( ( char* )mallocBuffer + ( ( char* )pKeyOpaqueBuffer - ( char* )pSrcMsg ) ) )->data = mallocBufferPos;
-			if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + pKeyOpaqueBuffer->length) > pCopyBuffer->length))
-				return NULL;
-            MemCopyByInt( mallocBufferPos, pKeyOpaqueBuffer->data, pKeyOpaqueBuffer->length );
+			if (pKeyOpaqueBuffer->length > 0)
+            	MemCopyByInt( mallocBufferPos, pKeyOpaqueBuffer->data, pKeyOpaqueBuffer->length );
             mallocBufferPos += pKeyOpaqueBuffer->length;
 			copiedSize += pKeyOpaqueBuffer->length;
         }
@@ -2142,9 +2171,8 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
         if( copyMsgFlags & RSSL_CMF_REQ_KEY_ATTRIB ) 
         {
             ( ( RsslBuffer *)( ( char* )mallocBuffer + ( ( char* )pReqKeyAttribBuffer - ( char* )pSrcMsg ) ) )->data = mallocBufferPos;
-			if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + pReqKeyAttribBuffer->length) > pCopyBuffer->length))
-				return NULL;
-            MemCopyByInt( mallocBufferPos, pReqKeyAttribBuffer->data, pReqKeyAttribBuffer->length );
+			if (pReqKeyAttribBuffer->length > 0)
+            	MemCopyByInt( mallocBufferPos, pReqKeyAttribBuffer->data, pReqKeyAttribBuffer->length );
             mallocBufferPos += pReqKeyAttribBuffer->length;
 			copiedSize += pReqKeyAttribBuffer->length;
         }
@@ -2160,9 +2188,8 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
         if( copyMsgFlags & RSSL_CMF_EXTENDED_HEADER ) 
         {
             ( ( RsslBuffer *)( ( char* )mallocBuffer + ( ( char* )pExtendedHeaderBuffer - ( char* )pSrcMsg ) ) )->data = mallocBufferPos;
-			if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + pExtendedHeaderBuffer->length) > pCopyBuffer->length))
-				return NULL;
-            MemCopyByInt( mallocBufferPos, pExtendedHeaderBuffer->data, pExtendedHeaderBuffer->length );
+			if (pExtendedHeaderBuffer->length > 0)
+            	MemCopyByInt( mallocBufferPos, pExtendedHeaderBuffer->data, pExtendedHeaderBuffer->length );
             mallocBufferPos += pExtendedHeaderBuffer->length;
 			copiedSize += pExtendedHeaderBuffer->length;
         }
@@ -2181,8 +2208,6 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
             if( filteredDataBody.length )
             {
                 ( ( RsslMsg *)mallocBuffer )->msgBase.encDataBody.length = filteredDataBody.length;
-				if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + filteredDataBody.length) > pCopyBuffer->length))
-					return NULL;
                 MemCopyByInt( mallocBufferPos, filteredDataBody.data, filteredDataBody.length);
                 mallocBufferPos += filteredDataBody.length;
 				copiedSize += filteredDataBody.length;
@@ -2206,9 +2231,8 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
         if( copyMsgFlags & RSSL_CMF_MSG_BUFFER ) 
         {
             ( ( RsslMsg *)mallocBuffer )->msgBase.encMsgBuffer.data = mallocBufferPos;
-			if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + pSrcMsg->msgBase.encMsgBuffer.length) > pCopyBuffer->length))
-				return NULL;
-            MemCopyByInt( mallocBufferPos, pSrcMsg->msgBase.encMsgBuffer.data, pSrcMsg->msgBase.encMsgBuffer.length);
+			if (pSrcMsg->msgBase.encMsgBuffer.length > 0)
+            	MemCopyByInt( mallocBufferPos, pSrcMsg->msgBase.encMsgBuffer.data, pSrcMsg->msgBase.encMsgBuffer.length);
             /* Uncomment if anything needs to be copied afterwards
             mallocBufferPos += pDomainHeaderBuffer->length; */
 			mallocBufferPos += pSrcMsg->msgBase.encMsgBuffer.length;
@@ -2235,9 +2259,8 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
         if( copyMsgFlags & RSSL_CMF_STATE_TEXT )
         {
             ( ( RsslBuffer *)( ( char* )mallocBuffer + ( ( char* )pStateTextBuffer - ( char* )pSrcMsg ) ) )->data = mallocBufferPos;
-			if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + stateTextLength) > pCopyBuffer->length))
-				return NULL;
-            MemCopyByInt( mallocBufferPos, pStateTextBuffer->data, stateTextLength );
+			if (stateTextLength > 0)
+            	MemCopyByInt( mallocBufferPos, pStateTextBuffer->data, stateTextLength );
             mallocBufferPos += stateTextLength;
 			copiedSize += stateTextLength;
         }
@@ -2253,9 +2276,8 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
         if( copyMsgFlags & RSSL_CMF_PERM_DATA )
         {
             ( ( RsslBuffer *)( ( char* )mallocBuffer + ( ( char* )pPermDataBuffer - ( char* )pSrcMsg ) ) )->data = mallocBufferPos;
-			if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + pPermDataBuffer->length) > pCopyBuffer->length))
-				return NULL;
-            MemCopyByInt( mallocBufferPos, pPermDataBuffer->data, pPermDataBuffer->length );
+			if (pPermDataBuffer->length > 0)
+            	MemCopyByInt( mallocBufferPos, pPermDataBuffer->data, pPermDataBuffer->length );
             mallocBufferPos += pPermDataBuffer->length;
 			copiedSize += pPermDataBuffer->length;
         }
@@ -2271,9 +2293,8 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
         if( copyMsgFlags & RSSL_CMF_GROUP_ID )
         {
             ( ( RsslBuffer *)( ( char* )mallocBuffer + ( ( char* )pGroupIdBuffer - ( char* )pSrcMsg ) ) )->data = mallocBufferPos;
-			if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + pGroupIdBuffer->length) > pCopyBuffer->length))
-				return NULL;
-            MemCopyByInt( mallocBufferPos, pGroupIdBuffer->data, pGroupIdBuffer->length );
+			if (pGroupIdBuffer->length > 0)
+            	MemCopyByInt( mallocBufferPos, pGroupIdBuffer->data, pGroupIdBuffer->length );
             mallocBufferPos += pGroupIdBuffer->length;
 			copiedSize += pGroupIdBuffer->length;
         }
@@ -2289,9 +2310,8 @@ RSSL_API RsslMsg* rsslCopyMsg(const RsslMsg         *pSrcMsg,
 		if (copyMsgFlags & RSSL_CMF_NAK_TEXT)
 		{
 			((RsslBuffer*)((char*)mallocBuffer + ((char*)pNakTextBuffer - (char*)pSrcMsg)))->data = mallocBufferPos;
-			if (pCopyBuffer && (((mallocBufferPos - mallocBufferStartPos) + pNakTextBuffer->length) > pCopyBuffer->length))
-				return NULL;
-			MemCopyByInt(mallocBufferPos, pNakTextBuffer->data, pNakTextBuffer->length);
+			if (pNakTextBuffer->length > 0)
+            	MemCopyByInt(mallocBufferPos, pNakTextBuffer->data, pNakTextBuffer->length);
 			mallocBufferPos += pNakTextBuffer->length;
 			copiedSize += pNakTextBuffer->length;
 		}

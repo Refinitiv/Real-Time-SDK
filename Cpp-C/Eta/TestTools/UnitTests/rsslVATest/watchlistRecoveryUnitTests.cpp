@@ -3070,6 +3070,9 @@ void watchlistRecoveryTest_OneItem_LoginCloseRequest(RsslBool useRsslMsg)
 	RsslInt32			providerItemStream;
 	RsslRDMLoginClose	*pLoginClose, loginClose;
 	RsslCloseMsg		closeMsg;
+	RsslRDMLoginRequest loginRequest;
+	RsslErrorInfo errorInfo;
+	RsslReactorChannel* pConsumerChannel;
 
 	ASSERT_TRUE(wtfStartTest());
 
@@ -3147,6 +3150,20 @@ void watchlistRecoveryTest_OneItem_LoginCloseRequest(RsslBool useRsslMsg)
 	/* Consumer should not get the refresh. */
 	wtfDispatch(WTF_TC_CONSUMER, 100);
 	ASSERT_TRUE(!wtfGetEvent());
+
+	/* Reissuing a login request after the login stream was closed must be rejected.
+	 * Submitted directly using rsslReactorSubmitMsg because wtfSubmitMsg expects success
+	 * and does not expose the error info. */
+	wtfInitDefaultLoginRequest(&loginRequest);
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRDMMsg = (RsslRDMMsg*)&loginRequest;
+	pConsumerChannel = wtfGetChannel(WTF_TC_CONSUMER);
+	ASSERT_TRUE(pConsumerChannel != NULL);
+	ASSERT_EQ(RSSL_RET_INVALID_ARGUMENT, rsslReactorSubmitMsg(
+		wtfGetReactor(WTF_TC_CONSUMER), pConsumerChannel,
+		&opts, &errorInfo));
+	ASSERT_EQ(RSSL_RET_INVALID_ARGUMENT, errorInfo.rsslError.rsslErrorId);
+	ASSERT_STREQ("Cannot reissue a login request after the login stream has been closed.", errorInfo.rsslError.text);
 
 	wtfFinishTest();
 }

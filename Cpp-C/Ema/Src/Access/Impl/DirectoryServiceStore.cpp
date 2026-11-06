@@ -13,6 +13,7 @@
 #include "OmmQosDecoder.h"
 #include "OmmIProviderImpl.h"
 #include "OmmNiProviderImpl.h"
+#include "OmmNiProviderConfigImpl.h"
 #include "ExceptionTranslator.h"
 #include "OmmInvalidUsageException.h"
 
@@ -783,12 +784,9 @@ void DirectoryServiceStore::populateDefaultService(Service& service)
 	service.flags |= RDM_SVCF_HAS_INFO | RDM_SVCF_HAS_STATE;
 }
 
-void DirectoryServiceStore::loadConfigDirectory(DirectoryCache* pDirectoryCache, EmaConfigBaseImpl *pConfigImpl, EmaList<ServiceDictionaryConfig*>* serviceDictionaryConfigList)
+void DirectoryServiceStore::loadConfigDirectory(DirectoryCache* pDirectoryCache, EmaConfigBaseImpl* pConfigImpl,
+	EmaString &directoryName, EmaList<ServiceDictionaryConfig*>* serviceDictionaryConfigList)
 {
-	EmaString directoryName;
-
-	(static_cast<EmaConfigServerImpl*>(pConfigImpl))->getDirectoryName(_baseConfig.configuredName, directoryName);
-
 	if (directoryName.empty())
 		pConfigImpl->get<EmaString>("DirectoryGroup|DefaultDirectory", directoryName);
 
@@ -2979,7 +2977,7 @@ bool OmmIProviderDirectoryStore::checkExistingServiceId(RsslUInt64 serviceId, Em
 	}
 }
 
-void OmmIProviderDirectoryStore::loadConfigDirectory(EmaConfigBaseImpl *pConfigImpl, bool loadDirectoryConfig )
+void OmmIProviderDirectoryStore::loadConfigDirectory(EmaConfigServerImpl *pConfigImpl, bool loadDirectoryConfig )
 {
 	DirectoryCache* pDirectoryCache = 0;
 	EmaList<ServiceDictionaryConfig*>* pServiceDictionaryConfigList = 0;
@@ -2999,7 +2997,10 @@ void OmmIProviderDirectoryStore::loadConfigDirectory(EmaConfigBaseImpl *pConfigI
 		return;
 	}
 	
-	DirectoryServiceStore::loadConfigDirectory(pDirectoryCache, pConfigImpl, pServiceDictionaryConfigList);
+	EmaString directoryName;
+	pConfigImpl->getDirectoryName(_baseConfig.configuredName, directoryName);
+	DirectoryServiceStore::loadConfigDirectory(pDirectoryCache, pConfigImpl,
+		directoryName, pServiceDictionaryConfigList);
 
 	if (pServiceDictionaryConfigList)
 	{
@@ -3209,7 +3210,7 @@ DirectoryCache& OmmNiProviderDirectoryStore::getApiControlDirectory()
 	return *_pDirectoryCacheApiControl;
 }
 
-void OmmNiProviderDirectoryStore::loadConfigDirectory(EmaConfigBaseImpl *pConfigImpl)
+void OmmNiProviderDirectoryStore::loadConfigDirectory(OmmNiProviderConfigImpl *pConfigImpl)
 {
 	if (_ommNiProviderActiveConfig.getDirectoryAdminControl() == OmmNiProviderConfig::ApiControlEnum)
 	{
@@ -3221,5 +3222,7 @@ void OmmNiProviderDirectoryStore::loadConfigDirectory(EmaConfigBaseImpl *pConfig
 		return;
 	}
 
-	DirectoryServiceStore::loadConfigDirectory(_pDirectoryCacheApiControl, pConfigImpl, 0);
+	EmaString directoryName;
+	pConfigImpl->getDirectoryName(_baseConfig.configuredName, directoryName);
+	DirectoryServiceStore::loadConfigDirectory(_pDirectoryCacheApiControl, pConfigImpl, directoryName, 0);
 }

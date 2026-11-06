@@ -494,7 +494,7 @@ void _decodeMsgKey(RsslDecodeIterator *pDecIter, RsslMsgKey *pKey)
 	{
 		ASSERT_TRUE(
 			pKey->name.length == payloadNameLen
-			&& 0 == memcmp(pKey->name.data, payloadName, payloadNameLen)); //Correct Name in MsgKey
+			&& (!payloadNameLen || 0 == memcmp(pKey->name.data, payloadName, payloadNameLen))); //Correct Name in MsgKey
 	}
 
 	/* Check Name Type*/
@@ -896,19 +896,24 @@ void ackMsgTest(RsslUInt32 repeat)
 					copyMsg = rsslCopyMsg(&msg, RSSL_CMF_ALL_FLAGS, 0, &copyBuffer);
 					ASSERT_TRUE(!msg.msgBase.msgKey.encAttrib.data || copyMsg->msgBase.msgKey.encAttrib.data != msg.msgBase.msgKey.encAttrib.data); //msgKey.encAttrib deep copied
 					ASSERT_TRUE(copyMsg->msgBase.msgKey.encAttrib.length == msg.msgBase.msgKey.encAttrib.length &&
-							0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length)); //msgKey.encAttrib is correct
+							(!copyMsg->msgBase.msgKey.encAttrib.length ||
+							 0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length))); //msgKey.encAttrib is correct
 					ASSERT_TRUE(!msg.msgBase.msgKey.name.data || copyMsg->msgBase.msgKey.name.data != msg.msgBase.msgKey.name.data); //msgKey.name deep copied
 					ASSERT_TRUE(copyMsg->msgBase.msgKey.name.length == msg.msgBase.msgKey.name.length &&
-							0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length)); //msgKey.name is correct
+							(!copyMsg->msgBase.msgKey.name.length ||
+							 0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length))); //msgKey.name is correct
 					ASSERT_TRUE(!msg.msgBase.encDataBody.data || copyMsg->msgBase.encDataBody.data != msg.msgBase.encDataBody.data); //encDataBody deep copied encode
 					ASSERT_TRUE(copyMsg->msgBase.encDataBody.length == msg.msgBase.encDataBody.length &&
-							0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length)); //encDataBody is correct
+							(!copyMsg->msgBase.encDataBody.length ||
+							 0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length))); //encDataBody is correct
 					ASSERT_TRUE(!msg.ackMsg.extendedHeader.data || copyMsg->ackMsg.extendedHeader.data != msg.ackMsg.extendedHeader.data); //extendedHeader deep copied
 					ASSERT_TRUE(copyMsg->ackMsg.extendedHeader.length == msg.ackMsg.extendedHeader.length &&
-							0 == memcmp(copyMsg->ackMsg.extendedHeader.data, msg.ackMsg.extendedHeader.data, msg.ackMsg.extendedHeader.length)); //extendedHeader is correct
+							(!copyMsg->ackMsg.extendedHeader.length ||
+							 0 == memcmp(copyMsg->ackMsg.extendedHeader.data, msg.ackMsg.extendedHeader.data, msg.ackMsg.extendedHeader.length))); //extendedHeader is correct
 					ASSERT_TRUE(!msg.ackMsg.text.data || copyMsg->ackMsg.text.data != msg.ackMsg.text.data); //text deep copied
 					ASSERT_TRUE(copyMsg->ackMsg.text.length == msg.ackMsg.text.length &&
-							0 == memcmp(copyMsg->ackMsg.text.data, msg.ackMsg.text.data, msg.ackMsg.text.length)); //text is correct
+							(!copyMsg->ackMsg.text.length ||
+							 0 == memcmp(copyMsg->ackMsg.text.data, msg.ackMsg.text.data, msg.ackMsg.text.length))); //text is correct
 					free(copyBuffer.data);
 				}
 
@@ -917,7 +922,7 @@ void ackMsgTest(RsslUInt32 repeat)
 				{
 					ASSERT_TRUE(
 						pAcknMsg->text.length == textLen
-						&& 0 == memcmp(pAcknMsg->text.data, text, textLen)); //Text is correct
+						&& (!textLen || 0 == memcmp(pAcknMsg->text.data, text, textLen))); //Text is correct
 				}
 
 				if (ackMask & RSSL_AKMF_HAS_NAK_CODE)
@@ -947,7 +952,7 @@ void ackMsgTest(RsslUInt32 repeat)
 				{
 					ASSERT_TRUE( 
 						pAcknMsg->extendedHeader.length == extendedHeaderLen
-						&& 0 == memcmp(pAcknMsg->extendedHeader.data, extendedHeader, extendedHeaderLen)); //Correct Extended Header
+						&& (!extendedHeaderLen || 0 == memcmp(pAcknMsg->extendedHeader.data, extendedHeader, extendedHeaderLen))); //Correct Extended Header
 				}
 				
 
@@ -1099,10 +1104,12 @@ void closeMsgTest(RsslUInt32 repeat)
 					copyMsg = rsslCopyMsg(&msg, RSSL_CMF_ALL_FLAGS, 0, &copyBuffer);
 					ASSERT_TRUE(!msg.msgBase.encDataBody.data || copyMsg->msgBase.encDataBody.data != msg.msgBase.encDataBody.data); //encDataBody deep copied encode
 					ASSERT_TRUE(copyMsg->msgBase.encDataBody.length == msg.msgBase.encDataBody.length &&
-							0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length)); //encDataBody is correct
+							(!copyMsg->msgBase.encDataBody.length ||
+							 0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length))); //encDataBody is correct
 					ASSERT_TRUE(!msg.closeMsg.extendedHeader.data || copyMsg->closeMsg.extendedHeader.data != msg.closeMsg.extendedHeader.data); //extendedHeader deep copied
 					ASSERT_TRUE(copyMsg->closeMsg.extendedHeader.length == msg.closeMsg.extendedHeader.length &&
-							0 == memcmp(copyMsg->closeMsg.extendedHeader.data, msg.closeMsg.extendedHeader.data, msg.closeMsg.extendedHeader.length)); //extendedHeader is correct
+							(!copyMsg->closeMsg.extendedHeader.length ||
+							 0 == memcmp(copyMsg->closeMsg.extendedHeader.data, msg.closeMsg.extendedHeader.data, msg.closeMsg.extendedHeader.length))); //extendedHeader is correct
 					free(copyBuffer.data);
 				}
 
@@ -1111,7 +1118,7 @@ void closeMsgTest(RsslUInt32 repeat)
 				{
 					ASSERT_TRUE( 
 						pCloseMsg->extendedHeader.length == extendedHeaderLen
-						&& 0 == memcmp(pCloseMsg->extendedHeader.data, extendedHeader, extendedHeaderLen)); //Correct Extended Header
+						&& (!extendedHeaderLen || 0 == memcmp(pCloseMsg->extendedHeader.data, extendedHeader, extendedHeaderLen))); //Correct Extended Header
 				}
 
 				/* Check Payload */
@@ -1369,25 +1376,32 @@ void genericMsgTest(RsslUInt32 repeat)
 						copyMsg = rsslCopyMsg(&msg, RSSL_CMF_ALL_FLAGS, 0, &copyBuffer);
 						ASSERT_TRUE(!msg.msgBase.msgKey.encAttrib.data || copyMsg->msgBase.msgKey.encAttrib.data != msg.msgBase.msgKey.encAttrib.data); //msgKey.encAttrib deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.encAttrib.length == msg.msgBase.msgKey.encAttrib.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length)); //msgKey.encAttrib is correct
+								(!copyMsg->msgBase.msgKey.encAttrib.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length))); //msgKey.encAttrib is correct
 						ASSERT_TRUE(!msg.msgBase.msgKey.name.data || copyMsg->msgBase.msgKey.name.data != msg.msgBase.msgKey.name.data); //msgKey.name deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.name.length == msg.msgBase.msgKey.name.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length)); //msgKey.name is correct
+								(!copyMsg->msgBase.msgKey.name.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length))); //msgKey.name is correct
 						ASSERT_TRUE(!msg.genericMsg.reqMsgKey.encAttrib.data || copyMsg->genericMsg.reqMsgKey.encAttrib.data != msg.genericMsg.reqMsgKey.encAttrib.data); //reqMsgKey.encAttrib deep copied
 						ASSERT_TRUE(copyMsg->genericMsg.reqMsgKey.encAttrib.length == msg.genericMsg.reqMsgKey.encAttrib.length &&
-								0 == memcmp(copyMsg->genericMsg.reqMsgKey.encAttrib.data, msg.genericMsg.reqMsgKey.encAttrib.data, msg.genericMsg.reqMsgKey.encAttrib.length)); //reqMsgKey.encAttrib is correct
+								(!copyMsg->genericMsg.reqMsgKey.encAttrib.length ||
+								 0 == memcmp(copyMsg->genericMsg.reqMsgKey.encAttrib.data, msg.genericMsg.reqMsgKey.encAttrib.data, msg.genericMsg.reqMsgKey.encAttrib.length))); //reqMsgKey.encAttrib is correct
 						ASSERT_TRUE(!msg.genericMsg.reqMsgKey.name.data || copyMsg->genericMsg.reqMsgKey.name.data != msg.genericMsg.reqMsgKey.name.data); //reqMsgKey.name deep copied
 						ASSERT_TRUE(copyMsg->genericMsg.reqMsgKey.name.length == msg.genericMsg.reqMsgKey.name.length &&
-								0 == memcmp(copyMsg->genericMsg.reqMsgKey.name.data, msg.genericMsg.reqMsgKey.name.data, msg.genericMsg.reqMsgKey.name.length)); //reqMsgKey.name is correct
+								(!copyMsg->genericMsg.reqMsgKey.name.length ||
+								 0 == memcmp(copyMsg->genericMsg.reqMsgKey.name.data, msg.genericMsg.reqMsgKey.name.data, msg.genericMsg.reqMsgKey.name.length))); //reqMsgKey.name is correct
 						ASSERT_TRUE(!msg.msgBase.encDataBody.data || copyMsg->msgBase.encDataBody.data != msg.msgBase.encDataBody.data); //encDataBody deep copied encode
 						ASSERT_TRUE(copyMsg->msgBase.encDataBody.length == msg.msgBase.encDataBody.length &&
-								0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length)); //encDataBody is correct
+								(!copyMsg->msgBase.encDataBody.length ||
+								 0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length))); //encDataBody is correct
 						ASSERT_TRUE(!msg.genericMsg.permData.data || copyMsg->genericMsg.permData.data != msg.genericMsg.permData.data); //permData deep copied
 						ASSERT_TRUE(copyMsg->genericMsg.permData.length == msg.genericMsg.permData.length &&
-								0 == memcmp(copyMsg->genericMsg.permData.data, msg.genericMsg.permData.data, msg.genericMsg.permData.length)); //permData is correct
+								(!copyMsg->genericMsg.permData.length ||
+								 0 == memcmp(copyMsg->genericMsg.permData.data, msg.genericMsg.permData.data, msg.genericMsg.permData.length))); //permData is correct
 						ASSERT_TRUE(!msg.genericMsg.extendedHeader.data || copyMsg->genericMsg.extendedHeader.data != msg.genericMsg.extendedHeader.data); //extendedHeader deep copied
 						ASSERT_TRUE(copyMsg->genericMsg.extendedHeader.length == msg.genericMsg.extendedHeader.length &&
-								0 == memcmp(copyMsg->genericMsg.extendedHeader.data, msg.genericMsg.extendedHeader.data, msg.genericMsg.extendedHeader.length)); //extendedHeader is correct
+								(!copyMsg->genericMsg.extendedHeader.length ||
+								 0 == memcmp(copyMsg->genericMsg.extendedHeader.data, msg.genericMsg.extendedHeader.data, msg.genericMsg.extendedHeader.length))); //extendedHeader is correct
 						free(copyBuffer.data);
 					}
 
@@ -1403,7 +1417,7 @@ void genericMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE( 
 							pGenMsg->permData.length == permissionDataLen 
-							&& 0 == memcmp(pGenMsg->permData.data, permissionData, permissionDataLen)); //Correct Permission Info
+							&& (!permissionDataLen || 0 == memcmp(pGenMsg->permData.data, permissionData, permissionDataLen))); //Correct Permission Info
 					}
 
 					/* Check Item Sequence Number */
@@ -1430,7 +1444,7 @@ void genericMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE( 
 							pGenMsg->extendedHeader.length == extendedHeaderLen
-							&& 0 == memcmp(pGenMsg->extendedHeader.data, extendedHeader, extendedHeaderLen)); //Correct Extended Header
+							&& (!extendedHeaderLen || 0 == memcmp(pGenMsg->extendedHeader.data, extendedHeader, extendedHeaderLen))); //Correct Extended Header
 					}
 
 					/* Check Payload */
@@ -1672,19 +1686,24 @@ void postMsgTest(RsslUInt32 repeat)
 						copyMsg = rsslCopyMsg(&msg, RSSL_CMF_ALL_FLAGS, 0, &copyBuffer);
 						ASSERT_TRUE(!msg.msgBase.msgKey.encAttrib.data || copyMsg->msgBase.msgKey.encAttrib.data != msg.msgBase.msgKey.encAttrib.data); //msgKey.encAttrib deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.encAttrib.length == msg.msgBase.msgKey.encAttrib.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length)); //msgKey.encAttrib is correct
+								(!copyMsg->msgBase.msgKey.encAttrib.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length))); //msgKey.encAttrib is correct
 						ASSERT_TRUE(!msg.msgBase.msgKey.name.data || copyMsg->msgBase.msgKey.name.data != msg.msgBase.msgKey.name.data); //msgKey.name deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.name.length == msg.msgBase.msgKey.name.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length)); //msgKey.name is correct
+								(!copyMsg->msgBase.msgKey.name.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length))); //msgKey.name is correct
 						ASSERT_TRUE(!msg.msgBase.encDataBody.data || copyMsg->msgBase.encDataBody.data != msg.msgBase.encDataBody.data); //encDataBody deep copied encode
 						ASSERT_TRUE(copyMsg->msgBase.encDataBody.length == msg.msgBase.encDataBody.length &&
-								0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length)); //encDataBody is correct
+								(!copyMsg->msgBase.encDataBody.length ||
+								 0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length))); //encDataBody is correct
 						ASSERT_TRUE(!msg.postMsg.permData.data || copyMsg->postMsg.permData.data != msg.postMsg.permData.data); //permData deep copied
 						ASSERT_TRUE(copyMsg->postMsg.permData.length == msg.postMsg.permData.length &&
-								0 == memcmp(copyMsg->postMsg.permData.data, msg.postMsg.permData.data, msg.postMsg.permData.length)); //permData is correct
+								(!copyMsg->postMsg.permData.length ||
+								 0 == memcmp(copyMsg->postMsg.permData.data, msg.postMsg.permData.data, msg.postMsg.permData.length))); //permData is correct
 						ASSERT_TRUE(!msg.postMsg.extendedHeader.data || copyMsg->postMsg.extendedHeader.data != msg.postMsg.extendedHeader.data); //extendedHeader deep copied
 						ASSERT_TRUE(copyMsg->postMsg.extendedHeader.length == msg.postMsg.extendedHeader.length &&
-								0 == memcmp(copyMsg->postMsg.extendedHeader.data, msg.postMsg.extendedHeader.data, msg.postMsg.extendedHeader.length)); //extendedHeader is correct
+								(!copyMsg->postMsg.extendedHeader.length ||
+								 0 == memcmp(copyMsg->postMsg.extendedHeader.data, msg.postMsg.extendedHeader.data, msg.postMsg.extendedHeader.length))); //extendedHeader is correct
 						free(copyBuffer.data);
 					}
 
@@ -1731,7 +1750,7 @@ void postMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE( 
 							pPostMsg->permData.length == permissionDataLen 
-							&& 0 == memcmp(pPostMsg->permData.data, permissionData, permissionDataLen)); //Correct Permission Info
+							&& (!pPostMsg->permData.length || 0 == memcmp(pPostMsg->permData.data, permissionData, permissionDataLen))); //Correct Permission Info
 					}
 
 					/* Check Extended Header */
@@ -1739,7 +1758,7 @@ void postMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE( 
 							pPostMsg->extendedHeader.length == extendedHeaderLen
-							&& 0 == memcmp(pPostMsg->extendedHeader.data, extendedHeader, extendedHeaderLen)); //Correct Extended Header
+							&& (!extendedHeaderLen || 0 == memcmp(pPostMsg->extendedHeader.data, extendedHeader, extendedHeaderLen))); //Correct Extended Header
 					}
 
 					/* Check Payload */
@@ -1943,7 +1962,7 @@ void statusMsgTest(RsslUInt32 repeat)
 						if (statusMask & RSSL_STMF_HAS_GROUP_ID)
 						{
 							ASSERT_TRUE((extractGroupId.length == groupIdLen
-									&& 0 == memcmp(extractGroupId.data, groupId, groupIdLen))); //extractGroupId
+									&& (!groupIdLen || 0 == memcmp(extractGroupId.data, groupId, groupIdLen)))); //extractGroupId
 						}
 						_setupDecodeIterator();
 
@@ -1962,7 +1981,7 @@ void statusMsgTest(RsslUInt32 repeat)
 						if (statusMask & RSSL_STMF_HAS_GROUP_ID)
 						{
 							ASSERT_TRUE((extractGroupId.length == newGroupId.length
-									&& 0 == memcmp(extractGroupId.data, newGroupId.data, newGroupId.length))); //extractGroupId
+									&& (!newGroupId.length || 0 == memcmp(extractGroupId.data, newGroupId.data, newGroupId.length)))); //extractGroupId
 						}
 						_setupDecodeIterator();
 
@@ -2008,31 +2027,40 @@ void statusMsgTest(RsslUInt32 repeat)
 						copyMsg = rsslCopyMsg(&msg, RSSL_CMF_ALL_FLAGS, 0, &copyBuffer);
 						ASSERT_TRUE(!msg.msgBase.msgKey.encAttrib.data || copyMsg->msgBase.msgKey.encAttrib.data != msg.msgBase.msgKey.encAttrib.data); //msgKey.encAttrib deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.encAttrib.length == msg.msgBase.msgKey.encAttrib.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length)); //msgKey.encAttrib is correct
+								(!copyMsg->msgBase.msgKey.encAttrib.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length))); //msgKey.encAttrib is correct
 						ASSERT_TRUE(!msg.msgBase.msgKey.name.data || copyMsg->msgBase.msgKey.name.data != msg.msgBase.msgKey.name.data); //msgKey.name deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.name.length == msg.msgBase.msgKey.name.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length)); //msgKey.name is correct
+								(!copyMsg->msgBase.msgKey.name.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length))); //msgKey.name is correct
 						ASSERT_TRUE(!msg.statusMsg.reqMsgKey.encAttrib.data || copyMsg->statusMsg.reqMsgKey.encAttrib.data != msg.statusMsg.reqMsgKey.encAttrib.data); //reqMsgKey.encAttrib deep copied
 						ASSERT_TRUE(copyMsg->statusMsg.reqMsgKey.encAttrib.length == msg.statusMsg.reqMsgKey.encAttrib.length &&
-								0 == memcmp(copyMsg->statusMsg.reqMsgKey.encAttrib.data, msg.statusMsg.reqMsgKey.encAttrib.data, msg.statusMsg.reqMsgKey.encAttrib.length)); //reqMsgKey.encAttrib is correct
+								(!copyMsg->statusMsg.reqMsgKey.encAttrib.length ||
+								 0 == memcmp(copyMsg->statusMsg.reqMsgKey.encAttrib.data, msg.statusMsg.reqMsgKey.encAttrib.data, msg.statusMsg.reqMsgKey.encAttrib.length))); //reqMsgKey.encAttrib is correct
 						ASSERT_TRUE(!msg.statusMsg.reqMsgKey.name.data || copyMsg->statusMsg.reqMsgKey.name.data != msg.statusMsg.reqMsgKey.name.data); //reqMsgKey.name deep copied
 						ASSERT_TRUE(copyMsg->statusMsg.reqMsgKey.name.length == msg.statusMsg.reqMsgKey.name.length &&
-								0 == memcmp(copyMsg->statusMsg.reqMsgKey.name.data, msg.statusMsg.reqMsgKey.name.data, msg.statusMsg.reqMsgKey.name.length)); //reqMsgKey.name is correct
+								(!copyMsg->statusMsg.reqMsgKey.name.length ||
+								 0 == memcmp(copyMsg->statusMsg.reqMsgKey.name.data, msg.statusMsg.reqMsgKey.name.data, msg.statusMsg.reqMsgKey.name.length))); //reqMsgKey.name is correct
 						ASSERT_TRUE(!msg.msgBase.encDataBody.data || copyMsg->msgBase.encDataBody.data != msg.msgBase.encDataBody.data); //encDataBody deep copied encode
 						ASSERT_TRUE(copyMsg->msgBase.encDataBody.length == msg.msgBase.encDataBody.length &&
-								0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length)); //encDataBody is correct
+								(!copyMsg->msgBase.encDataBody.length ||
+								 0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length))); //encDataBody is correct
 						ASSERT_TRUE(!msg.statusMsg.permData.data || copyMsg->statusMsg.permData.data != msg.statusMsg.permData.data); //permData deep copied
 						ASSERT_TRUE(copyMsg->statusMsg.permData.length == msg.statusMsg.permData.length &&
-								0 == memcmp(copyMsg->statusMsg.permData.data, msg.statusMsg.permData.data, msg.statusMsg.permData.length)); //permData is correct
+								(!copyMsg->statusMsg.permData.length ||
+								 0 == memcmp(copyMsg->statusMsg.permData.data, msg.statusMsg.permData.data, msg.statusMsg.permData.length))); //permData is correct
 						ASSERT_TRUE(!msg.statusMsg.extendedHeader.data || copyMsg->statusMsg.extendedHeader.data != msg.statusMsg.extendedHeader.data); //extendedHeader deep copied
 						ASSERT_TRUE(copyMsg->statusMsg.extendedHeader.length == msg.statusMsg.extendedHeader.length &&
-								0 == memcmp(copyMsg->statusMsg.extendedHeader.data, msg.statusMsg.extendedHeader.data, msg.statusMsg.extendedHeader.length)); //extendedHeader is correct
+								(!copyMsg->statusMsg.extendedHeader.length ||
+								 0 == memcmp(copyMsg->statusMsg.extendedHeader.data, msg.statusMsg.extendedHeader.data, msg.statusMsg.extendedHeader.length))); //extendedHeader is correct
 						ASSERT_TRUE(!msg.statusMsg.state.text.data || copyMsg->statusMsg.state.text.data != msg.statusMsg.state.text.data); //state text deep copied
 						ASSERT_TRUE(copyMsg->statusMsg.state.text.length == msg.statusMsg.state.text.length &&
-								0 == memcmp(copyMsg->statusMsg.state.text.data, msg.statusMsg.state.text.data, msg.statusMsg.state.text.length)); //state text is correct
+								(!copyMsg->statusMsg.state.text.length ||
+								 0 == memcmp(copyMsg->statusMsg.state.text.data, msg.statusMsg.state.text.data, msg.statusMsg.state.text.length))); //state text is correct
 						ASSERT_TRUE(!msg.statusMsg.groupId.data || copyMsg->statusMsg.groupId.data != msg.statusMsg.groupId.data); //groupId deep copied
 						ASSERT_TRUE(copyMsg->statusMsg.groupId.length == msg.statusMsg.groupId.length &&
-								0 == memcmp(copyMsg->statusMsg.groupId.data, msg.statusMsg.groupId.data, msg.statusMsg.groupId.length)); //groupId is correct
+								(!copyMsg->statusMsg.groupId.length ||
+								 0 == memcmp(copyMsg->statusMsg.groupId.data, msg.statusMsg.groupId.data, msg.statusMsg.groupId.length))); //groupId is correct
 						free(copyBuffer.data);
 					}
 
@@ -2045,7 +2073,7 @@ void statusMsgTest(RsslUInt32 repeat)
 						ASSERT_TRUE(
 							pStatMsg->state.dataState == (g_changeData ? RSSL_DATA_OK : RSSL_DATA_SUSPECT)
 							&& pStatMsg->state.code == (g_changeData ? RSSL_SC_INVALID_VIEW : RSSL_SC_NO_RESOURCES)
-							&& pStatMsg->state.text.length == stateTextLen && 0 == memcmp(pStatMsg->state.text.data, stateText, stateTextLen)
+							&& pStatMsg->state.text.length == stateTextLen && (!stateTextLen || 0 == memcmp(pStatMsg->state.text.data, stateText, stateTextLen))
 							); //Correct Item State
 					}
 
@@ -2053,7 +2081,7 @@ void statusMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE(
 							(pStatMsg->groupId.length == groupIdLen
-							&& 0 == memcmp(pStatMsg->groupId.data, groupId, groupIdLen))); //Correct Group ID
+							&& (!groupIdLen || 0 == memcmp(pStatMsg->groupId.data, groupId, groupIdLen)))); //Correct Group ID
 					}
 
 					/* Check msgKey */
@@ -2069,7 +2097,7 @@ void statusMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE( 
 							pStatMsg->permData.length == permissionDataLen 
-							&& 0 == memcmp(pStatMsg->permData.data, permissionData, permissionDataLen)); //Correct Permission Info
+							&& (!permissionDataLen || 0 == memcmp(pStatMsg->permData.data, permissionData, permissionDataLen))); //Correct Permission Info
 					}
 
 					if (statusMask & RSSL_STMF_HAS_POST_USER_INFO)
@@ -2086,7 +2114,7 @@ void statusMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE( 
 							pStatMsg->extendedHeader.length == extendedHeaderLen
-							&& 0 == memcmp(pStatMsg->extendedHeader.data, extendedHeader, extendedHeaderLen)); //Correct Extended Header
+							&& (!extendedHeaderLen || 0 == memcmp(pStatMsg->extendedHeader.data, extendedHeader, extendedHeaderLen))); //Correct Extended Header
 					}
 
 					/* Check Payload */
@@ -2274,16 +2302,20 @@ void requestMsgTest(RsslUInt32 repeat)
 						copyMsg = rsslCopyMsg(&msg, RSSL_CMF_ALL_FLAGS, 0, &copyBuffer);
 						ASSERT_TRUE(!msg.msgBase.msgKey.encAttrib.data || copyMsg->msgBase.msgKey.encAttrib.data != msg.msgBase.msgKey.encAttrib.data); //msgKey.encAttrib deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.encAttrib.length == msg.msgBase.msgKey.encAttrib.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length)); //msgKey.encAttrib is correct
+								(!copyMsg->msgBase.msgKey.encAttrib.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length))); //msgKey.encAttrib is correct
 						ASSERT_TRUE(!msg.msgBase.msgKey.name.data || copyMsg->msgBase.msgKey.name.data != msg.msgBase.msgKey.name.data); //msgKey.name deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.name.length == msg.msgBase.msgKey.name.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length)); //msgKey.name is correct
+								(!copyMsg->msgBase.msgKey.name.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length))); //msgKey.name is correct
 						ASSERT_TRUE(!msg.msgBase.encDataBody.data || copyMsg->msgBase.encDataBody.data != msg.msgBase.encDataBody.data); //encDataBody deep copied encode
 						ASSERT_TRUE(copyMsg->msgBase.encDataBody.length == msg.msgBase.encDataBody.length &&
-								0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length)); //encDataBody is correct
+								(!copyMsg->msgBase.encDataBody.length ||
+								 0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length))); //encDataBody is correct
 						ASSERT_TRUE(!msg.requestMsg.extendedHeader.data || copyMsg->requestMsg.extendedHeader.data != msg.requestMsg.extendedHeader.data); //extendedHeader deep copied
 						ASSERT_TRUE(copyMsg->requestMsg.extendedHeader.length == msg.requestMsg.extendedHeader.length &&
-								0 == memcmp(copyMsg->requestMsg.extendedHeader.data, msg.requestMsg.extendedHeader.data, msg.requestMsg.extendedHeader.length)); //extendedHeader is correct
+								(!copyMsg->requestMsg.extendedHeader.length ||
+								 0 == memcmp(copyMsg->requestMsg.extendedHeader.data, msg.requestMsg.extendedHeader.data, msg.requestMsg.extendedHeader.length))); //extendedHeader is correct
 						free(copyBuffer.data);
 					}
 
@@ -2323,7 +2355,7 @@ void requestMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE(
 							pReqMsg->extendedHeader.length = extendedHeaderLen
-							&& 0 == memcmp(pReqMsg->extendedHeader.data,  extendedHeader, pReqMsg->extendedHeader.length)); //Correct Extended Header
+							&& (!extendedHeaderLen || 0 == memcmp(pReqMsg->extendedHeader.data,  extendedHeader, extendedHeaderLen))); //Correct Extended Header
 					}
 
 					/* Check Payload */
@@ -2553,7 +2585,7 @@ void refreshMsgTest(RsslUInt32 repeat)
 						/* extract the groupId */
 						ASSERT_TRUE(RSSL_RET_SUCCESS == rsslExtractGroupId(&decIter, &extractGroupId)); //rsslExtractGroupId
 						ASSERT_TRUE((extractGroupId.length == groupIdLen
-									&& 0 == memcmp(extractGroupId.data, groupId, groupIdLen))); //extractGroupId
+									&& (!groupIdLen || 0 == memcmp(extractGroupId.data, groupId, groupIdLen)))); //extractGroupId
 						_setupDecodeIterator();
 
 						/* replace the groupId */
@@ -2564,7 +2596,7 @@ void refreshMsgTest(RsslUInt32 repeat)
 						/* extract the new groupId */
 						ASSERT_TRUE(RSSL_RET_SUCCESS == rsslExtractGroupId(&decIter, &extractGroupId)); //rsslExtractGroupId
 						ASSERT_TRUE((extractGroupId.length == newGroupId.length
-									&& 0 == memcmp(extractGroupId.data, newGroupId.data, newGroupId.length))); //extractGroupId
+									&& (!newGroupId.length || 0 == memcmp(extractGroupId.data, newGroupId.data, newGroupId.length)))); //extractGroupId
 						_setupDecodeIterator();
 
 						/* replace the streamState */
@@ -2600,31 +2632,40 @@ void refreshMsgTest(RsslUInt32 repeat)
 						copyMsg = rsslCopyMsg(&msg, RSSL_CMF_ALL_FLAGS, 0, &copyBuffer);
 						ASSERT_TRUE(!msg.msgBase.msgKey.encAttrib.data || copyMsg->msgBase.msgKey.encAttrib.data != msg.msgBase.msgKey.encAttrib.data); //msgKey.encAttrib deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.encAttrib.length == msg.msgBase.msgKey.encAttrib.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length)); //msgKey.encAttrib is correct
+								(!copyMsg->msgBase.msgKey.encAttrib.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length))); //msgKey.encAttrib is correct
 						ASSERT_TRUE(!msg.msgBase.msgKey.name.data || copyMsg->msgBase.msgKey.name.data != msg.msgBase.msgKey.name.data); //msgKey.name deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.name.length == msg.msgBase.msgKey.name.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length)); //msgKey.name is correct
+								(!copyMsg->msgBase.msgKey.name.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length))); //msgKey.name is correct
 						ASSERT_TRUE(!msg.refreshMsg.reqMsgKey.encAttrib.data || copyMsg->refreshMsg.reqMsgKey.encAttrib.data != msg.refreshMsg.reqMsgKey.encAttrib.data); //reqMsgKey.encAttrib deep copied
 						ASSERT_TRUE(copyMsg->refreshMsg.reqMsgKey.encAttrib.length == msg.refreshMsg.reqMsgKey.encAttrib.length &&
-								0 == memcmp(copyMsg->refreshMsg.reqMsgKey.encAttrib.data, msg.refreshMsg.reqMsgKey.encAttrib.data, msg.refreshMsg.reqMsgKey.encAttrib.length)); //reqMsgKey.encAttrib is correct
+								(!copyMsg->refreshMsg.reqMsgKey.encAttrib.length ||
+								 0 == memcmp(copyMsg->refreshMsg.reqMsgKey.encAttrib.data, msg.refreshMsg.reqMsgKey.encAttrib.data, msg.refreshMsg.reqMsgKey.encAttrib.length))); //reqMsgKey.encAttrib is correct
 						ASSERT_TRUE(!msg.refreshMsg.reqMsgKey.name.data || copyMsg->refreshMsg.reqMsgKey.name.data != msg.refreshMsg.reqMsgKey.name.data); //reqMsgKey.name deep copied
 						ASSERT_TRUE(copyMsg->refreshMsg.reqMsgKey.name.length == msg.refreshMsg.reqMsgKey.name.length &&
-								0 == memcmp(copyMsg->refreshMsg.reqMsgKey.name.data, msg.refreshMsg.reqMsgKey.name.data, msg.refreshMsg.reqMsgKey.name.length)); //reqMsgKey.name is correct
+								(!copyMsg->refreshMsg.reqMsgKey.name.length ||
+								 0 == memcmp(copyMsg->refreshMsg.reqMsgKey.name.data, msg.refreshMsg.reqMsgKey.name.data, msg.refreshMsg.reqMsgKey.name.length))); //reqMsgKey.name is correct
 						ASSERT_TRUE(!msg.msgBase.encDataBody.data || copyMsg->msgBase.encDataBody.data != msg.msgBase.encDataBody.data); //encDataBody deep copied encode
 						ASSERT_TRUE(copyMsg->msgBase.encDataBody.length == msg.msgBase.encDataBody.length &&
-								0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length)); //encDataBody is correct
+								(!copyMsg->msgBase.encDataBody.length ||
+								 0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length))); //encDataBody is correct
 						ASSERT_TRUE(!msg.refreshMsg.permData.data || copyMsg->refreshMsg.permData.data != msg.refreshMsg.permData.data); //permData deep copied
 						ASSERT_TRUE(copyMsg->refreshMsg.permData.length == msg.refreshMsg.permData.length &&
-								0 == memcmp(copyMsg->refreshMsg.permData.data, msg.refreshMsg.permData.data, msg.refreshMsg.permData.length)); //permData is correct
+								(!copyMsg->refreshMsg.permData.length ||
+								 0 == memcmp(copyMsg->refreshMsg.permData.data, msg.refreshMsg.permData.data, msg.refreshMsg.permData.length))); //permData is correct
 						ASSERT_TRUE(!msg.refreshMsg.extendedHeader.data || copyMsg->refreshMsg.extendedHeader.data != msg.refreshMsg.extendedHeader.data); //extendedHeader deep copied
 						ASSERT_TRUE(copyMsg->refreshMsg.extendedHeader.length == msg.refreshMsg.extendedHeader.length &&
-								0 == memcmp(copyMsg->refreshMsg.extendedHeader.data, msg.refreshMsg.extendedHeader.data, msg.refreshMsg.extendedHeader.length)); //extendedHeader is correct
+								(!copyMsg->refreshMsg.extendedHeader.length ||
+								 0 == memcmp(copyMsg->refreshMsg.extendedHeader.data, msg.refreshMsg.extendedHeader.data, msg.refreshMsg.extendedHeader.length))); //extendedHeader is correct
 						ASSERT_TRUE(!msg.refreshMsg.state.text.data || copyMsg->refreshMsg.state.text.data != msg.refreshMsg.state.text.data); //state text deep copied
 						ASSERT_TRUE(copyMsg->refreshMsg.state.text.length == msg.refreshMsg.state.text.length &&
-								0 == memcmp(copyMsg->refreshMsg.state.text.data, msg.refreshMsg.state.text.data, msg.refreshMsg.state.text.length)); //state text is correct
+								(!copyMsg->refreshMsg.state.text.length ||
+								 0 == memcmp(copyMsg->refreshMsg.state.text.data, msg.refreshMsg.state.text.data, msg.refreshMsg.state.text.length))); //state text is correct
 						ASSERT_TRUE(!msg.refreshMsg.groupId.data || copyMsg->refreshMsg.groupId.data != msg.refreshMsg.groupId.data); //groupId deep copied
 						ASSERT_TRUE(copyMsg->refreshMsg.groupId.length == msg.refreshMsg.groupId.length &&
-								0 == memcmp(copyMsg->refreshMsg.groupId.data, msg.refreshMsg.groupId.data, msg.refreshMsg.groupId.length)); //groupId is correct
+								(!copyMsg->refreshMsg.groupId.length ||
+								 0 == memcmp(copyMsg->refreshMsg.groupId.data, msg.refreshMsg.groupId.data, msg.refreshMsg.groupId.length))); //groupId is correct
 						free(copyBuffer.data);
 					}
 
@@ -2643,8 +2684,8 @@ void refreshMsgTest(RsslUInt32 repeat)
 						pRespMsg->state.dataState == (g_changeData ? RSSL_DATA_OK : RSSL_DATA_SUSPECT)
 						&& pRespMsg->state.code == (g_changeData ? RSSL_SC_INVALID_VIEW : RSSL_SC_NO_RESOURCES)
 						&& pRespMsg->groupId.length == groupIdLen
-						&& 0 == memcmp(pRespMsg->groupId.data, groupId, groupIdLen)
-						&& pRespMsg->state.text.length == stateTextLen && 0 == memcmp(pRespMsg->state.text.data, stateText, stateTextLen)
+						&& (!pRespMsg->groupId.length || 0 == memcmp(pRespMsg->groupId.data, groupId, groupIdLen))
+						&& pRespMsg->state.text.length == stateTextLen && (!stateTextLen || 0 == memcmp(pRespMsg->state.text.data, stateText, stateTextLen))
 						); //Correct Item State
 
 					/* Check Permission Info */ 
@@ -2652,7 +2693,7 @@ void refreshMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE( 
 							pRespMsg->permData.length == permissionDataLen 
-							&& 0 == memcmp(pRespMsg->permData.data, permissionData, permissionDataLen)); //Correct Permission Info
+							&& (!permissionDataLen || 0 == memcmp(pRespMsg->permData.data, permissionData, permissionDataLen))); //Correct Permission Info
 					}
 
 					/* Check Item Sequence Number */
@@ -2690,7 +2731,7 @@ void refreshMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE( 
 							pRespMsg->extendedHeader.length == extendedHeaderLen
-							&& 0 == memcmp(pRespMsg->extendedHeader.data, extendedHeader, extendedHeaderLen)); //Correct Extended Header
+							&& (!extendedHeaderLen || 0 == memcmp(pRespMsg->extendedHeader.data, extendedHeader, extendedHeaderLen))); //Correct Extended Header
 					}
 
 					/* Check Payload */
@@ -2911,19 +2952,24 @@ void updateMsgTest(RsslUInt32 repeat)
 						copyMsg = rsslCopyMsg(&msg, RSSL_CMF_ALL_FLAGS, 0, &copyBuffer);
 						ASSERT_TRUE(!msg.msgBase.msgKey.encAttrib.data || copyMsg->msgBase.msgKey.encAttrib.data != msg.msgBase.msgKey.encAttrib.data); //msgKey.encAttrib deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.encAttrib.length == msg.msgBase.msgKey.encAttrib.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length)); //msgKey.encAttrib is correct
+								(!copyMsg->msgBase.msgKey.encAttrib.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.data, msg.msgBase.msgKey.encAttrib.length))); //msgKey.encAttrib is correct
 						ASSERT_TRUE(!msg.msgBase.msgKey.name.data || copyMsg->msgBase.msgKey.name.data != msg.msgBase.msgKey.name.data); //msgKey.name deep copied
 						ASSERT_TRUE(copyMsg->msgBase.msgKey.name.length == msg.msgBase.msgKey.name.length &&
-								0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length)); //msgKey.name is correct
+								(!copyMsg->msgBase.msgKey.name.length ||
+								 0 == memcmp(copyMsg->msgBase.msgKey.name.data, msg.msgBase.msgKey.name.data, msg.msgBase.msgKey.name.length))); //msgKey.name is correct
 						ASSERT_TRUE(!msg.msgBase.encDataBody.data || copyMsg->msgBase.encDataBody.data != msg.msgBase.encDataBody.data); //encDataBody deep copied encode
 						ASSERT_TRUE(copyMsg->msgBase.encDataBody.length == msg.msgBase.encDataBody.length &&
-								0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length)); //encDataBody is correct
+								(!copyMsg->msgBase.encDataBody.length ||
+								 0 == memcmp(copyMsg->msgBase.encDataBody.data, msg.msgBase.encDataBody.data, msg.msgBase.encDataBody.length))); //encDataBody is correct
 						ASSERT_TRUE(!msg.updateMsg.permData.data || copyMsg->updateMsg.permData.data != msg.updateMsg.permData.data); //permData deep copied
 						ASSERT_TRUE(copyMsg->updateMsg.permData.length == msg.updateMsg.permData.length &&
-								0 == memcmp(copyMsg->updateMsg.permData.data, msg.updateMsg.permData.data, msg.updateMsg.permData.length)); //permData is correct
+								(!copyMsg->updateMsg.permData.length ||
+								 0 == memcmp(copyMsg->updateMsg.permData.data, msg.updateMsg.permData.data, msg.updateMsg.permData.length))); //permData is correct
 						ASSERT_TRUE(!msg.updateMsg.extendedHeader.data || copyMsg->updateMsg.extendedHeader.data != msg.updateMsg.extendedHeader.data); //extendedHeader deep copied
 						ASSERT_TRUE(copyMsg->updateMsg.extendedHeader.length == msg.updateMsg.extendedHeader.length &&
-								0 == memcmp(copyMsg->updateMsg.extendedHeader.data, msg.updateMsg.extendedHeader.data, msg.updateMsg.extendedHeader.length)); //extendedHeader is correct
+								(!copyMsg->updateMsg.extendedHeader.length ||
+								 0 == memcmp(copyMsg->updateMsg.extendedHeader.data, msg.updateMsg.extendedHeader.data, msg.updateMsg.extendedHeader.length))); //extendedHeader is correct
 						free(copyBuffer.data);
 					}
 
@@ -2940,7 +2986,7 @@ void updateMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE( 
 							pUpdMsg->permData.length == permissionDataLen 
-							&& 0 == memcmp(pUpdMsg->permData.data, permissionData, permissionDataLen)); //Correct Permission Info
+							&& (!permissionDataLen || 0 == memcmp(pUpdMsg->permData.data, permissionData, permissionDataLen))); //Correct Permission Info
 					}
 
 					/* Check Item Sequence Number */
@@ -2972,7 +3018,7 @@ void updateMsgTest(RsslUInt32 repeat)
 					{
 						ASSERT_TRUE( 
 							pUpdMsg->extendedHeader.length == extendedHeaderLen
-							&& 0 == memcmp(pUpdMsg->extendedHeader.data, extendedHeader, extendedHeaderLen)); //Correct Extended Header
+							&& (!extendedHeaderLen || 0 == memcmp(pUpdMsg->extendedHeader.data, extendedHeader, extendedHeaderLen))); //Correct Extended Header
 					}
 
 					/* Check Payload */
@@ -8218,3 +8264,92 @@ int main(int argc, char* argv[])
 
 	return ret;
 }
+
+// Test selected-buffer copy semantics and the all-flags encoded-message inline path.
+template <typename MessageType>
+void callerBufferBoundsTest(RsslUInt8 msgClass)
+{
+	SCOPED_TRACE(rsslMsgClassToString(msgClass));
+
+	MessageType sourceMsg;
+	char payload[512];
+
+	memset(&sourceMsg, 0, sizeof(sourceMsg));
+	sourceMsg.msgBase.msgClass = msgClass;
+	sourceMsg.msgBase.domainType = RSSL_DMT_SYSTEM;
+	sourceMsg.msgBase.containerType = RSSL_DT_OPAQUE;
+
+	memset(payload, 'A', sizeof(payload));
+	sourceMsg.msgBase.encDataBody.data = payload;
+	sourceMsg.msgBase.encDataBody.length = sizeof(payload);
+
+	// Refresh validation in rsslValidateEncodedMsgBuf checks these pointers against encMsgBuffer even when lengths are zero.
+	if (msgClass == RSSL_MC_REFRESH)
+	{
+		((RsslRefreshMsg*)&sourceMsg)->state.text.data = payload;
+		((RsslRefreshMsg*)&sourceMsg)->groupId.data = payload;
+	}
+
+	const RsslUInt32 dataBodyCopyRequiredSize = sizeof(RsslMsg) + sizeof(payload);
+	char *copyMemory = (char*)malloc(dataBodyCopyRequiredSize);
+	ASSERT_TRUE(copyMemory != NULL);
+
+	// DATA_BODY copies the selected buffer, but is not a full deep copy.
+	// The copy still needs room for the RsslMsg union and the body bytes.
+	RsslBuffer copyBuffer = { sizeof(RsslMsg) - 1, copyMemory };
+	EXPECT_TRUE(rsslCopyMsg((RsslMsg*)&sourceMsg, RSSL_CMF_DATA_BODY, 0, &copyBuffer) == NULL);
+
+	// One byte short of union + payload must fail without touching the sentinel.
+	copyBuffer.length = dataBodyCopyRequiredSize - 1;
+	copyMemory[dataBodyCopyRequiredSize - 1] = 'Z';
+	EXPECT_TRUE(rsslCopyMsg((RsslMsg*)&sourceMsg, RSSL_CMF_DATA_BODY, 0, &copyBuffer) == NULL);
+	EXPECT_EQ(copyMemory[dataBodyCopyRequiredSize - 1], 'Z');
+
+	// Exact capacity must succeed and preserve the copied payload.
+	copyBuffer.length = dataBodyCopyRequiredSize;
+	RsslMsg *copiedMsg = rsslCopyMsg((RsslMsg*)&sourceMsg, RSSL_CMF_DATA_BODY, 0, &copyBuffer);
+	EXPECT_TRUE(copiedMsg != NULL);
+	if (copiedMsg)
+	{
+		EXPECT_EQ(msgClass, copiedMsg->msgBase.msgClass);
+		EXPECT_EQ(sizeof(payload), copiedMsg->msgBase.encDataBody.length);
+		EXPECT_NE(payload, copiedMsg->msgBase.encDataBody.data);
+		EXPECT_EQ(memcmp(payload, copiedMsg->msgBase.encDataBody.data, sizeof(payload)), 0);
+	}
+
+	// Encoded-message inline fast path: copy the concrete struct and encMsgBuffer together.
+	// This test checks bounds only; its payload is not valid ETA wire data.
+	const RsslUInt32 inlineCopyRequiredSize = sizeof(MessageType) + sizeof(payload);
+
+	// ALL_FLAGS with encMsgBuffer set selects the inline deep-copy path; reject insufficient capacity.
+	sourceMsg.msgBase.encMsgBuffer.data = payload;
+	sourceMsg.msgBase.encMsgBuffer.length = sizeof(payload);
+	copyBuffer.length = inlineCopyRequiredSize - 1;
+	copyMemory[inlineCopyRequiredSize - 1] = 'Z';
+	EXPECT_TRUE(rsslCopyMsg((RsslMsg*)&sourceMsg, RSSL_CMF_ALL_FLAGS, 0, &copyBuffer) == NULL);
+	EXPECT_EQ(copyMemory[inlineCopyRequiredSize - 1], 'Z');
+
+	// With exact capacity, the ALL_FLAGS inline deep copy should succeed.
+	copyBuffer.length = inlineCopyRequiredSize;
+	copiedMsg = rsslCopyMsg((RsslMsg*)&sourceMsg, RSSL_CMF_ALL_FLAGS, 0, &copyBuffer);
+	EXPECT_TRUE(copiedMsg != NULL);
+	if (copiedMsg)
+	{
+		EXPECT_EQ(msgClass, copiedMsg->msgBase.msgClass);
+		EXPECT_EQ(sizeof(payload), copiedMsg->msgBase.encMsgBuffer.length);
+		EXPECT_NE(payload, copiedMsg->msgBase.encMsgBuffer.data);
+		EXPECT_EQ(0, memcmp(payload, copiedMsg->msgBase.encMsgBuffer.data, sizeof(payload)));
+		EXPECT_EQ(copiedMsg->msgBase.encMsgBuffer.data, copiedMsg->msgBase.encDataBody.data);
+	}
+
+	free(copyMemory);
+}
+
+TEST(CopyMsgTests, CallerBufferBounds_UPDATE) { callerBufferBoundsTest<RsslUpdateMsg>(RSSL_MC_UPDATE); }
+TEST(CopyMsgTests, CallerBufferBounds_GENERIC) { callerBufferBoundsTest<RsslGenericMsg>(RSSL_MC_GENERIC); }
+TEST(CopyMsgTests, CallerBufferBounds_REFRESH) { callerBufferBoundsTest<RsslRefreshMsg>(RSSL_MC_REFRESH); }
+TEST(CopyMsgTests, CallerBufferBounds_STATUS) { callerBufferBoundsTest<RsslStatusMsg>(RSSL_MC_STATUS); }
+TEST(CopyMsgTests, CallerBufferBounds_POST) { callerBufferBoundsTest<RsslPostMsg>(RSSL_MC_POST); }
+TEST(CopyMsgTests, CallerBufferBounds_REQUEST) { callerBufferBoundsTest<RsslRequestMsg>(RSSL_MC_REQUEST); }
+TEST(CopyMsgTests, CallerBufferBounds_CLOSE) { callerBufferBoundsTest<RsslCloseMsg>(RSSL_MC_CLOSE); }
+TEST(CopyMsgTests, CallerBufferBounds_ACK) { callerBufferBoundsTest<RsslAckMsg>(RSSL_MC_ACK); }

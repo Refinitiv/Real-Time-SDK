@@ -133,6 +133,7 @@ static RsslRet _reactorParseReactorServiceDiscoveryEvent(RsslUInt32 statusCode, 
 static RsslRet _reactorCloseWarmStandbyChannel(RsslReactorImpl* pReactorImpl, RsslReactorChannelImpl* pReactorChannel, RsslErrorInfo* pError);
 
 static void _reactorCleanupWSBRecoveryMsg(RsslReactorChannelImpl* pReactorChannel);
+static void _reactorRecycleMovedWarmStandByHandlerIfUnused(RsslReactorImpl* pReactorImpl, RsslReactorChannelImpl* pReactorChannel);
 
 /* Validate preferred host options and notify ReactorWorker about it */
 static RsslRet _reactorSendPreferredHostOptionsEvent(RsslReactorChannel* pReactorChannel, RsslPreferredHostOptions* pPreferredHostOpts, RsslErrorInfo* pError);
@@ -3150,8 +3151,21 @@ reactorConnectFail:
 
 		if (pReactorChannel->pCurrentTokenSession)
 		{
+			/* Keep the channel tracked so the worker can unregister its token session. */
+			_reactorMoveChannel(&pReactorImpl->closingChannels, pReactorChannel);
+
 			RsslReactorTokenSessionEvent *pEvent = NULL;
 			rsslClearBuffer(&pReactorChannel->pCurrentTokenSession->pSessionImpl->temporaryURL);
+
+			/* Allocation must happen before unlinking the hash entry so shutdown cleanup can still find the session if allocation fails. */
+			pEvent = (RsslReactorTokenSessionEvent*)rsslReactorEventQueueGetFromPool(&pReactorImpl->reactorWorker.workerQueue);
+			if (pEvent == NULL)
+			{
+				rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__, "Failed to get event from the pool.");
+				_reactorShutdown(pReactorImpl, pError);
+				_reactorSendShutdownEvent(pReactorImpl, pError);
+				return (reactorUnlockInterface(pReactorImpl), RSSL_RET_FAILURE);
+			}
 
 			/* Ensure that the token session hasn't been initialized before removing it from the hash table */
 			if (pReactorChannel->pCurrentTokenSession->pSessionImpl->sessionVersion == RSSL_RC_SESSMGMT_V1 && pReactorChannel->pCurrentTokenSession->pSessionImpl->initialized == RSSL_FALSE)
@@ -3163,7 +3177,6 @@ reactorConnectFail:
 				RSSL_MUTEX_UNLOCK(&pTokenManagementImpl->tokenSessionMutex);
 			}
 
-			pEvent = (RsslReactorTokenSessionEvent*)rsslReactorEventQueueGetFromPool(&pReactorImpl->reactorWorker.workerQueue);
 			rsslClearReactorTokenSessionEvent(pEvent);
 
 			pEvent->reactorTokenSessionEventType = RSSL_RCIMPL_TSET_UNREGISTER_CHANNEL_FROM_SESSION;
@@ -3174,8 +3187,7 @@ reactorConnectFail:
 			{
 				_reactorShutdown(pReactorImpl, pError);
 				_reactorSendShutdownEvent(pReactorImpl, pError);
-				reactorUnlockInterface(pReactorImpl);
-				return RSSL_RET_FAILURE;
+				return (reactorUnlockInterface(pReactorImpl), RSSL_RET_FAILURE);
 			}
 		}
 		else
@@ -3191,8 +3203,7 @@ reactorConnectFail:
 		_rsslFreeWarmStandbyHandler(pWarmStandByHandlerImpl, pWarmStandByHandlerImpl->warmStandbyGroupCount, RSSL_TRUE);
 	}
 		
-	reactorUnlockInterface(pReactorImpl);
-	return pError->rsslError.rsslErrorId;
+	return (reactorUnlockInterface(pReactorImpl), pError->rsslError.rsslErrorId);
 }
 
 RSSL_VA_API RsslRet rsslReactorAccept(RsslReactor *pReactor, RsslServer *pServer, RsslReactorAcceptOptions *pOpts, RsslReactorChannelRole *pRole, RsslErrorInfo *pError )
@@ -4202,7 +4213,8 @@ static RsslRet _reactorHandleChannelDown(RsslReactorImpl *pReactorImpl, RsslReac
 			return ret;
 	}
 
-	if((pReactorChannel->pWarmStandByHandlerImpl != NULL && pReactorChannel->preferredHostOptions.enablePreferredHostOptions == RSSL_TRUE && (pReactorChannel->pWarmStandByHandlerImpl->warmStandByHandlerState & RSSL_RWSB_STATE_MOVE_TO_CHANNEL_LIST) != 0)
+	if((pReactorChannel->pWarmStandByHandlerImpl != NULL && pReactorChannel->preferredHostOptions.enablePreferredHostOptions == RSSL_TRUE &&
+		(pReactorChannel->pWarmStandByHandlerImpl->warmStandByHandlerState & RSSL_RWSB_STATE_MOVE_TO_CHANNEL_LIST) != 0)
 		|| (pReactorChannel->reconnectAttemptLimit != 0 && pReactorChannel->reconnectAttemptCount != pReactorChannel->reconnectAttemptLimit))
 	{
 		_reactorMoveChannel(&pReactorImpl->reconnectingChannels, pReactorChannel);
@@ -5311,7 +5323,6 @@ static RsslRet _reactorDispatchEventFromQueue(RsslReactorImpl *pReactorImpl, Rss
 
 				if (pReactorChannel->reactorParentQueue != &pReactorImpl->closingChannels)
 				{
-
 					switch((int)pConnEvent->channelEvent.channelEventType)
 					{
 						case RSSL_RC_CET_CHANNEL_OPENED:
@@ -5805,7 +5816,15 @@ static RsslRet _reactorDispatchEventFromQueue(RsslReactorImpl *pReactorImpl, Rss
 							{
 								if (pReactorChannel->channelRole.ommConsumerRole.pLoginRequestList)
 								{
-									// Update the current role's pLoginRequest with the preferred host loing request.
+									/* Release any private standby login copy before replacing it with a handler-owned list entry. */
+									if (pReactorChannel->deepCopyRole == RSSL_TRUE
+										&& pReactorChannel->channelRole.ommConsumerRole.pLoginRequest != NULL
+										&& _reactorLoginRequestIsShared(&pReactorChannel->channelRole.ommConsumerRole) == RSSL_FALSE)
+									{
+										free(pReactorChannel->channelRole.ommConsumerRole.pLoginRequest);
+									}
+
+									// Update the current role's pLoginRequest with the preferred host loging request.
 									pReactorChannel->channelRole.ommConsumerRole.pLoginRequest = pReactorChannel->channelRole.ommConsumerRole.pLoginRequestList[pReactorChannel->preferredHostConnectionOpts->base.loginReqIndex]->loginRequestMsg;
 								}
 							}
@@ -6103,6 +6122,8 @@ static RsslRet _reactorDispatchEventFromQueue(RsslReactorImpl *pReactorImpl, Rss
 								rsslWatchlistDestroy(pReactorChannel->pWatchlist);
 								pReactorChannel->pWatchlist = NULL;
 							}
+
+							_reactorRecycleMovedWarmStandByHandlerIfUnused(pReactorImpl, pReactorChannel);
 
 							_reactorMoveChannel(&pReactorImpl->channelPool, pReactorChannel);
 							--pReactorImpl->channelCount;
@@ -6662,8 +6683,6 @@ static RsslRet _reactorDispatchEventFromQueue(RsslReactorImpl *pReactorImpl, Rss
 						RsslReactorChannelImpl* pStandByReactorChannel = NULL;
 						RsslReactorChannelImpl* pStartingReactorChannel = NULL;
 						RsslWatchlistImpl *pStartingWatchlistImpl = NULL;
-						RsslBool queryConnectInfo = RSSL_FALSE;
-						RsslBool queryAuthInfo = RSSL_FALSE;
 
 						if (pReactorChannelImpl == NULL)
 							break;
@@ -6774,10 +6793,19 @@ static RsslRet _reactorDispatchEventFromQueue(RsslReactorImpl *pReactorImpl, Rss
 
 						for (; index < pWarmStandbyGroupImpl->standbyServerCount; index++)
 						{
+							RsslBool queryConnectInfo = RSSL_FALSE;
+							RsslBool queryAuthInfo = RSSL_FALSE;
+
 							pReactorWarmStandbyServerInfo = &pWarmStandbyGroupImpl->standbyServerList[index];
 
 							pStandByReactorChannel = _reactorTakeChannel(pReactorImpl, &pReactorImpl->channelPool);
+							if (pStandByReactorChannel == NULL)
+							{
+								rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__, "Failed to allocate a channel for the standby server.");
+								return RSSL_RET_FAILURE;
+							}
 
+							/* The standby channels should not have preferred host enabled on them, if configured.  Only the starting active should have that configuration. */
 							rsslResetReactorChannel(pReactorImpl, pStandByReactorChannel);
 
 							pStandByReactorChannel->connectionListIter = 0;
@@ -6795,8 +6823,8 @@ static RsslRet _reactorDispatchEventFromQueue(RsslReactorImpl *pReactorImpl, Rss
 							pStandByReactorChannel->lastReconnectAttemptMs = 0;
 							pStandByReactorChannel->standByServerListIndex = index;
 							pStandByReactorChannel->currentConnectionOpts = &(pReactorWarmStandbyServerInfo->reactorConnectInfoImpl);
-							// The standby channels should not have preferred host enabled on them, if configured.  Only the starting active should have that configuration.
-
+							/* Owner must be set before the role is borrowed so early cleanup sees shared credentials. */
+							pStandByReactorChannel->pWarmStandByHandlerImpl = pWarmStandByHandlerImpl;
 
 							/* Copies the same channel role from the active server */
 							if (_reactorChannelCopyRoleForWarmStandBy(pStandByReactorChannel, pWarmStandByHandlerImpl, pError) != RSSL_RET_SUCCESS)
@@ -6884,81 +6912,91 @@ static RsslRet _reactorDispatchEventFromQueue(RsslReactorImpl *pReactorImpl, Rss
 										free(pTmpLoginMsg);
 									}
 
+									/* Release any private standby login copy before replacing it with a handler-owned list entry. */
+									if (pStandByReactorChannel->deepCopyRole == RSSL_TRUE
+										&& pStandByReactorChannel->channelRole.ommConsumerRole.pLoginRequest != NULL)
+									{
+										RsslReactorOMMConsumerRole* pConsRole = &pStandByReactorChannel->channelRole.ommConsumerRole;
+										if (_reactorLoginRequestIsShared(pConsRole) == RSSL_FALSE)
+										{
+											free(pConsRole->pLoginRequest);
+										}
+									}
+
 									pStandByReactorChannel->channelRole.ommConsumerRole.pLoginRequest = pStandByReactorChannel->channelRole.ommConsumerRole.pLoginRequestList[pStandByReactorChannel->currentConnectionOpts->base.loginReqIndex]->loginRequestMsg;
 								}
 
-							if (pReactorWarmStandbyServerInfo->reactorConnectInfoImpl.base.enableSessionManagement)
-							{
-								/* pCurrentTokenSession has been set by the getRole call above if session management is enabled, so we don't need to check here */
-								if (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->tokenInformation.accessToken.data == 0 || pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->tokenInformation.accessToken.length == 0)
+								if (pReactorWarmStandbyServerInfo->reactorConnectInfoImpl.base.enableSessionManagement)
 								{
-									if (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->pOAuthCredentialEventCallback != NULL && (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->password.length == 0 && pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->clientSecret.length == 0 && pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->clientJWK.length == 0))
+									/* pCurrentTokenSession has been set by the getRole call above if session management is enabled, so we don't need to check here */
+									if (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->tokenInformation.accessToken.data == 0 || pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->tokenInformation.accessToken.length == 0)
 									{
-
-										RsslReactorOAuthCredentialRenewal reactorOAuthCredentialRenewal;
-										RsslReactorOAuthCredentialEvent reactorCredentialRenewalEvent;
-										rsslClearReactorOAuthCredentialRenewal(&reactorOAuthCredentialRenewal);
-
-										/* Setting the current OAuth credential */
-										reactorOAuthCredentialRenewal.userName = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->userName;
-										reactorOAuthCredentialRenewal.clientId = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->clientId;
-										reactorOAuthCredentialRenewal.tokenScope = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->tokenScope;
-
-										_reactorSetupMainWSBReactorChannel(&pWarmStandByHandlerImpl->mainReactorChannelImpl.reactorChannel, pStandByReactorChannel);
-
-										reactorCredentialRenewalEvent.pReactorChannel = &pWarmStandByHandlerImpl->pStartingReactorChannel->reactorChannel;
-										reactorCredentialRenewalEvent.pReactorOAuthCredentialRenewal = &reactorOAuthCredentialRenewal;
-										reactorCredentialRenewalEvent.userSpecPtr = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->userSpecPtr;
-
-										/* Just need to update the temporarily stored credentials, but we don't need send an event to the worker thread */
-										pReactorImpl->doNotNotifyWorkerOnCredentialChange = RSSL_TRUE;
-										_reactorSetInCallback(pReactorImpl, RSSL_TRUE);
-										pReactorImpl->pTokenSessionForCredentialRenewalCallback = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl;
-										cret = (*pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->pOAuthCredentialEventCallback)((RsslReactor*)pReactorImpl, &reactorCredentialRenewalEvent);
-										pReactorImpl->pTokenSessionForCredentialRenewalCallback = NULL;
-										_reactorSetInCallback(pReactorImpl, RSSL_FALSE);
-										pReactorImpl->doNotNotifyWorkerOnCredentialChange = RSSL_FALSE;
-
-
-										if (cret != RSSL_RC_CRET_SUCCESS)
+										if (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->pOAuthCredentialEventCallback != NULL && (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->password.length == 0 && pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->clientSecret.length == 0 && pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->clientJWK.length == 0))
 										{
-											rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__, "Error return code %d from callback.", cret);
-											if (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->sessionVersion == RSSL_RC_SESSMGMT_V1)
-												RSSL_MUTEX_UNLOCK(&pReactorImpl->reactorWorker.reactorTokenManagement.tokenSessionMutex);
-											return RSSL_RET_FAILURE;
-										}
 
-										pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->password = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredentialRenewalImpl->reactorOAuthCredentialRenewal.password;
-										pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->clientSecret = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredentialRenewalImpl->reactorOAuthCredentialRenewal.clientSecret;
-										pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->clientJWK = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredentialRenewalImpl->reactorOAuthCredentialRenewal.clientJWK;
+											RsslReactorOAuthCredentialRenewal reactorOAuthCredentialRenewal;
+											RsslReactorOAuthCredentialEvent reactorCredentialRenewalEvent;
+											rsslClearReactorOAuthCredentialRenewal(&reactorOAuthCredentialRenewal);
+
+											/* Setting the current OAuth credential */
+											reactorOAuthCredentialRenewal.userName = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->userName;
+											reactorOAuthCredentialRenewal.clientId = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->clientId;
+											reactorOAuthCredentialRenewal.tokenScope = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->tokenScope;
+
+											_reactorSetupMainWSBReactorChannel(&pWarmStandByHandlerImpl->mainReactorChannelImpl.reactorChannel, pStandByReactorChannel);
+
+											reactorCredentialRenewalEvent.pReactorChannel = &pWarmStandByHandlerImpl->pStartingReactorChannel->reactorChannel;
+											reactorCredentialRenewalEvent.pReactorOAuthCredentialRenewal = &reactorOAuthCredentialRenewal;
+											reactorCredentialRenewalEvent.userSpecPtr = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->userSpecPtr;
+
+											/* Just need to update the temporarily stored credentials, but we don't need send an event to the worker thread */
+											pReactorImpl->doNotNotifyWorkerOnCredentialChange = RSSL_TRUE;
+											_reactorSetInCallback(pReactorImpl, RSSL_TRUE);
+											pReactorImpl->pTokenSessionForCredentialRenewalCallback = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl;
+											cret = (*pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->pOAuthCredentialEventCallback)((RsslReactor*)pReactorImpl, &reactorCredentialRenewalEvent);
+											pReactorImpl->pTokenSessionForCredentialRenewalCallback = NULL;
+											_reactorSetInCallback(pReactorImpl, RSSL_FALSE);
+											pReactorImpl->doNotNotifyWorkerOnCredentialChange = RSSL_FALSE;
+
+
+											if (cret != RSSL_RC_CRET_SUCCESS)
+											{
+												rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__, "Error return code %d from callback.", cret);
+												if (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->sessionVersion == RSSL_RC_SESSMGMT_V1)
+													RSSL_MUTEX_UNLOCK(&pReactorImpl->reactorWorker.reactorTokenManagement.tokenSessionMutex);
+												return RSSL_RET_FAILURE;
+											}
+
+											pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->password = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredentialRenewalImpl->reactorOAuthCredentialRenewal.password;
+											pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->clientSecret = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredentialRenewalImpl->reactorOAuthCredentialRenewal.clientSecret;
+											pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredential->clientJWK = pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->pOAuthCredentialRenewalImpl->reactorOAuthCredentialRenewal.clientJWK;
+
+										}
 
 									}
 
-								}
+									if (_reactorCheckAccessTokenAndServiceDiscovery(pStandByReactorChannel, &queryConnectInfo, &queryAuthInfo, pError) != RSSL_RET_SUCCESS)
+									{
+										if (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->sessionVersion == RSSL_RC_SESSMGMT_V1)
+											RSSL_MUTEX_UNLOCK(&pReactorImpl->reactorWorker.reactorTokenManagement.tokenSessionMutex);
 
-								pStandByReactorChannel->pWarmStandByHandlerImpl = pWarmStandByHandlerImpl;
-								if (_reactorCheckAccessTokenAndServiceDiscovery(pStandByReactorChannel, &queryConnectInfo, &queryAuthInfo, pError) != RSSL_RET_SUCCESS)
-								{
+										++pReactorImpl->channelCount; /* Reactor will reduce this from the RSSL_RCIMPL_CET_CLOSE_CHANNEL_ACK event*/
+
+										_cleanUpQueuedMessages(pWarmStandByHandlerImpl, pWarmStandbyGroupImpl);
+
+										_reactorWSBSendWarningMessage(pStandByReactorChannel, pError);
+
+										if (_processingReactorChannelShutdown(pReactorImpl, pStandByReactorChannel, pError) != RSSL_RET_SUCCESS)
+											return RSSL_RET_FAILURE;
+
+										continue;
+									}
+
 									if (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->sessionVersion == RSSL_RC_SESSMGMT_V1)
 										RSSL_MUTEX_UNLOCK(&pReactorImpl->reactorWorker.reactorTokenManagement.tokenSessionMutex);
-
-									++pReactorImpl->channelCount; /* Reactor will reduce this from the RSSL_RCIMPL_CET_CLOSE_CHANNEL_ACK event*/
-
-									_cleanUpQueuedMessages(pWarmStandByHandlerImpl, pWarmStandbyGroupImpl);
-
-									_reactorWSBSendWarningMessage(pStandByReactorChannel, pError);
-
-									if (_processingReactorChannelShutdown(pReactorImpl, pStandByReactorChannel, pError) != RSSL_RET_SUCCESS)
-										return RSSL_RET_FAILURE;
-
-									continue;
 								}
 
-								if (pStandByReactorChannel->pCurrentTokenSession->pSessionImpl->sessionVersion == RSSL_RC_SESSMGMT_V1)
-									RSSL_MUTEX_UNLOCK(&pReactorImpl->reactorWorker.reactorTokenManagement.tokenSessionMutex);
-							}
-
-								if(pWatchlist)
+								/* Prepare watchlist standby requests before initiating the transport connection. */
 								{
 									RsslWatchlistProcessMsgOptions processOpts;
 									RsslConnectOptions* pConnOptions;
@@ -7050,7 +7088,6 @@ static RsslRet _reactorDispatchEventFromQueue(RsslReactorImpl *pReactorImpl, Rss
 
 										/* Attempts to recover the standby channel. */
 										++pReactorImpl->channelCount;
-										pStandByReactorChannel->pWarmStandByHandlerImpl = pWarmStandByHandlerImpl;
 										RSSL_MUTEX_LOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
 										rsslQueueAddLinkToBack(&pWarmStandByHandlerImpl->rsslChannelQueue, &pStandByReactorChannel->warmstandbyChannelLink);
 										RSSL_MUTEX_UNLOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
@@ -7065,7 +7102,6 @@ static RsslRet _reactorDispatchEventFromQueue(RsslReactorImpl *pReactorImpl, Rss
 										{
 											/* Attempts to recover the standby channel. */
 											++pReactorImpl->channelCount;
-											pStandByReactorChannel->pWarmStandByHandlerImpl = pWarmStandByHandlerImpl;
 											RSSL_MUTEX_LOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
 											rsslQueueAddLinkToBack(&pWarmStandByHandlerImpl->rsslChannelQueue, &pStandByReactorChannel->warmstandbyChannelLink);
 											RSSL_MUTEX_UNLOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
@@ -7119,7 +7155,6 @@ static RsslRet _reactorDispatchEventFromQueue(RsslReactorImpl *pReactorImpl, Rss
 
 							/* Add this newly created channel to the WSB handler*/
 							++pReactorImpl->channelCount;
-							pStandByReactorChannel->pWarmStandByHandlerImpl = pWarmStandByHandlerImpl;
 							RSSL_MUTEX_LOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
 							rsslQueueAddLinkToBack(&pWarmStandByHandlerImpl->rsslChannelQueue, &pStandByReactorChannel->warmstandbyChannelLink);
 							RSSL_MUTEX_UNLOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
@@ -8665,7 +8700,7 @@ static RsslRet _reactorProcessMsg(RsslReactorImpl *pReactorImpl, RsslReactorChan
 				case RSSL_DMT_SOURCE:
 				{
 					RsslReactorOMMConsumerRole *pConsumerRole = &pReactorChannel->channelRole.ommConsumerRole;
-					RsslRDMDirectoryMsg directoryResponse, *pDirectoryResponse;
+					RsslRDMDirectoryMsg directoryResponse, *pDirectoryResponse = NULL;
 
 					if (pConsumerRole->directoryMsgCallback || (pReactorChannel->channelSetupState == RSSL_RC_CHST_LOGGED_IN && pConsumerRole->dictionaryDownloadMode == RSSL_RC_DICTIONARY_DOWNLOAD_FIRST_AVAILABLE))
 					{
@@ -10315,13 +10350,17 @@ static RsslRet _reactorDispatchFromChannel(RsslReactorImpl *pReactorImpl, RsslRe
 
 RsslRet reactorLockInterface(RsslReactorImpl *pReactorImpl, RsslBool allowedInCallback, RsslErrorInfo *pError)
 {
+	/* Lock before checking the shared callback flag so other threads wait for the callback to finish.
+	 * The recursive mutex still lets the callback's own thread reach the reentrancy check. */
+	RSSL_MUTEX_LOCK(&pReactorImpl->interfaceLock);
+
 	if (!allowedInCallback && pReactorImpl->inReactorFunction)
 	{
 		rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__, "This call cannot be called from within a callback");
+		RSSL_MUTEX_UNLOCK(&pReactorImpl->interfaceLock);
 		return RSSL_RET_INVALID_ARGUMENT;
 	}
 
-	RSSL_MUTEX_LOCK(&pReactorImpl->interfaceLock);
 	return RSSL_RET_SUCCESS;
 }
 
@@ -10818,21 +10857,26 @@ RSSL_VA_API RsslRet rsslReactorSubmitLoginCredentialRenewal(RsslReactor* pReacto
 	RsslReactorImpl* pReactorImpl = (RsslReactorImpl*)pReactor;
 	RsslReactorChannelImpl* pChannelImpl = (RsslReactorChannelImpl*)pReactorChannel;
 	RsslRDMLoginRequest* pTmpRequest = NULL;
+	RsslRDMLoginRequest* pOldLoginRequest = NULL;
 	RsslRDMLoginRequest tmpRequestMsg;
 	RsslReactorConnectInfoImpl* pReactorConnectInfoImpl;
+	RsslReactorWarmStandByHandlerImpl* pWarmStandByHandlerImpl;
+	RsslQueueLink* pLink;
 
 	if (!pError)
 		return RSSL_RET_INVALID_ARGUMENT;
 
 	if (!pReactor)
 	{
-		rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__, "RsslReactor not provided.");
+		rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__,
+			"RsslReactor not provided.");
 		return RSSL_RET_INVALID_ARGUMENT;
 	}
 
 	if (!pOptions)
 	{
-		rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__, "RsslReactorLoginCredentialRenewalOptions not provided.");
+		rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__,
+			"RsslReactorLoginCredentialRenewalOptions not provided.");
 		return RSSL_RET_INVALID_ARGUMENT;
 	}
 
@@ -10852,7 +10896,8 @@ RSSL_VA_API RsslRet rsslReactorSubmitLoginCredentialRenewal(RsslReactor* pReacto
 
 	if (pChannelImpl->inLoginCredentialCallback == RSSL_FALSE)
 	{
-		rsslSetErrorInfo(pError, RSSL_EIC_SHUTDOWN, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__, "This function cannot be called outside of a RsslReactorLoginMsgRenewalEventCallback.");
+		rsslSetErrorInfo(pError, RSSL_EIC_SHUTDOWN, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__,
+			"This function cannot be called outside of a RsslReactorLoginMsgRenewalEventCallback.");
 		goto submitFailed;
 	}
 
@@ -10876,7 +10921,8 @@ RSSL_VA_API RsslRet rsslReactorSubmitLoginCredentialRenewal(RsslReactor* pReacto
 
 	if (pTmpRequest == NULL)
 	{
-		rsslSetErrorInfo(pError, RSSL_EIC_SHUTDOWN, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__, "Failed to copy RDM Login Request.");
+		rsslSetErrorInfo(pError, RSSL_EIC_SHUTDOWN, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__,
+			"Failed to copy RDM Login Request.");
 		goto submitFailed;
 	}
 
@@ -10890,14 +10936,49 @@ RSSL_VA_API RsslRet rsslReactorSubmitLoginCredentialRenewal(RsslReactor* pReacto
 	{
 		pReactorConnectInfoImpl = pChannelImpl->currentConnectionOpts;
 	}
+	pOldLoginRequest = pChannelImpl->channelRole.ommConsumerRole.pLoginRequestList[pReactorConnectInfoImpl->base.loginReqIndex]->loginRequestMsg;
 
-	// Update the pLoginRequest pointers now.
-	pChannelImpl->channelRole.ommConsumerRole.pLoginRequest = pTmpRequest;
+	/* Release a private standby login copy without freeing a message still owned by the credential list. */
+	if (pChannelImpl->deepCopyRole == RSSL_TRUE
+		&& pChannelImpl->channelRole.ommConsumerRole.pLoginRequest != NULL)
+	{
+		RsslReactorOMMConsumerRole* pConsRole = &pChannelImpl->channelRole.ommConsumerRole;
+		if (_reactorLoginRequestIsShared(pConsRole) == RSSL_FALSE)
+			free(pConsRole->pLoginRequest);
+	}
 
-	/* Free the old login message, replace it with the new one */
-	free((void*)pChannelImpl->channelRole.ommConsumerRole.pLoginRequestList[pReactorConnectInfoImpl->base.loginReqIndex]->loginRequestMsg);
+	/* Replace every WSB channel pointer that aliases this handler-owned list entry before freeing it. */
+	pWarmStandByHandlerImpl = pChannelImpl->pWarmStandByHandlerImpl;
+	if (pWarmStandByHandlerImpl != NULL)
+	{
+		RsslReactorOMMConsumerRole* pHandlerConsRole = (RsslReactorOMMConsumerRole*)&pWarmStandByHandlerImpl->mainReactorChannelImpl.channelRole;
 
-	pChannelImpl->channelRole.ommConsumerRole.pLoginRequestList[pReactorConnectInfoImpl->base.loginReqIndex]->loginRequestMsg = pTmpRequest;
+		RSSL_MUTEX_LOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
+		if (pHandlerConsRole->pLoginRequest == pOldLoginRequest)
+			pHandlerConsRole->pLoginRequest = pTmpRequest;
+
+		RSSL_QUEUE_FOR_EACH_LINK(&pWarmStandByHandlerImpl->rsslChannelQueue, pLink)
+		{
+			RsslReactorChannelImpl* pWarmStandByChannel = RSSL_QUEUE_LINK_TO_OBJECT(RsslReactorChannelImpl, warmstandbyChannelLink, pLink);
+			RsslReactorOMMConsumerRole* pWarmStandByConsRole = (RsslReactorOMMConsumerRole*)&pWarmStandByChannel->channelRole;
+
+			if (pWarmStandByChannel->channelRole.base.roleType == RSSL_RC_RT_OMM_CONSUMER
+				&& pWarmStandByConsRole->pLoginRequestList == pHandlerConsRole->pLoginRequestList
+				&& pWarmStandByConsRole->pLoginRequest == pOldLoginRequest)
+				pWarmStandByConsRole->pLoginRequest = pTmpRequest;
+		}
+
+		pChannelImpl->channelRole.ommConsumerRole.pLoginRequest = pTmpRequest;
+		free(pOldLoginRequest);
+		pChannelImpl->channelRole.ommConsumerRole.pLoginRequestList[pReactorConnectInfoImpl->base.loginReqIndex]->loginRequestMsg = pTmpRequest;
+		RSSL_MUTEX_UNLOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
+	}
+	else
+	{
+		pChannelImpl->channelRole.ommConsumerRole.pLoginRequest = pTmpRequest;
+		free(pOldLoginRequest);
+		pChannelImpl->channelRole.ommConsumerRole.pLoginRequestList[pReactorConnectInfoImpl->base.loginReqIndex]->loginRequestMsg = pTmpRequest;
+	}
 	pTmpRequest = NULL;
 
 	if (pChannelImpl->doNotNotifyWorkerOnCredentialChange == RSSL_FALSE)
@@ -12191,6 +12272,7 @@ RsslRet _reactorChannelGetTokenSessionList(RsslReactorChannelImpl* pReactorChann
 		rsslClearReactorTokenChannelInfo(pTokenChannel);
 		if ((ret = _reactorChannelGetTokenSession(pReactorChannel, pReactorChannel->channelRole.ommConsumerRole.pOAuthCredential, pTokenChannel, setMutex, RSSL_FALSE, pError)) != RSSL_RET_SUCCESS)
 		{
+			free(pTokenChannel);
 			return ret;
 		}
 		pTokenChannel->credentialArrayIndex = 0;
@@ -12532,15 +12614,14 @@ RsslRet _reactorChannelGetTokenSession(RsslReactorChannelImpl* pReactorChannel,
 	}
 	else // V2 login
 	{
-		/* For the V2 login, we will not need to manage any of the session information.  Access token lifetimes should be long enough to handle any reconnection timer, so we will just
+		/* For the V2 login, we will not need to manage any of the session information. Access token lifetimes should be long enough to handle any reconnection timer, so we will just
 			request a new access token on reconnect and use that until we have successfully reconnected. In addition, we do not need to lock here, because the only time this data will change
 			is either from the worker thread on a URL redirect, or on the dispatching thread to get credentials during a reconnect scenario  */
 		pTokenSessionImpl = (RsslReactorTokenSessionImpl*)malloc(sizeof(RsslReactorTokenSessionImpl));
 		rsslClearReactorTokenSessionImpl(pTokenSessionImpl);
 		pTokenSessionImpl->pReactor = (RsslReactor*)pReactorChannel->pParentReactor;
 		pTokenSessionImpl->reissueTokenAttemptLimit = pReactorChannel->pParentReactor->reissueTokenAttemptLimit;
-		pTokenSessionImpl->sessionVersion = RSSL_RC_SESSMGMT_V2;
-		
+		pTokenSessionImpl->sessionVersion = RSSL_RC_SESSMGMT_V2;	
 
 		/* Copy the rsslReactor's token service URL if present.  If not, use the default location for V2 */
 		if (pReactorChannel->pParentReactor->tokenServiceURLV2.data != 0 && pReactorChannel->pParentReactor->tokenServiceURLV2.length != 0)
@@ -12687,7 +12768,6 @@ static RsslRet _reactorChannelCopyRole(RsslReactorChannelImpl* pReactorChannel, 
 					rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__, "Failed to allocate LoginRequestList elements.");
 					return RSSL_RET_FAILURE;
 				}
-
 
 				for (i = 0; i < pRole->ommConsumerRole.loginRequestMsgCredentialCount; i++)
 				{
@@ -13691,7 +13771,8 @@ RsslRestRequestArgs* _reactorCreateTokenRequestV2(RsslReactorImpl* pReactorImpl,
 	if (hasClientSecret == RSSL_TRUE)
 	{
 		strncat(pRequestArgs->httpBody.data, rssl_rest_client_secret_text.data, rssl_rest_client_secret_text.length);
-		strncat(pRequestArgs->httpBody.data, pClientSecret->data, pClientSecret->length);
+		if (pClientSecret->length > 0)
+			strncat(pRequestArgs->httpBody.data, pClientSecret->data, pClientSecret->length);
 	}
 	else
 	{
@@ -14164,7 +14245,8 @@ RsslBool compareOAuthCredentialForTokenSession(RsslReactorTokenSessionImpl* pTok
 		}
 
 		if ((pOAuthCredential->clientSecret.length != otherClientSecret.length) ||
-			(memcmp(pOAuthCredential->clientSecret.data, otherClientSecret.data, pOAuthCredential->clientSecret.length) != 0))
+			(pOAuthCredential->clientSecret.length > 0 &&
+				memcmp(pOAuthCredential->clientSecret.data, otherClientSecret.data, pOAuthCredential->clientSecret.length) != 0))
 		{
 			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__,
 				"The Client secret of RsslReactorOAuthCredential is not equal for the same token session.");
@@ -14172,7 +14254,8 @@ RsslBool compareOAuthCredentialForTokenSession(RsslReactorTokenSessionImpl* pTok
 		}
 
 		if ((pOAuthCredential->clientJWK.length != otherClientJWK.length) ||
-			(memcmp(pOAuthCredential->clientJWK.data, otherClientJWK.data, pOAuthCredential->clientJWK.length) != 0))
+			(pOAuthCredential->clientJWK.length > 0 &&
+				memcmp(pOAuthCredential->clientJWK.data, otherClientJWK.data, pOAuthCredential->clientJWK.length) != 0))
 		{
 			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__,
 				"The Client secret of RsslReactorOAuthCredential is not equal for the same token session.");
@@ -14180,7 +14263,8 @@ RsslBool compareOAuthCredentialForTokenSession(RsslReactorTokenSessionImpl* pTok
 		}
 
 		if ((pOAuthCredential->password.length != pPassword->length) ||
-			(memcmp(pOAuthCredential->password.data, pPassword->data, pOAuthCredential->password.length) != 0))
+			(pOAuthCredential->password.length > 0 &&
+				memcmp(pOAuthCredential->password.data, pPassword->data, pOAuthCredential->password.length) != 0))
 		{
 			rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__,
 				"The password of RsslReactorOAuthCredential is not equal for the same token session.");
@@ -14189,7 +14273,8 @@ RsslBool compareOAuthCredentialForTokenSession(RsslReactorTokenSessionImpl* pTok
 	}
 
 	if ((pOAuthCredential->clientId.length != pClientID->length) ||
-		(memcmp(pOAuthCredential->clientId.data, pClientID->data, pOAuthCredential->clientId.length) != 0))
+		(pOAuthCredential->clientId.length > 0 &&
+			memcmp(pOAuthCredential->clientId.data, pClientID->data, pOAuthCredential->clientId.length) != 0))
 	{
 		rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__,
 			"The Client ID of RsslReactorOAuthCredential is not equal for the same token session.");
@@ -14197,7 +14282,8 @@ RsslBool compareOAuthCredentialForTokenSession(RsslReactorTokenSessionImpl* pTok
 	}
 
 	if ((pOAuthCredential->tokenScope.length != otherTokenScope.length) ||
-		(memcmp(pOAuthCredential->tokenScope.data, otherTokenScope.data, pOAuthCredential->tokenScope.length) != 0))
+		(pOAuthCredential->tokenScope.length > 0 &&
+			memcmp(pOAuthCredential->tokenScope.data, otherTokenScope.data, pOAuthCredential->tokenScope.length) != 0))
 	{
 		rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__,
 			"The token scope of RsslReactorOAuthCredential is not equal for the same token session.");
@@ -14439,6 +14525,7 @@ static RsslRet copyReactorSubmitMsgOption(RsslReactorImpl *pReactorImpl, RsslRea
 {
 	RsslReactorSubmitMsgOptions* pDestination = (RsslReactorSubmitMsgOptions*)pDestinationImpl;
 	RsslBuffer memoryBuffer;
+	RsslRet ret = RSSL_RET_SUCCESS;
 
 	if (!pSource || !pDestination)
 	{
@@ -14458,7 +14545,8 @@ static RsslRet copyReactorSubmitMsgOption(RsslReactorImpl *pReactorImpl, RsslRea
 
 		if (!pDestination->pServiceName)
 		{
-			return RSSL_RET_FAILURE;
+			ret = RSSL_RET_FAILURE;
+			goto cleanup;
 		}
 
 		rsslClearBuffer(pDestination->pServiceName);
@@ -14473,8 +14561,8 @@ static RsslRet copyReactorSubmitMsgOption(RsslReactorImpl *pReactorImpl, RsslRea
 		}
 		else
 		{
-			free(pDestination->pServiceName);
-			return RSSL_RET_FAILURE;
+			ret = RSSL_RET_FAILURE;
+			goto cleanup;
 		}
 	}
 
@@ -14485,23 +14573,20 @@ static RsslRet copyReactorSubmitMsgOption(RsslReactorImpl *pReactorImpl, RsslRea
 
 		if (!pDestination->pRsslMsg)
 		{
-			free(pDestination->pServiceName->data);
-			free(pDestination->pServiceName);
-			return RSSL_RET_FAILURE;
+			ret = RSSL_RET_FAILURE;
+			goto cleanup;
 		}
 
 		pDestinationImpl->copyFromMsgCopy = RSSL_TRUE;
 	}
 	else if (pSource->pRDMMsg)
 	{
-		RsslRet ret;
 		pDestination->pRDMMsg = (RsslRDMMsg*)malloc(sizeof(RsslRDMMsg));
 
 		if (pDestination->pRDMMsg == NULL)
 		{
-			free(pDestination->pServiceName->data);
-			free(pDestination->pServiceName);
-			return RSSL_RET_FAILURE;
+			ret = RSSL_RET_FAILURE;
+			goto cleanup;
 		}
 
 		pDestinationImpl->allocationLength = 512;
@@ -14509,7 +14594,8 @@ static RsslRet copyReactorSubmitMsgOption(RsslReactorImpl *pReactorImpl, RsslRea
 
 		if (pDestinationImpl->pMemoryLocation == NULL)
 		{
-			return RSSL_RET_FAILURE;
+			ret = RSSL_RET_FAILURE;
+			goto cleanup;
 		}
 
 		memset(pDestinationImpl->pMemoryLocation, 0, pDestinationImpl->allocationLength);
@@ -14518,16 +14604,17 @@ static RsslRet copyReactorSubmitMsgOption(RsslReactorImpl *pReactorImpl, RsslRea
 		memoryBuffer.length = pDestinationImpl->allocationLength;
 
 		ret = rsslCopyRDMMsg(pDestination->pRDMMsg, pSource->pRDMMsg, &memoryBuffer);
-
 		while (ret == RSSL_RET_BUFFER_TOO_SMALL)
 		{
 			free(pDestinationImpl->pMemoryLocation);
+			pDestinationImpl->pMemoryLocation = NULL;
 			pDestinationImpl->allocationLength *= 2;
 			pDestinationImpl->pMemoryLocation = (char*)malloc(pDestinationImpl->allocationLength);
 
 			if (pDestinationImpl->pMemoryLocation == NULL)
 			{
-				return RSSL_RET_FAILURE;
+				ret = RSSL_RET_FAILURE;
+				goto cleanup;
 			}
 
 			memset(pDestinationImpl->pMemoryLocation, 0, pDestinationImpl->allocationLength);
@@ -14538,14 +14625,31 @@ static RsslRet copyReactorSubmitMsgOption(RsslReactorImpl *pReactorImpl, RsslRea
 		}
 
 		if (ret != RSSL_RET_SUCCESS)
-		{
-			return ret;
-		}
+			goto cleanup;
 	}
 
 	pDestinationImpl->submitTimeStamp = getCurrentTimeMs(pReactorImpl->ticksPerMsec);
 
 	return RSSL_RET_SUCCESS;
+
+cleanup:
+	if (pDestination->pServiceName)
+	{
+		free(pDestination->pServiceName->data);
+		free(pDestination->pServiceName);
+		pDestination->pServiceName = NULL;
+	}
+	if (pDestination->pRsslMsg && pDestinationImpl->copyFromMsgCopy)
+	{
+		rsslReleaseCopiedMsg(pDestination->pRsslMsg);
+		pDestination->pRsslMsg = NULL;
+	}
+	free(pDestination->pRDMMsg);
+	pDestination->pRDMMsg = NULL;
+	free(pDestinationImpl->pMemoryLocation);
+	pDestinationImpl->pMemoryLocation = NULL;
+
+	return ret;
 }
 
 RsslRet copyWlItemRequest(RsslReactorImpl *pReactorImpl, RsslReactorSubmitMsgOptionsImpl* pDestinationImpl, WlItemRequest* pSourceItemRequest)
@@ -14644,8 +14748,11 @@ RsslRet copyWlItemRequest(RsslReactorImpl *pReactorImpl, RsslReactorSubmitMsgOpt
 		}
 		else
 		{
-			free(pDestination->pServiceName->data);
-			free(pDestination->pServiceName);
+			if (pDestination->pServiceName)
+			{
+				free(pDestination->pServiceName->data);
+				free(pDestination->pServiceName);
+			}
 			free(pDestination->pRsslMsg);
 			free(pDestinationImpl->pMemoryLocation);
 			return RSSL_RET_FAILURE;
@@ -15404,6 +15511,7 @@ static RsslRet _reactorWSWriteWatchlistMsg(RsslReactorImpl *pReactorImpl, RsslRe
 		if (pSubmitMsgOptionImpl->pMemoryLocation)
 		{
 			free(pSubmitMsgOptionImpl->pMemoryLocation);
+			pSubmitMsgOptionImpl->pMemoryLocation = NULL;
 		}
 
 		if (pOptions->pRDMMsg)
@@ -15428,6 +15536,7 @@ static RsslRet _reactorWSWriteWatchlistMsg(RsslReactorImpl *pReactorImpl, RsslRe
 		{
 			if (copyReactorSubmitMsgOption(pReactorImpl, pSubmitMsgOptionImpl, pOptions) != RSSL_RET_SUCCESS)
 			{
+				free(pSubmitMsgOptionImpl);
 				ret = RSSL_RET_FAILURE;
 				rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__,
 					"Failed to copy submit message options.");
@@ -15435,6 +15544,12 @@ static RsslRet _reactorWSWriteWatchlistMsg(RsslReactorImpl *pReactorImpl, RsslRe
 			}
 
 			addMessageToQueue = RSSL_TRUE;
+		}
+		else
+		{
+			/* Not queued, so it won't be freed via addMessageToQueue below; free it now. */
+			free(pSubmitMsgOptionImpl);
+			pSubmitMsgOptionImpl = NULL;
 		}
 	}
 
@@ -15549,6 +15664,8 @@ static RsslRet _reactorWSWriteWatchlistMsg(RsslReactorImpl *pReactorImpl, RsslRe
 	{
 		rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_INVALID_ARGUMENT, __FILE__, __LINE__,
 			"The warm standby channel is not active.");
+		if (addMessageToQueue)
+			_reactorFreeSubmitMsgOptions(pSubmitMsgOptionImpl);
 		return RSSL_RET_INVALID_DATA;
 	}
 
@@ -15653,6 +15770,8 @@ static RsslRet _reactorWSNotifyStatusMsg(RsslReactorChannelImpl *pReactorChannel
 		free(pWSRecoveryMsgInfo);
 	}
 
+	/* The queue is allocated lazily, so release its container after draining its entries. */
+	free(pReactorChannel->pWSRecoveryMsgList);
 	pReactorChannel->pWSRecoveryMsgList = NULL;
 
 	return ret;
@@ -15699,6 +15818,7 @@ static RsslRet _reactorQueuedWSBGroupRecoveryMsg(RsslReactorWarmStandByHandlerIm
 
 					if (copyWlItemRequest(pReactorChannelImpl->pParentReactor, pSubmitMsgOptionImpl, pItemRequest) != RSSL_RET_SUCCESS)
 					{
+						free(pSubmitMsgOptionImpl);
 						ret = RSSL_RET_FAILURE;
 						rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__,
 							"Failed to copy submit message options.");
@@ -15728,6 +15848,7 @@ static RsslRet _reactorQueuedWSBGroupRecoveryMsg(RsslReactorWarmStandByHandlerIm
 
 				if (copyWlItemRequest(pReactorChannelImpl->pParentReactor, pSubmitMsgOptionImpl, pItemRequest) != RSSL_RET_SUCCESS)
 				{
+					free(pSubmitMsgOptionImpl);
 					ret = RSSL_RET_FAILURE;
 					rsslSetErrorInfo(pErrorInfo, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__,
 						"Failed to copy submit message options.");
@@ -16640,8 +16761,8 @@ static RsslRet _reactorCloseWarmStandbyChannel(RsslReactorImpl* pReactorImpl, Rs
 
 static void _reactorCleanupWSBRecoveryMsg(RsslReactorChannelImpl* pReactorChannel)
 {
-	/* Clenaup recovery message*/
-	if (pReactorChannel->pWarmStandByHandlerImpl && pReactorChannel->pWSRecoveryMsgList != NULL)
+	/* The recovery list may outlive its warm-standby handler, so check its own pointer. */
+	if (pReactorChannel->pWSRecoveryMsgList != NULL)
 	{
 		RsslReactorWSRecoveryMsgInfo* pWSRecoveryMsgInfo = NULL;
 		RsslQueueLink* pLink;
@@ -16662,8 +16783,44 @@ static void _reactorCleanupWSBRecoveryMsg(RsslReactorChannelImpl* pReactorChanne
 			free(pWSRecoveryMsgInfo);
 		}
 
+		free(pReactorChannel->pWSRecoveryMsgList);
 		pReactorChannel->pWSRecoveryMsgList = NULL;
 	}
+}
+
+/* Recycles a handler moved to channel-list mode once no channel references it, then returns it to the pool. Called on CLOSE_CHANNEL_ACK. */
+static void _reactorRecycleMovedWarmStandByHandlerIfUnused(RsslReactorImpl* pReactorImpl, RsslReactorChannelImpl* pReactorChannel)
+{
+	RsslReactorWarmStandByHandlerImpl* pWarmStandByHandlerImpl = pReactorChannel->pWarmStandByHandlerImpl;
+	RsslQueueLink* pClosingLink;
+	RsslBool isChannelQueueEmpty;
+
+	/* Only handlers switched to channel-list mode (MOVE_TO_CHANNEL_LIST) are recycled. */
+	if (!pWarmStandByHandlerImpl
+		|| (pWarmStandByHandlerImpl->warmStandByHandlerState & RSSL_RWSB_STATE_MOVE_TO_CHANNEL_LIST) == 0)
+		return;
+
+	RSSL_MUTEX_LOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
+	isChannelQueueEmpty = pWarmStandByHandlerImpl->rsslChannelQueue.count == 0;
+	RSSL_MUTEX_UNLOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
+
+	if (!isChannelQueueEmpty)
+		return;
+
+	/* Sibling channels still closing keep the handler alive; the last close ack recycles it. */
+	RSSL_QUEUE_FOR_EACH_LINK(&pReactorImpl->closingChannels, pClosingLink)
+	{
+		RsslReactorChannelImpl* pClosingChannel = RSSL_QUEUE_LINK_TO_OBJECT(RsslReactorChannelImpl, reactorQueueLink, pClosingLink);
+		if (pClosingChannel != pReactorChannel && pClosingChannel->pWarmStandByHandlerImpl == pWarmStandByHandlerImpl)
+			return;
+	}
+
+	/* Frees groups and buffers; the struct stays allocated for reuse from the pool. */
+	_rsslFreeWarmStandbyHandler(pWarmStandByHandlerImpl, pWarmStandByHandlerImpl->warmStandbyGroupCount, RSSL_FALSE);
+	pReactorChannel->pWarmStandByHandlerImpl = NULL;
+
+	/* Closing replaces MOVE_TO_CHANNEL_LIST, so the handler can't be in closingWarmstandbyChannel here. */
+	rsslQueueAddLinkToBack(&pReactorImpl->warmstandbyChannelPool, &pWarmStandByHandlerImpl->reactorQueueLink);
 }
 
 RSSL_VA_API RsslRet rsslReactorFallbackToPreferredHost(RsslReactorChannel* pReactorChannel, RsslErrorInfo* pError)

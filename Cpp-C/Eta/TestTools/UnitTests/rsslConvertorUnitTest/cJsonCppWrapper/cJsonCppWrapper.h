@@ -2,7 +2,7 @@
  *|            This source code is provided under the Apache 2.0 license
  *|  and is provided AS IS with no warranty or guarantee of fit for purpose.
  *|                See the project's LICENSE.md for details.
- *|           Copyright (C) 2020,2024 LSEG. All rights reserved.
+ *|           Copyright (C) 2020,2024,2026 LSEG. All rights reserved.
  *|-----------------------------------------------------------------------------
  */
 
@@ -75,7 +75,7 @@ namespace json {
       return (jsonValue->valueint);
     }
 
-    const double  GetDouble() const
+    const double GetDouble() const
     {
       if (!IsNumber())
       {
@@ -84,7 +84,7 @@ namespace json {
       return (jsonValue->valuedouble);
     }
 
-    const float  GetFloat() const
+    const float GetFloat() const
     {
       if (!IsNumber())
       {
@@ -151,7 +151,8 @@ namespace json {
 
     virtual ~Document()
     {
-      if (NULL != jsonDocuments)cJSON_Delete(jsonDocuments);
+      if (jsonDocuments != nullptr)
+        cJSON_Delete(jsonDocuments);
     }
 
     void Parse(const std::string& text)
@@ -162,6 +163,8 @@ namespace json {
         // cJSON_GetErrorPtr()
         throw (std::exception());
       }
+        if (jsonDocuments != nullptr)
+          cJSON_Delete(jsonDocuments);
         jsonDocuments = item;
         value.Set(item);
     }
@@ -175,6 +178,8 @@ namespace json {
       {
         throw (std::bad_alloc());
       }
+      if (jsonDocuments != nullptr)
+        cJSON_Delete(jsonDocuments);
       jsonDocuments = item;
       value.Set(item);
     };

@@ -1951,7 +1951,8 @@ static RsslRet _copyServiceList(RsslRDMService **ppNewServiceList, RsslRDMServic
 			/* Capabilities */
 			pNewInfo->capabilitiesList = (RsslUInt*)rsslReserveAlignedBufferMemory(pNewMemoryBuffer, pOldInfo->capabilitiesCount, sizeof(RsslUInt));
 			if (!pNewInfo->capabilitiesList) return RSSL_RET_BUFFER_TOO_SMALL;
-			memcpy(pNewInfo->capabilitiesList, pOldInfo->capabilitiesList, pOldInfo->capabilitiesCount * sizeof(RsslUInt));
+			if (pOldInfo->capabilitiesCount > 0)
+				memcpy(pNewInfo->capabilitiesList, pOldInfo->capabilitiesList, pOldInfo->capabilitiesCount * sizeof(RsslUInt));
 
 			/* Dictionaries Provided */
 			if (pOldInfo->flags & RDM_SVC_IFF_HAS_DICTS_PROVIDED)

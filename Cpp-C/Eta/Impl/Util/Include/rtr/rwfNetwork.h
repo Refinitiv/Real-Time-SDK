@@ -429,7 +429,8 @@ RTR_C_ALWAYS_INLINE rtrInt32 rwfGetBuffer8(RwfBuffer *buf, char *sptr)
    better than or'ing the length and swapping, due to the need to mask out the type byte */
 RTR_C_ALWAYS_INLINE rtrInt32 trwfPutLenSpecI32(char *dptr, rtrInt32 sval)
 {
-	rtrUInt32 ckval = (sval >= 0) ? (sval << 1) : (((-sval) - 1) << 1);  // shift here instead of each if/else if statement
+	// ~sval = -sval - 1; well defined, no UB even when sval is INT32_MIN
+	rtrUInt32 ckval = (sval >= 0) ? ((rtrUInt32)sval << 1) : (~(rtrUInt32)sval << 1);
 	if (ckval & 0xFF000000 ) {
 		*((rtrUInt8*)dptr) = 0x80;  // top three bits set to 100
 		*((rtrUInt32*)(dptr+1)) = __rtr_bswap32( (rtrUInt32)sval);
@@ -457,7 +458,8 @@ RTR_C_ALWAYS_INLINE rtrInt32 trwfPutLenSpecI64(char *dptr, rtrInt64 sval)
 	if ((sval >= RTR_LL(-2147483648)) && (sval <= RTR_LL(2147483647))) {
 		return trwfPutLenSpecI32(dptr,(rtrInt32)sval);
 	} else {
-		rtrUInt64 ckval = (sval >= 0) ? (sval << 1) : ((-sval - 1) << 1); // shift once here instead of each if/else if
+		// ~sval = -sval - 1; well defined, no UB even when sval is INT64_MIN
+		rtrUInt64 ckval = (sval >= 0) ? ((rtrUInt64)sval << 1) : (~(rtrUInt64)sval << 1);
 		if (ckval & RTR_ULL(0xFF00000000000000) ) {
 			*((rtrUInt16*)dptr) = (rtrUInt16)0x081F;  // should give us a first byte of 00011111 (primitive code bailout and second byte of 0x08 telling us 8 bytes follow 
 			*((rtrUInt64*)(dptr+2)) = __rtr_bswap64( (rtrUInt64)sval);
@@ -487,7 +489,8 @@ RTR_C_ALWAYS_INLINE rtrInt32 trwfPutLenSpecI64(char *dptr, rtrInt64 sval)
 /* Put functions for LenSpec RWF Int/UInt32s */
 RTR_C_ALWAYS_INLINE rtrInt32 rwfPutLenSpecI32(char *dptr, rtrInt32 sval)
 {
-	rtrUInt32 ckval = (sval >= 0) ? (sval << 1) : (((-sval) - 1) << 1);  // shift here instead of each if/else if statement
+	// ~sval = -sval - 1; well defined, no UB even when sval is INT32_MIN
+	rtrUInt32 ckval = (sval >= 0) ? ((rtrUInt32)sval << 1) : (~(rtrUInt32)sval << 1);
 	if (ckval & 0xFF000000 ) {
 		*((rtrUInt8*)dptr) = 0x04;
 		*((rtrUInt32*)(dptr+1)) = __rtr_bswap32( (rtrUInt32)sval);
@@ -556,7 +559,8 @@ RTR_C_ALWAYS_INLINE rtrInt32 rwfPutLenSpecI64(char *dptr, rtrInt64 sval)
 	if ((sval >= RTR_LL(-2147483648)) && (sval <= RTR_LL(2147483647))) {
 		return rwfPutLenSpecI32(dptr,(rtrInt32)sval);
 	} else {
-		rtrUInt64 ckval = (sval >= 0) ? (sval << 1) : (((-sval) - 1) << 1); // shift once here instead of each if/else if
+		// ~sval = -sval - 1; well defined, no UB even when sval is INT64_MIN
+		rtrUInt64 ckval = (sval >= 0) ? ((rtrUInt64)sval << 1) : (~(rtrUInt64)sval << 1);
 		if (ckval & RTR_ULL(0xFF00000000000000) ) {
 			*((rtrUInt8*)dptr) = 0x08;
 			*((rtrUInt64*)(dptr+1)) = __rtr_bswap64( (rtrUInt64)sval);
@@ -1037,7 +1041,8 @@ RTR_C_ALWAYS_INLINE rtrInt32 trwfGetLenSpecI64_Size(rtrInt64 *svalptr, char *spt
 /* Real decoding uses the existing functionality */
 RTR_C_ALWAYS_INLINE rtrInt32 trwfPutLenSpecI32NoLength(char *dptr, rtrInt32 sval)
 {
-	rtrUInt32 ckval = (sval >= 0) ? (sval << 1) : (((-sval) - 1) << 1);  // shift here instead of each if/else if statement
+	// ~sval = -sval - 1; well defined, no UB even when sval is INT32_MIN
+	rtrUInt32 ckval = (sval >= 0) ? ((rtrUInt32)sval << 1) : (~(rtrUInt32)sval << 1);
 	if (ckval & 0xFF000000 ) {
 		*((rtrUInt32*)(dptr)) = __rtr_bswap32( (rtrUInt32)sval);
 		return 4;
@@ -1081,7 +1086,8 @@ RTR_C_ALWAYS_INLINE rtrInt32 trwfPutLenSpecI64NoLength(char *dptr, rtrInt64 sval
 	if ((sval >= RTR_LL(-2147483648)) && (sval <= RTR_LL(2147483647))) {
 		return trwfPutLenSpecI32NoLength(dptr,(rtrInt32)sval);
 	} else {
-		rtrUInt64 ckval = (sval >= 0) ? (sval << 1) : ((-sval - 1) << 1); // shift once here instead of each if/else if
+		// ~sval = -sval - 1; well defined, no UB even when sval is INT64_MIN
+		rtrUInt64 ckval = (sval >= 0) ? ((rtrUInt64)sval << 1) : (~(rtrUInt64)sval << 1);
 		if (ckval & RTR_ULL(0xFF00000000000000) ) {
 			*((rtrUInt64*)(dptr)) = __rtr_bswap64( (rtrUInt64)sval);
 			return 8;
@@ -1300,7 +1306,8 @@ RTR_C_ALWAYS_INLINE rtrInt32 trwfGetLenSpecU64_Size(rtrUInt64 *svalptr, char *sp
 
 RTR_C_ALWAYS_INLINE rtrInt32 rwfPutLenSpecReal32(char *dptr, rtrInt32 sval, rtrUInt8 fval)
 {
-	rtrUInt32 ckval = (sval >= 0) ? (sval << 1) : (((-sval) - 1) << 1);  // shift here instead of each if/else if statement
+	// ~sval = -sval - 1; well defined, no UB even when sval is INT32_MIN
+	rtrUInt32 ckval = (sval >= 0) ? ((rtrUInt32)sval << 1) : (~(rtrUInt32)sval << 1);
 	if (ckval & 0xFF000000 ) {
 		*((rtrUInt16*)dptr) = ((rtrUInt16)fval << 8 | 0x05);
 		*((rtrUInt32*)(dptr+2)) = __rtr_bswap32( (rtrUInt32)sval);
@@ -1325,7 +1332,8 @@ RTR_C_ALWAYS_INLINE rtrInt32 rwfPutLenSpecReal32(char *dptr, rtrInt32 sval, rtrU
 
 RTR_C_ALWAYS_INLINE rtrInt32 rwfPutReal32(char *dptr, rtrInt32 sval, rtrUInt8 fval)
 {
-	rtrUInt32 ckval = (sval >= 0) ? (sval << 1) : (((-sval) - 1) << 1);  // shift here instead of each if/else if statement
+	// ~sval = -sval - 1; well defined, no UB even when sval is INT32_MIN
+	rtrUInt32 ckval = (sval >= 0) ? ((rtrUInt32)sval << 1) : (~(rtrUInt32)sval << 1);
 	if (ckval & 0xFF000000 ) {
 		*((rtrUInt8*)dptr) = fval;
 		*((rtrUInt32*)(dptr+1)) = __rtr_bswap32( (rtrUInt32)sval);
@@ -1423,7 +1431,8 @@ RTR_C_ALWAYS_INLINE rtrInt32 rwfPutLenSpecReal64(char *dptr, rtrInt64 sval, rtrU
 	if ((sval >= RTR_LL(-2147483648)) && (sval <= RTR_LL(2147483647))) {
 		return rwfPutLenSpecReal32(dptr,(rtrInt32)sval,fval);
 	} else {
-		rtrUInt64 ckval = (sval >= 0) ? (sval << 1) : (((-sval) - 1) << 1);  // shift once here instead of each if/else if
+		// ~sval = -sval - 1; well defined, no UB even when sval is INT64_MIN
+		rtrUInt64 ckval = (sval >= 0) ? ((rtrUInt64)sval << 1) : (~(rtrUInt64)sval << 1);
 		if (ckval & RTR_ULL(0xFF00000000000000) ) {
 			*((rtrUInt16*)dptr) = ((rtrUInt16)fval << 8 | 0x09);
 			*((rtrUInt64*)(dptr+2)) = __rtr_bswap64( (rtrUInt64)sval);
@@ -1451,7 +1460,8 @@ RTR_C_ALWAYS_INLINE rtrInt32 rwfPutReal64(char *dptr, rtrInt64 sval, rtrUInt8 fv
 	if ((sval >= RTR_LL(-2147483648)) && (sval <= RTR_LL(2147483647))) {
 		return rwfPutReal32(dptr,(rtrInt32)sval,fval);
 	} else {
-		rtrUInt64 ckval = (sval >= 0) ? (sval << 1) : (((-sval) - 1) << 1); // shift once here instead of each if/else if
+		// ~sval = -sval - 1; well defined, no UB even when sval is INT64_MIN
+		rtrUInt64 ckval = (sval >= 0) ? ((rtrUInt64)sval << 1) : (~(rtrUInt64)sval << 1);
 		if (ckval & RTR_ULL(0xFF00000000000000) ) {
 			*((rtrUInt8*)dptr) = fval;
 			*((rtrUInt64*)(dptr+1)) = __rtr_bswap64( (rtrUInt64)sval);

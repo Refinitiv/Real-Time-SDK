@@ -1553,6 +1553,7 @@ TEST(enumTypeDisplayStringsDictionaryTest, enumTypeDisplayStringsDictionaryTest)
 	rsslLoadEnumTypeDictionary("enumtype.def", &dictionary, &errorText);
 	dictionaryDump = fopen("enumType.dump", "w");
 	ASSERT_TRUE(rsslPrintDataDictionary(dictionaryDump, &dictionary) == RSSL_RET_SUCCESS);
+	fclose(dictionaryDump);
 
 	rsslClearEncodeIterator(&eIter);
 	rsslSetEncodeIteratorBuffer(&eIter, &tbufBig);
@@ -1630,6 +1631,9 @@ TEST(enumTypeDisplayStringsDictionaryTest, enumTypeDisplayStringsDictionaryTest)
 			}
 		}
 	}
+
+	ASSERT_TRUE(rsslDeleteDataDictionary(&dictionary) == RSSL_RET_SUCCESS);
+	free(errorText.data);
 }
 
 TEST(fieldDictionaryTest,fieldDictionaryTest)
@@ -1664,6 +1668,7 @@ TEST(fieldDictionaryTest,fieldDictionaryTest)
 	ASSERT_TRUE(rsslLoadEnumTypeDictionary("enumtype.def", &dictionary, &errorText) == RSSL_RET_SUCCESS);
 	dictionaryDump = fopen("enumType.dump", "w");
 	ASSERT_TRUE(rsslPrintDataDictionary(dictionaryDump, &dictionary) == RSSL_RET_SUCCESS);
+	fclose(dictionaryDump);
 
 	rsslClearEncodeIterator(&eIter);
 	rsslSetEncodeIteratorBuffer(&eIter, &tbufBig);
@@ -1676,6 +1681,7 @@ TEST(fieldDictionaryTest,fieldDictionaryTest)
 
 	dictionaryDump = fopen("enumType.decode.dump", "w");
 	ASSERT_TRUE(rsslPrintDataDictionary(dictionaryDump, &decodeDictionary) == RSSL_RET_SUCCESS);
+	fclose(dictionaryDump);
 
 	ASSERT_TRUE(rsslDeleteDataDictionary(&decodeDictionary)== RSSL_RET_SUCCESS);
 	ASSERT_TRUE(rsslDeleteDataDictionary(&dictionary)== RSSL_RET_SUCCESS);
@@ -1715,9 +1721,12 @@ TEST(fieldDictionaryTest,fieldDictionaryTest)
 	if (dictionaryDump)
 	{
 		ASSERT_TRUE((ret = rsslPrintDataDictionary( dictionaryDump, &dictionary)) == RSSL_RET_SUCCESS);
+		fclose(dictionaryDump);
 	}
 	else
+	{
 		FAIL() << "Print Field Dictionary(couldn't get file handle)";
+	}
 
 	// Test encode/decode
 	rsslClearEncodeIterator(&eIter);
@@ -1772,6 +1781,7 @@ TEST(fieldDictionaryTest,fieldDictionaryTest)
 	if (dictionaryDump)
 	{
 		ASSERT_TRUE((ret = rsslPrintDataDictionary( dictionaryDump, &decodeDictionary)) == RSSL_RET_SUCCESS);
+		fclose(dictionaryDump);
 	}
 	else
 		FAIL() << "Print Field Dictionary(couldn't get file handle)";
@@ -1845,6 +1855,7 @@ TEST(fieldDictionaryTest,fieldDictionaryTest)
 	if (dictionaryDump)
 	{
 		ASSERT_TRUE((ret = rsslPrintDataDictionary( dictionaryDump, &decodeDictionary)) == RSSL_RET_SUCCESS);
+		fclose(dictionaryDump);
 	}
 	else
 		FAIL() << "Print Field Dictionary(couldn't get file handle)";
@@ -2526,6 +2537,83 @@ TEST(nonLengthSpecifiedConversionTest,nonLengthSpecifiedConversionTest)
 	//printf("");
 }
 
+/* Reproduces the signed-integer negate-overflow UBSan reports fixed in rtr/rwfNetwork.h. Each
+ * function is exercised directly with its type's minimum value (the case that previously
+ * negated without an unsigned cast, causing UB), and round-tripped through its decoder to
+ * confirm the fix didn't change the wire format. */
+TEST(rwfNetworkNegateOverflowTest, rwfNetworkNegateOverflowTest)
+{
+	char buf[16];
+	RsslInt32 size;
+
+	const RsslInt32 i32Min = (std::numeric_limits<RsslInt32>::min)();
+	const RsslInt64 i64Min = (std::numeric_limits<RsslInt64>::min)();
+
+	/* rwfPutLenSpecI32 / rwfGetLenSpecI32 */
+	{
+		RsslInt32 getVal;
+		size = rwfPutLenSpecI32(buf, i32Min);
+		ASSERT_EQ(size, rwfGetLenSpecI32(&getVal, buf));
+		ASSERT_EQ(i32Min, getVal);
+	}
+
+	/* rwfPutLenSpecI64 / rwfGetLenSpecI64 (out of int32 range, so the 64-bit path itself negates) */
+	{
+		RsslInt64 getVal;
+		size = rwfPutLenSpecI64(buf, i64Min);
+		ASSERT_EQ(size, rwfGetLenSpecI64(&getVal, buf));
+		ASSERT_EQ(i64Min, getVal);
+	}
+
+	/* trwfPutLenSpecI32, decoded via trwfGetLenSpecI64 (shared wire format) */
+	{
+		RsslInt64 getVal;
+		size = trwfPutLenSpecI32(buf, i32Min);
+		ASSERT_EQ(size, trwfGetLenSpecI64(&getVal, buf));
+		ASSERT_EQ((RsslInt64)i32Min, getVal);
+	}
+
+	/* trwfPutLenSpecI64 (out of int32 range, so the 64-bit path itself negates) */
+	{
+		RsslInt64 getVal;
+		size = trwfPutLenSpecI64(buf, i64Min);
+		ASSERT_EQ(size, trwfGetLenSpecI64(&getVal, buf));
+		ASSERT_EQ(i64Min, getVal);
+	}
+
+	/* trwfPutLenSpecI32NoLength / trwfPutLenSpecI64NoLength write no length byte, so there is no
+	 * decoder without externally tracking the size; just confirm the call completes (no UBSan
+	 * trap) and reports the full encoded width for a value that needs it. */
+	ASSERT_EQ(4, trwfPutLenSpecI32NoLength(buf, i32Min));
+	ASSERT_EQ(8, trwfPutLenSpecI64NoLength(buf, i64Min));
+
+	/* rwfPutReal32 / rwfGetReal32 */
+	{
+		RsslInt32 getVal;
+		RsslUInt8 getHint;
+		size = rwfPutReal32(buf, i32Min, 0);
+		ASSERT_EQ(size, rwfGetReal32(&getVal, &getHint, (RsslUInt16)size, buf));
+		ASSERT_EQ(i32Min, getVal);
+	}
+
+	/* rwfPutLenSpecReal64 / rwfGetLenSpecReal64 (mantissa out of int32 range) */
+	{
+		RsslInt64 getVal;
+		RsslUInt8 getHint;
+		size = rwfPutLenSpecReal64(buf, i64Min, 0);
+		ASSERT_EQ(size, rwfGetLenSpecReal64(&getVal, &getHint, buf));
+		ASSERT_EQ(i64Min, getVal);
+	}
+
+	/* rwfPutReal64 / rwfGetReal64 (mantissa out of int32 range) */
+	{
+		RsslInt64 getVal;
+		RsslUInt8 getHint;
+		size = rwfPutReal64(buf, i64Min, 0);
+		ASSERT_EQ(size, rwfGetReal64(&getVal, &getHint, (RsslUInt16)size, buf));
+		ASSERT_EQ(i64Min, getVal);
+	}
+}
 
 // Simple test to check that casting to unsigned prevents the >> operator from doing sign extension.
 TEST(unsignedRightShiftTest,unsignedRightShiftTest)
@@ -2595,7 +2683,7 @@ TEST(int64EncodeDecodeTest, int64EncodeDecodeTest)
 		_int64EncDecTest(putVal);
 	
 	/* Numbers with trailing zeros */
-	for (putVal = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal != 0; putVal <<= 1)
+	for (putVal = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal != 0; putVal = (RsslInt64)((RsslUInt64)putVal << 1))
 		_int64EncDecTest(putVal);
 
 	/* Highest hex number */
@@ -3054,7 +3142,7 @@ TEST(realEncDecTest,realEncDecTest)
 			_realEncDecTest(&putVal);
 		
 		/* Numbers with trailing zeros */
-		for (putVal.value = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal.value != 0; putVal.value = putVal.value << 1)
+		for (putVal.value = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal.value != 0; putVal.value = (RsslInt64)((RsslUInt64)putVal.value << 1))
 			_realEncDecTest(&putVal);
 
 		/* Highest hex number */
@@ -3748,7 +3836,7 @@ TEST(arrayEncDecTest,arrayEncDecTest)
 	RsslInt64 entry = 0;
 	RsslUInt64 entU64 = 0;
 	RsslUInt16 entU16 = 0;
-	RsslInt64 comparissonEntry = 0;
+	RsslUInt64 comparissonEntry = 0;
 	RsslBuffer decArrayBuf;
 
 	char testExpBuf[128];
@@ -4435,7 +4523,7 @@ TEST(newToNewI64EncodeDecodeTest,newToNewI64EncodeDecodeTest)
 			_swapI64NewToNewEncDecTest(putVal);
 		
 		/* Numbers with trailing zeros */
-		for (putVal = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal != 0; putVal <<= 1)
+		for (putVal = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal != 0; putVal = (RsslInt64)((RsslUInt64)putVal << 1))
 			_swapI64NewToNewEncDecTest(putVal);
 
 		/* Highest hex number */
@@ -4476,7 +4564,7 @@ TEST(newToNewI64SizeEncodeDecodeTest,newToNewI64SizeEncodeDecodeTest)
 			_swapI64SizeNewToNewEncDecTest(putVal);
 		
 		/* Numbers with trailing zeros */
-		for (putVal = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal != 0; putVal <<= 1)
+		for (putVal = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal != 0; putVal = (RsslInt64)((RsslUInt64)putVal << 1))
 			_swapI64SizeNewToNewEncDecTest(putVal);
 
 		/* Highest hex number */
@@ -4513,7 +4601,7 @@ TEST(newToOldI64EncodeDecodeTest,newToOldI64EncodeDecodeTest)
 		_swapI64NewToOldEncDecTest(putVal);
 	
 	/* Numbers with trailing zeros */
-	for (putVal = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal != 0; putVal <<= 1)
+	for (putVal = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal != 0; putVal = (RsslInt64)((RsslUInt64)putVal << 1))
 		_swapI64NewToOldEncDecTest(putVal);
 
 	/* Highest hex number */
@@ -4548,7 +4636,7 @@ TEST(oldToNewI64EncodeDecodeTest,oldToNewI64EncodeDecodeTest)
 		_swapI64NewToOldEncDecTest(putVal);
 	
 	/* Numbers with trailing zeros */
-	for (putVal = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal != 0; putVal <<= 1)
+	for (putVal = RTR_LL(0xAAAAAAAAAAAAAAAA); putVal != 0; putVal = (RsslInt64)((RsslUInt64)putVal << 1))
 		_swapI64OldToNewEncDecTest(putVal);
 
 	/* Highest hex number */

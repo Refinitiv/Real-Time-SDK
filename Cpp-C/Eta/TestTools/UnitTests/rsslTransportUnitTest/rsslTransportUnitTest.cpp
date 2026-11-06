@@ -3076,6 +3076,8 @@ RsslServer* startupServer(RsslBool blocking)
 	bindOpts.protocolType = TEST_PROTOCOL_TYPE;  /* These tests are just sending a pre-set string across the wire, so protocol type should not be RWF */
 	bindOpts.channelsBlocking = blocking;
 	bindOpts.serverBlocking = blocking;
+	/* Many-threaded tests accept/close channels concurrently, so the shared buffer pool's refcount must be mutex-protected */
+	bindOpts.sharedPoolLock = RSSL_TRUE;
 
 	server = rsslBind(&bindOpts, &err);
 

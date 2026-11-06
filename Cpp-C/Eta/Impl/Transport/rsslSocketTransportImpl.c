@@ -2171,7 +2171,7 @@ RsslRet ipcWriteSession(RsslSocketChannel *rsslSocketChannel, rsslBufferImpl *rs
 						chunkLen = sprintf(chunkhdr, "%x", (messageLength - httpHeaderLen));
 						/* add ; in any space as comment padding */
 						while (chunkLen < 4)
-							chunkLen += sprintf(chunkhdr + chunkLen, "%s", ";");
+							chunkhdr[chunkLen++] = ';';
 						/* add the carrage return line feed */
 						IPC_ADD_CR_LF(chunkhdr, chunkLen);
 
@@ -2389,7 +2389,7 @@ RsslRet ipcWriteSession(RsslSocketChannel *rsslSocketChannel, rsslBufferImpl *rs
 							chunkLen = sprintf(compressedmb1->buffer, "%x", (compLen1));
 							/* add ; in any space as comment padding */
 							while (chunkLen < 4)
-								chunkLen += sprintf(compressedmb1->buffer + chunkLen, "%s", ";");
+								compressedmb1->buffer[chunkLen++] = ';';
 							/* add the carrage return line feed */
 							IPC_ADD_CR_LF(compressedmb1->buffer, chunkLen);
 
@@ -2690,7 +2690,7 @@ RsslRet ipcWriteSession(RsslSocketChannel *rsslSocketChannel, rsslBufferImpl *rs
 							chunkLen = sprintf(compressedmb2->buffer, "%x", (compLen2));
 							/* add ; in any space as comment padding */
 							while (chunkLen < 4)
-								chunkLen += sprintf(compressedmb2->buffer + chunkLen, "%s", ";");
+								compressedmb2->buffer[chunkLen++] = ';';
 							/* add the carrage return line feed */
 							IPC_ADD_CR_LF(compressedmb2->buffer, chunkLen);
 
@@ -2736,7 +2736,7 @@ RsslRet ipcWriteSession(RsslSocketChannel *rsslSocketChannel, rsslBufferImpl *rs
 							chunkLen = sprintf(compressedmb1->buffer, "%x", (compLen1));
 							/* add ; in any space as comment padding */
 							while (chunkLen < 4)
-								chunkLen += sprintf(compressedmb1->buffer + chunkLen, "%s", ";");
+								compressedmb1->buffer[chunkLen++] = ';';
 							/* add the carrage return line feed */
 							IPC_ADD_CR_LF(compressedmb1->buffer, chunkLen);
 
@@ -7981,9 +7981,9 @@ RsslRet rsslSocketBind(rsslServerImpl* rsslSrvrImpl, RsslBindOptions *opts, Rssl
 	{
 		RsslUInt32 i, count = 0;
 
-		for (i = 0; i<32; i++)
+		for (i = 0; i < 32; i++)
 		{
-			if ((1 << i) & opts->compressionType)
+			if (((RsslUInt32)1 << i) & opts->compressionType)
 				count++;
 		}
 		if (count == 0)
@@ -8669,8 +8669,6 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 	if (multiThread == RSSL_LOCK_GLOBAL_AND_CHANNEL)
 		rsslSocketChannel->mutex = &(rsslChnlImpl->chanMutex);
 
-	rsslChnlImpl->transportInfo = rsslSocketChannel;
-
 
 	switch(rsslSocketChannel->ripcVersion)
 	{
@@ -8693,6 +8691,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 			  snprintf(error->text, MAX_RSSL_ERROR_TEXT,
 					  "<%s:%d> Connecting with unknown RIPC version %d.",
 					  __FILE__,__LINE__, rsslSocketChannel->ripcVersion);
+			  ripcRelSocketChannel(rsslSocketChannel);
 			  return RSSL_RET_FAILURE;
 	}
 
@@ -8703,6 +8702,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 				"<%s:%d> Error: 1004 Invalid serviceName or port number specified <%s>\n",
 				__FILE__, __LINE__, rsslSocketChannel->serverName);
 
+		ripcRelSocketChannel(rsslSocketChannel);
 		return RSSL_RET_FAILURE;
 	}
 	if (rsslSocketChannel->numGuarOutputBufs < 1)
@@ -8712,6 +8712,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 				"<%s:%d> Error: 1004 invalid number of guaranteed output buffers <%d>, must be at least <%d>.\n",
 				__FILE__, __LINE__, rsslSocketChannel->numGuarOutputBufs, 1);
 
+		ripcRelSocketChannel(rsslSocketChannel);
 		return RSSL_RET_FAILURE;
 	}
 
@@ -8740,6 +8741,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 					"<%s:%d> Error: 1008 Unable to set Extended Line Socket functions.",
 					__FILE__, __LINE__);
 
+			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
 
@@ -8756,6 +8758,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 					"<%s:%d> Error: 1008 Unable to set WinInet functions.\n",
 					__FILE__, __LINE__);
 
+			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
 		rsslSocketChannel->transportFuncs = &(transFuncs[RSSL_CONN_TYPE_HTTP]);
@@ -8767,6 +8770,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 				"<%s:%d> Error: 1004 HTTP Tunneling not supported for this platform.\n",
 				__FILE__, __LINE__);
 
+		ripcRelSocketChannel(rsslSocketChannel);
 		return RSSL_RET_FAILURE;
 #endif
 		break;
@@ -8786,6 +8790,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 					"<%s:%d> Error: 1008 Unable to set WinInet functions.\n.",
 					__FILE__, __LINE__);
 
+				ripcRelSocketChannel(rsslSocketChannel);
 				return RSSL_RET_FAILURE;
 			}
 			rsslSocketChannel->transportFuncs = &(transFuncs[RSSL_CONN_TYPE_HTTP]);
@@ -8802,6 +8807,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 						"<%s:%d> Error: 1XXX Unable to set WebSocket transport functions.\n",
 						__FILE__, __LINE__);
 
+				ripcRelSocketChannel(rsslSocketChannel);
 				return RSSL_RET_FAILURE;
 			}
 
@@ -8828,6 +8834,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 				"<%s:%d> Error: 1004 Invalid encrypted protocol type.  Only supported protocols are RSSL_CONN_TYPE_HTTP(Windows only), RSSL_CONN_TYPE_SOCKET and RSSL_CONN_TYPE_WEBSOCKET.\n.", 
 				__FILE__, __LINE__);
 
+			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
 		/* We are not using WinInet, so clear the flag on the socketChannel */
@@ -8839,6 +8846,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 					"<%s:%d> Error: 0012 openSSL Libraries have not been loaded.\n",
 					__FILE__, __LINE__);
 
+			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
 
@@ -8897,6 +8905,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 				"<%s:%d> Error: 0012 No valid TLS encryption protocol set.\n",
 				__FILE__, __LINE__);
 
+			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
 
@@ -8910,6 +8919,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 					"<%s:%d> Error: 0012 OpenSSL does not support the specified TLS version.\n",
 					__FILE__, __LINE__);
 
+			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
 		
@@ -8920,6 +8930,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 					"<%s:%d> Error: 0012 Out of available SSL/TLS connection protocol options.\n",
 					__FILE__, __LINE__);
 
+			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
 
@@ -8939,6 +8950,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 					"<%s:%d> Error: 1XXX Unable to set WebSocket transport functions.\n",
 					__FILE__, __LINE__);
 
+			ripcRelSocketChannel(rsslSocketChannel);
 			return RSSL_RET_FAILURE;
 		}
 
@@ -8959,6 +8971,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 				"<%s:%d> Error: 1004 Unsupported connection type.\n",
 				__FILE__, __LINE__);
 
+		ripcRelSocketChannel(rsslSocketChannel);
 		return RSSL_RET_FAILURE;
 	}
 
@@ -9077,7 +9090,7 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 	
 	/* normal connection */
 	if ((sock_fd = (*(rsslSocketChannel->transportFuncs->connectSocket))(
-		&portnum, rsslChnlImpl->transportInfo, csFlags, &userSpecPtr, error)) == RIPC_INVALID_SOCKET)
+		&portnum, rsslSocketChannel, csFlags, &userSpecPtr, error)) == RIPC_INVALID_SOCKET)
 	{
 		ripcRelSocketChannel(rsslSocketChannel);
 		return RSSL_RET_FAILURE;
@@ -9153,6 +9166,9 @@ RsslRet rsslSocketConnect(rsslChannelImpl* rsslChnlImpl, RsslConnectOptions *opt
 		if (rsslSocketChannel->connType == RSSL_CONN_TYPE_WEBSOCKET)
 			rsslSocketChannel->intState = RIPC_INT_ST_WS_SEND_OPENING_HANDSHAKE;
 	}
+
+	/* Set after the failure returns above, which release the channel without clearing this pointer. */
+	rsslChnlImpl->transportInfo = rsslSocketChannel;
 
 	_DEBUG_TRACE_CONN("connType %d intState %d\n", rsslSocketChannel->connType, rsslSocketChannel->intState)
 	if (rsslSocketChannel->blocking)
@@ -9831,6 +9847,7 @@ RsslRet rsslSocketCloseChannel(rsslChannelImpl* rsslChnlImpl, RsslError *error)
 	{
 		/* I own this, means it was fragmented. release memory */
 		_rsslFree(rsslChnlImpl->returnBuffer.data);
+		rsslChnlImpl->returnBuffer.data = NULL;
 	}
 
 	retVal = ipcShutdownSockectChannel(rsslSocketChannel, error);
@@ -9856,6 +9873,7 @@ RsslRet rsslSocketCloseChannel(rsslChannelImpl* rsslChnlImpl, RsslError *error)
 	{
 		_rsslFree(rsslChnlImpl->componentInfo[0]);
 		_rsslFree(rsslChnlImpl->componentInfo);
+		rsslChnlImpl->componentInfo = NULL;
 	}
 
 	return retVal;
