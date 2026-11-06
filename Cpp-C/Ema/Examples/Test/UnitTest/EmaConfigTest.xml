@@ -420,6 +420,26 @@
 			<XmlTraceToStdout value="0"/>
 		</Consumer>
 		<Consumer>
+			<Name value="WarmStandby_1WSBGroup_2Connection_Login"/>
+			<WarmStandbyChannelSet value="WarmStandbyChannel_3"/>
+			<Logger value="Logger_2"/>
+			<Dictionary value="Dictionary_1"/>
+			<ReconnectAttemptLimit value="2"/>
+			<ReconnectMinDelay value="1000" />
+			<ReconnectMaxDelay value="1000" />
+			<XmlTraceToStdout value="0"/>
+		</Consumer>
+			<Consumer>
+			<Name value="WarmStandby_1WSBGroup_2Connection_Service"/>
+			<WarmStandbyChannelSet value="WarmStandbyChannel_5"/>
+			<Logger value="Logger_2"/>
+			<Dictionary value="Dictionary_1"/>
+			<ReconnectAttemptLimit value="2"/>
+			<ReconnectMinDelay value="1000" />
+			<ReconnectMaxDelay value="1000" />
+			<XmlTraceToStdout value="0"/>
+		</Consumer>
+		<Consumer>
 			<Name value="Consumer_Websocket"/>
 			<Channel value="Channel_Websocket"/>
 			<Logger value="Logger_5"/>

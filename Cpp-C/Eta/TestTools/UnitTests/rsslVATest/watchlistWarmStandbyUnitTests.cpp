@@ -29,6 +29,14 @@ void warmStandbyTest_ServiceBased_SelectingActiveService_Per_Server(WatchlistWar
 void warmStandbyTest_SubmitGenericMsg(WatchlistWarmStandbyTestParameters parameters);
 void warmStandbyTest_SubmitPostMsg(WatchlistWarmStandbyTestParameters parameters);
 void warmStandbyTest_ProviderCloseItemStreams(WatchlistWarmStandbyTestParameters parameters);
+void warmStandbyTest_ProviderBothCloseItemStreamsActiveFirst(WatchlistWarmStandbyTestParameters parameters);
+void warmStandbyTest_ProviderBothCloseItemStreamsStandbyFirst(WatchlistWarmStandbyTestParameters parameters);
+void warmStandbyTest_ProviderBothCloseItemStreamsInitialResponseActiveFirst(WatchlistWarmStandbyTestParameters parameters);
+void warmStandbyTest_ProviderBothCloseItemStreamsInitialResponseStandbyFirst(WatchlistWarmStandbyTestParameters parameters);
+void warmStandbyTest_ProviderClosedRecoverItemStreamsActiveFirst(WatchlistWarmStandbyTestParameters parameters);
+void warmStandbyTest_ProviderClosedRecoverItemStreamsStandbyFirst(WatchlistWarmStandbyTestParameters parameters);
+void warmStandbyTest_ProviderClosedRecoverItemStreamsInitialRefresh(WatchlistWarmStandbyTestParameters parameters);
+void warmStandbyTest_ProviderClosedItemStreamsInitialRefresh(WatchlistWarmStandbyTestParameters parameters);
 void warmStandbyTest_SubmitPrivateStream(WatchlistWarmStandbyTestParameters parameters);
 void warmStandbyTest_DifferentServiceForActiveAndStanbyServer_ChannelDown(WatchlistWarmStandbyTestParameters parameters);
 void warmStandbyTest_DifferentServiceForActiveAndStanbyServer_ServiceDown(WatchlistWarmStandbyTestParameters parameters);
@@ -157,6 +165,46 @@ TEST_P(WatchlistWarmStandbyUnitTest, SubmitPostMsg)
 TEST_P(WatchlistWarmStandbyUnitTest, ProviderCloseItemStreams)
 {
 	warmStandbyTest_ProviderCloseItemStreams(GetParam());
+}
+
+TEST_P(WatchlistWarmStandbyUnitTest, ProviderBothCloseItemStreamsActiveFirst)
+{
+	warmStandbyTest_ProviderBothCloseItemStreamsActiveFirst(GetParam());
+}
+
+TEST_P(WatchlistWarmStandbyUnitTest, ProviderBothCloseItemStreamsStandbyFirst)
+{
+	warmStandbyTest_ProviderBothCloseItemStreamsStandbyFirst(GetParam());
+}
+
+TEST_P(WatchlistWarmStandbyUnitTest,ProviderBothCloseItemStreamsInitialResponseActiveFirst)
+{
+	warmStandbyTest_ProviderBothCloseItemStreamsInitialResponseActiveFirst(GetParam());
+}
+
+TEST_P(WatchlistWarmStandbyUnitTest, ProviderBothCloseItemStreamsInitialResponseStandbyFirst)
+{
+	warmStandbyTest_ProviderBothCloseItemStreamsInitialResponseStandbyFirst(GetParam());
+}
+
+TEST_P(WatchlistWarmStandbyUnitTest, ProviderClosedRecoverItemStreamsActiveFirst)
+{
+	warmStandbyTest_ProviderClosedRecoverItemStreamsActiveFirst(GetParam());
+}
+
+TEST_P(WatchlistWarmStandbyUnitTest, ProviderClosedRecoverItemStreamsStandbyFirst)
+{
+	warmStandbyTest_ProviderClosedRecoverItemStreamsStandbyFirst(GetParam());
+}
+
+TEST_P(WatchlistWarmStandbyUnitTest, ProviderClosedRecoverItemStreamsInitialRefresh)
+{
+	warmStandbyTest_ProviderClosedRecoverItemStreamsInitialRefresh(GetParam());
+}
+
+TEST_P(WatchlistWarmStandbyUnitTest, ProviderClosedItemStreamsInitialRefresh)
+{
+	warmStandbyTest_ProviderClosedItemStreamsInitialRefresh(GetParam());
 }
 
 TEST_P(WatchlistWarmStandbyUnitTest, SubmitPrivateStream)
@@ -3047,6 +3095,1522 @@ void warmStandbyTest_ProviderCloseItemStreams(WatchlistWarmStandbyTestParameters
 
 	wtfFinishTest();
 }
+
+void warmStandbyTest_ProviderBothCloseItemStreamsActiveFirst(WatchlistWarmStandbyTestParameters parameters)
+{
+	RsslReactorSubmitMsgOptions opts;
+	WtfEvent* pEvent;
+	RsslRequestMsg	requestMsg, * pRequestMsg;
+	RsslRefreshMsg	refreshMsg, refreshMsg2, * pRefreshMsg;
+	RsslStatusMsg statusMsg, * pStatusMsg;
+	RsslCloseMsg* pCloseMsg;
+	WtfSetupWarmStandbyOpts connOpts;
+	RsslReactorWarmStandbyGroup		reactorWarmstandByGroup;
+	RsslReactorWarmStandbyServerInfo standbyServer;
+	WtfTestServer* pWtfTestServer;
+
+	RsslBuffer		itemName1 = { 7, const_cast<char*>("ITEM1.N") };
+	RsslInt32		conStreamID = 5;
+	RsslInt32		providerStreamId;
+
+	char			mpDataBodyBuf[256];
+	RsslBuffer		mpDataBody = { 256, mpDataBodyBuf };
+	RsslUInt32		mpDataBodyLen = 256;
+	WtfMarketPriceItem marketPriceItem;
+	WtfWarmStandbyExpectedMode warmStandbyExpectedMode[2];
+	WtfWarmStandbyMode warmStandbyMode[2];
+	RsslRDMService rdmService[2]; /* index 0 is service for active server and 1 for standby server. */
+	RsslBuffer expectedStatusText = { 31, const_cast<char*>("Service for this item was lost.") };
+
+	if (parameters.warmStandbyMode == RSSL_RWSB_MODE_LOGIN_BASED)
+	{
+		warmStandbyExpectedMode[0].warmStandbyMode = RDM_LOGIN_SERVER_TYPE_ACTIVE;
+		warmStandbyExpectedMode[1].warmStandbyMode = RDM_LOGIN_SERVER_TYPE_STANDBY;
+		warmStandbyMode[0] = WTF_WSBM_LOGIN_BASED_SERVER_TYPE_ACTIVE;
+		warmStandbyMode[1] = WTF_WSBM_LOGIN_BASED_SERVER_TYPE_STANDBY;
+	}
+	else
+	{
+		warmStandbyExpectedMode[0].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_ACTIVE;
+		warmStandbyExpectedMode[1].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_STANDBY;
+		warmStandbyMode[0] = WTF_WSBM_SERVICE_BASED_ACTIVE;
+		warmStandbyMode[1] = WTF_WSBM_SERVICE_BASED_STANDBY;
+	}
+
+	ASSERT_TRUE(wtfStartTest());
+
+	wtfClearSetupWarmStandbyConnectionOpts(&connOpts);
+	connOpts.provideDefaultServiceLoad = RSSL_TRUE;
+
+	/* Set warm standby configuration with one active server and one stand by server */
+	rsslClearReactorWarmStandbyGroup(&reactorWarmstandByGroup);
+
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14011");
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.tcpOpts.tcp_nodelay = RSSL_TRUE;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+
+	if (parameters.multiLoginMsg)
+	{
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.loginReqIndex = 0;
+	}
+
+	if (parameters.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
+	{
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.wsOpts.protocols = const_cast<char*>("rssl.json.v2");
+	}
+
+	rsslClearReactorWarmStandbyServerInfo(&standbyServer);
+
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14012");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.tcpOpts.tcp_nodelay = RSSL_TRUE;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+
+	if (parameters.multiLoginMsg)
+	{
+		standbyServer.reactorConnectInfo.loginReqIndex = 1;
+	}
+
+	if (parameters.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
+	{
+		standbyServer.reactorConnectInfo.rsslConnectOptions.wsOpts.protocols = const_cast<char*>("rssl.json.v2");
+	}
+
+	reactorWarmstandByGroup.standbyServerCount = 1;
+	reactorWarmstandByGroup.standbyServerList = &standbyServer;
+	reactorWarmstandByGroup.warmStandbyMode = parameters.warmStandbyMode;
+
+	connOpts.warmStandbyGroupCount = 1;
+	connOpts.reactorWarmStandbyGroupList = &reactorWarmstandByGroup;
+
+	wtfSetService1Info(&rdmService[0]);
+	wtfSetService1Info(&rdmService[1]);
+
+	/* Setup warm standby connections and source directory information. */
+	wtfSetupWarmStandbyConnection(&connOpts, &warmStandbyExpectedMode[0], &rdmService[0], &rdmService[1], RSSL_FALSE, parameters.connectionType, parameters.multiLoginMsg);
+
+	/* Request first market price request */
+	rsslClearRequestMsg(&requestMsg);
+	requestMsg.msgBase.streamId = conStreamID;
+	requestMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	requestMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	requestMsg.flags = RSSL_RQMF_STREAMING;
+	requestMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	requestMsg.msgBase.msgKey.name = itemName1;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&requestMsg;
+	opts.pServiceName = &service1Name;
+	wtfSubmitMsg(&opts, WTF_TC_CONSUMER, NULL, RSSL_TRUE);
+
+	/* Provider receives the first request. */
+	wtfDispatch(WTF_TC_PROVIDER, 100);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRequestMsg = (RsslRequestMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRequestMsg->msgBase.msgClass == RSSL_MC_REQUEST);
+	ASSERT_TRUE(pRequestMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_HAS_PRIORITY));
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_NO_REFRESH));
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_STREAMING);
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_HAS_QOS);
+	ASSERT_TRUE(pRequestMsg->qos.timeliness == RSSL_QOS_TIME_REALTIME);
+	ASSERT_TRUE(pRequestMsg->qos.rate == RSSL_QOS_RATE_TICK_BY_TICK);
+	ASSERT_TRUE(pRequestMsg->msgBase.msgKey.flags & RSSL_MKF_HAS_NAME);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRequestMsg->msgBase.msgKey.name, &itemName1));
+	providerStreamId = pRequestMsg->msgBase.streamId;
+
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRequestMsg = (RsslRequestMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRequestMsg->msgBase.msgClass == RSSL_MC_REQUEST);
+	ASSERT_TRUE(pRequestMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_HAS_PRIORITY));
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_NO_REFRESH));
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_STREAMING);
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_HAS_QOS);
+	ASSERT_TRUE(pRequestMsg->qos.timeliness == RSSL_QOS_TIME_REALTIME);
+	ASSERT_TRUE(pRequestMsg->qos.rate == RSSL_QOS_RATE_TICK_BY_TICK);
+	ASSERT_TRUE(pRequestMsg->msgBase.msgKey.flags & RSSL_MKF_HAS_NAME);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRequestMsg->msgBase.msgKey.name, &itemName1));
+	providerStreamId = pRequestMsg->msgBase.streamId;
+
+	/* The active provider sends a refresh message with payload. */
+	rsslClearRefreshMsg(&refreshMsg);
+	refreshMsg.flags = RSSL_RFMF_HAS_MSG_KEY | RSSL_RFMF_CLEAR_CACHE | RSSL_RFMF_HAS_QOS
+		| RSSL_RFMF_SOLICITED | RSSL_RFMF_REFRESH_COMPLETE;
+	refreshMsg.msgBase.streamId = providerStreamId;
+	refreshMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	refreshMsg.msgBase.containerType = RSSL_DT_FIELD_LIST;
+	refreshMsg.msgBase.msgKey.flags = RSSL_MKF_HAS_SERVICE_ID;
+	refreshMsg.msgBase.msgKey.serviceId = service1Id;
+	refreshMsg.qos.timeliness = RSSL_QOS_TIME_REALTIME;
+	refreshMsg.qos.rate = RSSL_QOS_RATE_TICK_BY_TICK;
+	refreshMsg.state.streamState = RSSL_STREAM_OPEN;
+	refreshMsg.state.dataState = RSSL_DATA_OK;
+	mpDataBody.length = mpDataBodyLen;
+
+	wtfInitMarketPriceItemFields(&marketPriceItem);
+	ASSERT_TRUE(wtfProviderEncodeMarketPriceDataBody(&mpDataBody, &marketPriceItem) == RSSL_RET_SUCCESS);
+	refreshMsg.msgBase.encDataBody = mpDataBody;
+
+	pWtfTestServer = getWtfTestServer(0);
+
+	ASSERT_TRUE(pWtfTestServer->warmStandbyMode == warmStandbyMode[0]);
+	ASSERT_TRUE(pWtfTestServer->pServer->portNumber == atoi(reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName));
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&refreshMsg;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
+
+	pWtfTestServer = getWtfTestServer(1);
+
+	ASSERT_TRUE(pWtfTestServer->warmStandbyMode == warmStandbyMode[1]);
+	ASSERT_TRUE(pWtfTestServer->pServer->portNumber == atoi(standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName));
+
+	/* The standby server sends a refresh message with no payload. */
+	rsslClearRefreshMsg(&refreshMsg2);
+	refreshMsg2.flags = RSSL_RFMF_HAS_MSG_KEY | RSSL_RFMF_CLEAR_CACHE | RSSL_RFMF_HAS_QOS
+		| RSSL_RFMF_SOLICITED | RSSL_RFMF_REFRESH_COMPLETE;
+	refreshMsg2.msgBase.streamId = providerStreamId;
+	refreshMsg2.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	refreshMsg2.msgBase.containerType = RSSL_DT_NO_DATA;
+	refreshMsg2.msgBase.msgKey.flags = RSSL_MKF_HAS_SERVICE_ID;
+	refreshMsg2.msgBase.msgKey.serviceId = service1Id;
+	refreshMsg2.qos.timeliness = RSSL_QOS_TIME_REALTIME;
+	refreshMsg2.qos.rate = RSSL_QOS_RATE_TICK_BY_TICK;
+	refreshMsg2.state.streamState = RSSL_STREAM_OPEN;
+	refreshMsg2.state.dataState = RSSL_DATA_OK;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&refreshMsg2;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 1);
+
+	/* Consumer receives a refresh message from the active server only. */
+	wtfDispatch(WTF_TC_CONSUMER, 400);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRefreshMsg = (RsslRefreshMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRefreshMsg->msgBase.streamId == conStreamID);
+	ASSERT_TRUE(pRefreshMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(pRefreshMsg->msgBase.containerType == RSSL_DT_FIELD_LIST);
+	ASSERT_TRUE(pRefreshMsg->msgBase.msgKey.flags == RSSL_MKF_HAS_SERVICE_ID);
+	ASSERT_TRUE(pRefreshMsg->msgBase.msgKey.serviceId == service1Id);
+	ASSERT_TRUE(pRefreshMsg->qos.timeliness == RSSL_QOS_TIME_REALTIME);
+	ASSERT_TRUE(pRefreshMsg->qos.rate == RSSL_QOS_RATE_TICK_BY_TICK);
+	ASSERT_TRUE(pRefreshMsg->state.streamState == RSSL_STREAM_OPEN);
+	ASSERT_TRUE(pRefreshMsg->state.dataState == RSSL_DATA_OK);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRefreshMsg->msgBase.encDataBody, &mpDataBody));
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+
+	/* Consumer should receive no more message from the standby server. */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The active provider closes the item stream */
+	rsslClearStatusMsg(&statusMsg);
+	statusMsg.msgBase.streamId = providerStreamId;
+	statusMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	statusMsg.flags |= RSSL_STMF_HAS_MSG_KEY;
+	statusMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	statusMsg.msgBase.msgKey.name = itemName1;
+	statusMsg.flags |= RSSL_STMF_HAS_STATE;
+	statusMsg.state.streamState = RSSL_STREAM_CLOSED;
+	statusMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&statusMsg;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
+
+	/* Consumer receives the close message for the first item stream from the active channel */
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pStatusMsg = (RsslStatusMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pStatusMsg->msgBase.streamId == conStreamID);
+	ASSERT_TRUE(pStatusMsg->msgBase.msgClass == RSSL_MC_STATUS);
+	ASSERT_TRUE(pStatusMsg->flags == (RSSL_STMF_HAS_STATE | RSSL_STMF_HAS_MSG_KEY));
+	ASSERT_TRUE(pStatusMsg->state.streamState == RSSL_STREAM_CLOSED);
+	ASSERT_TRUE(pStatusMsg->state.dataState == RSSL_DATA_SUSPECT);
+
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The standby server receives a close message from closing the item. */
+	wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pCloseMsg = (RsslCloseMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pCloseMsg->msgBase.streamId == providerStreamId);
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+ 	/* The standby provider closes the item stream.  This is to simulate the standby sending it after the Active, but before the Consumer sends it's close */
+	rsslClearStatusMsg(&statusMsg);
+	statusMsg.msgBase.streamId = providerStreamId;
+	statusMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	statusMsg.flags |= RSSL_STMF_HAS_MSG_KEY;
+	statusMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	statusMsg.msgBase.msgKey.name = itemName1;
+	statusMsg.flags |= RSSL_STMF_HAS_STATE;
+	statusMsg.state.streamState = RSSL_STREAM_CLOSED;
+	statusMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&statusMsg;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 1);
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+
+	/* Consumer should receive no status message from the standby server. */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The standby server receives another generated close message because the watchlist has already closed the item. */
+	wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pCloseMsg = (RsslCloseMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pCloseMsg->msgBase.streamId == providerStreamId);
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* Closes the channel of active server. */
+	wtfCloseChannel(WTF_TC_PROVIDER, 0);
+
+	wtfDispatch(WTF_TC_CONSUMER, 400);
+	
+	/* Consumer channel FD change but no other events */
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+
+	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
+	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_FD_CHANGE);
+
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	if (parameters.warmStandbyMode == RSSL_RWSB_MODE_LOGIN_BASED)
+	{
+		wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+
+		/* Provider side receives consumer connection status */
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_RDM_MSG);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_LOGIN);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_LG_MT_CONSUMER_CONNECTION_STATUS);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->loginMsg.consumerConnectionStatus.flags == RDM_LG_CCSF_HAS_WARM_STANDBY_INFO);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->loginMsg.consumerConnectionStatus.warmStandbyInfo.warmStandbyMode == RDM_LOGIN_SERVER_TYPE_ACTIVE);
+		ASSERT_TRUE(pEvent->rdmMsg.serverIndex == 1);
+	}
+	else
+	{
+		wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+
+		/* Provider side receives consumer connection status */
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_RDM_MSG);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_SOURCE);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_DR_MT_CONSUMER_STATUS);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].flags == RDM_DR_CSSF_HAS_WARM_STANDBY_MODE);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].serviceId == rdmService[1].serviceId);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].warmStandbyMode == RDM_DIRECTORY_SERVICE_TYPE_ACTIVE);
+		ASSERT_TRUE(pEvent->rdmMsg.serverIndex == 1);
+	}
+
+
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+
+	/* No more event */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	wtfFinishTest();
+}
+
+void warmStandbyTest_ProviderBothCloseItemStreamsStandbyFirst(WatchlistWarmStandbyTestParameters parameters)
+{
+	RsslReactorSubmitMsgOptions opts;
+	WtfEvent* pEvent;
+	RsslRequestMsg	requestMsg, * pRequestMsg;
+	RsslRefreshMsg	refreshMsg, refreshMsg2, * pRefreshMsg;
+	RsslStatusMsg statusMsg, * pStatusMsg;
+	WtfSetupWarmStandbyOpts connOpts;
+	RsslReactorWarmStandbyGroup		reactorWarmstandByGroup;
+	RsslReactorWarmStandbyServerInfo standbyServer;
+	WtfTestServer* pWtfTestServer;
+
+	RsslBuffer		itemName1 = { 7, const_cast<char*>("ITEM1.N") };
+	RsslInt32		conStreamID = 5;
+	RsslInt32		providerStreamId;
+
+	char			mpDataBodyBuf[256];
+	RsslBuffer		mpDataBody = { 256, mpDataBodyBuf };
+	RsslUInt32		mpDataBodyLen = 256;
+	WtfMarketPriceItem marketPriceItem;
+	WtfWarmStandbyExpectedMode warmStandbyExpectedMode[2];
+	WtfWarmStandbyMode warmStandbyMode[2];
+	RsslRDMService rdmService[2]; /* index 0 is service for active server and 1 for standby server. */
+	RsslBuffer expectedStatusText = { 31, const_cast<char*>("Service for this item was lost.") };
+
+	if (parameters.warmStandbyMode == RSSL_RWSB_MODE_LOGIN_BASED)
+	{
+		warmStandbyExpectedMode[0].warmStandbyMode = RDM_LOGIN_SERVER_TYPE_ACTIVE;
+		warmStandbyExpectedMode[1].warmStandbyMode = RDM_LOGIN_SERVER_TYPE_STANDBY;
+		warmStandbyMode[0] = WTF_WSBM_LOGIN_BASED_SERVER_TYPE_ACTIVE;
+		warmStandbyMode[1] = WTF_WSBM_LOGIN_BASED_SERVER_TYPE_STANDBY;
+	}
+	else
+	{
+		warmStandbyExpectedMode[0].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_ACTIVE;
+		warmStandbyExpectedMode[1].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_STANDBY;
+		warmStandbyMode[0] = WTF_WSBM_SERVICE_BASED_ACTIVE;
+		warmStandbyMode[1] = WTF_WSBM_SERVICE_BASED_STANDBY;
+	}
+
+	ASSERT_TRUE(wtfStartTest());
+
+	wtfClearSetupWarmStandbyConnectionOpts(&connOpts);
+	connOpts.provideDefaultServiceLoad = RSSL_TRUE;
+
+	/* Set warm standby configuration with one active server and one stand by server */
+	rsslClearReactorWarmStandbyGroup(&reactorWarmstandByGroup);
+
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14011");
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.tcpOpts.tcp_nodelay = RSSL_TRUE;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+
+	if (parameters.multiLoginMsg)
+	{
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.loginReqIndex = 0;
+	}
+
+	if (parameters.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
+	{
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.wsOpts.protocols = const_cast<char*>("rssl.json.v2");
+	}
+
+	rsslClearReactorWarmStandbyServerInfo(&standbyServer);
+
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14012");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.tcpOpts.tcp_nodelay = RSSL_TRUE;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+
+	if (parameters.multiLoginMsg)
+	{
+		standbyServer.reactorConnectInfo.loginReqIndex = 1;
+	}
+
+	if (parameters.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
+	{
+		standbyServer.reactorConnectInfo.rsslConnectOptions.wsOpts.protocols = const_cast<char*>("rssl.json.v2");
+	}
+
+	reactorWarmstandByGroup.standbyServerCount = 1;
+	reactorWarmstandByGroup.standbyServerList = &standbyServer;
+	reactorWarmstandByGroup.warmStandbyMode = parameters.warmStandbyMode;
+
+	connOpts.warmStandbyGroupCount = 1;
+	connOpts.reactorWarmStandbyGroupList = &reactorWarmstandByGroup;
+
+	wtfSetService1Info(&rdmService[0]);
+	wtfSetService1Info(&rdmService[1]);
+
+	/* Setup warm standby connections and source directory information. */
+	wtfSetupWarmStandbyConnection(&connOpts, &warmStandbyExpectedMode[0], &rdmService[0], &rdmService[1], RSSL_FALSE, parameters.connectionType, parameters.multiLoginMsg);
+
+	/* Request first market price request */
+	rsslClearRequestMsg(&requestMsg);
+	requestMsg.msgBase.streamId = conStreamID;
+	requestMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	requestMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	requestMsg.flags = RSSL_RQMF_STREAMING;
+	requestMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	requestMsg.msgBase.msgKey.name = itemName1;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&requestMsg;
+	opts.pServiceName = &service1Name;
+	wtfSubmitMsg(&opts, WTF_TC_CONSUMER, NULL, RSSL_TRUE);
+
+	/* Provider receives the first request. */
+	wtfDispatch(WTF_TC_PROVIDER, 100);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRequestMsg = (RsslRequestMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRequestMsg->msgBase.msgClass == RSSL_MC_REQUEST);
+	ASSERT_TRUE(pRequestMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_HAS_PRIORITY));
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_NO_REFRESH));
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_STREAMING);
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_HAS_QOS);
+	ASSERT_TRUE(pRequestMsg->qos.timeliness == RSSL_QOS_TIME_REALTIME);
+	ASSERT_TRUE(pRequestMsg->qos.rate == RSSL_QOS_RATE_TICK_BY_TICK);
+	ASSERT_TRUE(pRequestMsg->msgBase.msgKey.flags & RSSL_MKF_HAS_NAME);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRequestMsg->msgBase.msgKey.name, &itemName1));
+	providerStreamId = pRequestMsg->msgBase.streamId;
+
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRequestMsg = (RsslRequestMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRequestMsg->msgBase.msgClass == RSSL_MC_REQUEST);
+	ASSERT_TRUE(pRequestMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_HAS_PRIORITY));
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_NO_REFRESH));
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_STREAMING);
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_HAS_QOS);
+	ASSERT_TRUE(pRequestMsg->qos.timeliness == RSSL_QOS_TIME_REALTIME);
+	ASSERT_TRUE(pRequestMsg->qos.rate == RSSL_QOS_RATE_TICK_BY_TICK);
+	ASSERT_TRUE(pRequestMsg->msgBase.msgKey.flags & RSSL_MKF_HAS_NAME);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRequestMsg->msgBase.msgKey.name, &itemName1));
+	providerStreamId = pRequestMsg->msgBase.streamId;
+
+	/* The active provider sends a refresh message with payload. */
+	rsslClearRefreshMsg(&refreshMsg);
+	refreshMsg.flags = RSSL_RFMF_HAS_MSG_KEY | RSSL_RFMF_CLEAR_CACHE | RSSL_RFMF_HAS_QOS
+		| RSSL_RFMF_SOLICITED | RSSL_RFMF_REFRESH_COMPLETE;
+	refreshMsg.msgBase.streamId = providerStreamId;
+	refreshMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	refreshMsg.msgBase.containerType = RSSL_DT_FIELD_LIST;
+	refreshMsg.msgBase.msgKey.flags = RSSL_MKF_HAS_SERVICE_ID;
+	refreshMsg.msgBase.msgKey.serviceId = service1Id;
+	refreshMsg.qos.timeliness = RSSL_QOS_TIME_REALTIME;
+	refreshMsg.qos.rate = RSSL_QOS_RATE_TICK_BY_TICK;
+	refreshMsg.state.streamState = RSSL_STREAM_OPEN;
+	refreshMsg.state.dataState = RSSL_DATA_OK;
+	mpDataBody.length = mpDataBodyLen;
+
+	wtfInitMarketPriceItemFields(&marketPriceItem);
+	ASSERT_TRUE(wtfProviderEncodeMarketPriceDataBody(&mpDataBody, &marketPriceItem) == RSSL_RET_SUCCESS);
+	refreshMsg.msgBase.encDataBody = mpDataBody;
+
+	pWtfTestServer = getWtfTestServer(0);
+
+	ASSERT_TRUE(pWtfTestServer->warmStandbyMode == warmStandbyMode[0]);
+	ASSERT_TRUE(pWtfTestServer->pServer->portNumber == atoi(reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName));
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&refreshMsg;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
+
+	pWtfTestServer = getWtfTestServer(1);
+
+	ASSERT_TRUE(pWtfTestServer->warmStandbyMode == warmStandbyMode[1]);
+	ASSERT_TRUE(pWtfTestServer->pServer->portNumber == atoi(standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName));
+
+	/* The standby server sends a refresh message with no payload. */
+	rsslClearRefreshMsg(&refreshMsg2);
+	refreshMsg2.flags = RSSL_RFMF_HAS_MSG_KEY | RSSL_RFMF_CLEAR_CACHE | RSSL_RFMF_HAS_QOS
+		| RSSL_RFMF_SOLICITED | RSSL_RFMF_REFRESH_COMPLETE;
+	refreshMsg2.msgBase.streamId = providerStreamId;
+	refreshMsg2.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	refreshMsg2.msgBase.containerType = RSSL_DT_NO_DATA;
+	refreshMsg2.msgBase.msgKey.flags = RSSL_MKF_HAS_SERVICE_ID;
+	refreshMsg2.msgBase.msgKey.serviceId = service1Id;
+	refreshMsg2.qos.timeliness = RSSL_QOS_TIME_REALTIME;
+	refreshMsg2.qos.rate = RSSL_QOS_RATE_TICK_BY_TICK;
+	refreshMsg2.state.streamState = RSSL_STREAM_OPEN;
+	refreshMsg2.state.dataState = RSSL_DATA_OK;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&refreshMsg2;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 1);
+
+	/* Consumer receives a refresh message from the active server only. */
+	wtfDispatch(WTF_TC_CONSUMER, 400);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRefreshMsg = (RsslRefreshMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRefreshMsg->msgBase.streamId == conStreamID);
+	ASSERT_TRUE(pRefreshMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(pRefreshMsg->msgBase.containerType == RSSL_DT_FIELD_LIST);
+	ASSERT_TRUE(pRefreshMsg->msgBase.msgKey.flags == RSSL_MKF_HAS_SERVICE_ID);
+	ASSERT_TRUE(pRefreshMsg->msgBase.msgKey.serviceId == service1Id);
+	ASSERT_TRUE(pRefreshMsg->qos.timeliness == RSSL_QOS_TIME_REALTIME);
+	ASSERT_TRUE(pRefreshMsg->qos.rate == RSSL_QOS_RATE_TICK_BY_TICK);
+	ASSERT_TRUE(pRefreshMsg->state.streamState == RSSL_STREAM_OPEN);
+	ASSERT_TRUE(pRefreshMsg->state.dataState == RSSL_DATA_OK);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRefreshMsg->msgBase.encDataBody, &mpDataBody));
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+
+	/* Consumer should receive no more message from the standby server. */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The standby provider closes the item stream */
+	rsslClearStatusMsg(&statusMsg);
+	statusMsg.msgBase.streamId = providerStreamId;
+	statusMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	statusMsg.flags |= RSSL_STMF_HAS_MSG_KEY;
+	statusMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	statusMsg.msgBase.msgKey.name = itemName1;
+	statusMsg.flags |= RSSL_STMF_HAS_STATE;
+	statusMsg.state.streamState = RSSL_STREAM_CLOSED;
+	statusMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&statusMsg;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 1);
+
+	/* Consumer receives nothing */
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The active provider closes the item stream */
+	rsslClearStatusMsg(&statusMsg);
+	statusMsg.msgBase.streamId = providerStreamId;
+	statusMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	statusMsg.flags |= RSSL_STMF_HAS_MSG_KEY;
+	statusMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	statusMsg.msgBase.msgKey.name = itemName1;
+	statusMsg.flags |= RSSL_STMF_HAS_STATE;
+	statusMsg.state.streamState = RSSL_STREAM_CLOSED;
+	statusMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&statusMsg;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
+
+	/* Consumer receives the close message for the first item stream from the active channel */
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pStatusMsg = (RsslStatusMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pStatusMsg->msgBase.streamId == conStreamID);
+	ASSERT_TRUE(pStatusMsg->msgBase.msgClass == RSSL_MC_STATUS);
+	ASSERT_TRUE(pStatusMsg->flags == (RSSL_STMF_HAS_STATE | RSSL_STMF_HAS_MSG_KEY));
+	ASSERT_TRUE(pStatusMsg->state.streamState == RSSL_STREAM_CLOSED);
+	ASSERT_TRUE(pStatusMsg->state.dataState == RSSL_DATA_SUSPECT);
+
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The standby server receives nothing. */
+	wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+
+	/* Consumer should receive no status message from the standby server. */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* Closes the channel of active server. */
+	wtfCloseChannel(WTF_TC_PROVIDER, 0);
+
+	wtfDispatch(WTF_TC_CONSUMER, 400);
+
+	/* Consumer channel FD change but no other events */
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+
+	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
+	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_FD_CHANGE);
+
+	/* Consumer channel FD change but no other events */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	if (parameters.warmStandbyMode == RSSL_RWSB_MODE_LOGIN_BASED)
+	{
+		wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+
+		/* Provider side receives consumer connection status */
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_RDM_MSG);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_LOGIN);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_LG_MT_CONSUMER_CONNECTION_STATUS);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->loginMsg.consumerConnectionStatus.flags == RDM_LG_CCSF_HAS_WARM_STANDBY_INFO);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->loginMsg.consumerConnectionStatus.warmStandbyInfo.warmStandbyMode == RDM_LOGIN_SERVER_TYPE_ACTIVE);
+		ASSERT_TRUE(pEvent->rdmMsg.serverIndex == 1);
+	}
+	else
+	{
+		wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+
+		/* Provider side receives consumer connection status */
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_RDM_MSG);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_SOURCE);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_DR_MT_CONSUMER_STATUS);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].flags == RDM_DR_CSSF_HAS_WARM_STANDBY_MODE);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].serviceId == rdmService[1].serviceId);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].warmStandbyMode == RDM_DIRECTORY_SERVICE_TYPE_ACTIVE);
+		ASSERT_TRUE(pEvent->rdmMsg.serverIndex == 1);
+	}
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+
+	/* No more event */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	wtfFinishTest();
+}
+
+void warmStandbyTest_ProviderBothCloseItemStreamsInitialResponseActiveFirst(WatchlistWarmStandbyTestParameters parameters)
+{
+	RsslReactorSubmitMsgOptions opts;
+	WtfEvent* pEvent;
+	RsslRequestMsg	requestMsg, * pRequestMsg;
+	RsslStatusMsg statusMsg, * pStatusMsg;
+	RsslCloseMsg* pCloseMsg;
+	WtfSetupWarmStandbyOpts connOpts;
+	RsslReactorWarmStandbyGroup		reactorWarmstandByGroup;
+	RsslReactorWarmStandbyServerInfo standbyServer;
+	WtfTestServer* pWtfTestServer;
+
+	RsslBuffer		itemName1 = { 7, const_cast<char*>("ITEM1.N") };
+	RsslInt32		conStreamID = 5;
+	RsslInt32		providerStreamId;
+
+	char			mpDataBodyBuf[256];
+	RsslBuffer		mpDataBody = { 256, mpDataBodyBuf };
+	RsslUInt32		mpDataBodyLen = 256;
+	WtfWarmStandbyExpectedMode warmStandbyExpectedMode[2];
+	WtfWarmStandbyMode warmStandbyMode[2];
+	RsslRDMService rdmService[2]; /* index 0 is service for active server and 1 for standby server. */
+	RsslBuffer expectedStatusText = { 31, const_cast<char*>("Service for this item was lost.") };
+
+	if (parameters.warmStandbyMode == RSSL_RWSB_MODE_LOGIN_BASED)
+	{
+		warmStandbyExpectedMode[0].warmStandbyMode = RDM_LOGIN_SERVER_TYPE_ACTIVE;
+		warmStandbyExpectedMode[1].warmStandbyMode = RDM_LOGIN_SERVER_TYPE_STANDBY;
+		warmStandbyMode[0] = WTF_WSBM_LOGIN_BASED_SERVER_TYPE_ACTIVE;
+		warmStandbyMode[1] = WTF_WSBM_LOGIN_BASED_SERVER_TYPE_STANDBY;
+	}
+	else
+	{
+		warmStandbyExpectedMode[0].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_ACTIVE;
+		warmStandbyExpectedMode[1].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_STANDBY;
+		warmStandbyMode[0] = WTF_WSBM_SERVICE_BASED_ACTIVE;
+		warmStandbyMode[1] = WTF_WSBM_SERVICE_BASED_STANDBY;
+	}
+
+	ASSERT_TRUE(wtfStartTest());
+
+	wtfClearSetupWarmStandbyConnectionOpts(&connOpts);
+	connOpts.provideDefaultServiceLoad = RSSL_TRUE;
+
+	/* Set warm standby configuration with one active server and one stand by server */
+	rsslClearReactorWarmStandbyGroup(&reactorWarmstandByGroup);
+
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14011");
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.tcpOpts.tcp_nodelay = RSSL_TRUE;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+
+	if (parameters.multiLoginMsg)
+	{
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.loginReqIndex = 0;
+	}
+
+	if (parameters.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
+	{
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.wsOpts.protocols = const_cast<char*>("rssl.json.v2");
+	}
+
+	rsslClearReactorWarmStandbyServerInfo(&standbyServer);
+
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14012");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.tcpOpts.tcp_nodelay = RSSL_TRUE;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+
+	if (parameters.multiLoginMsg)
+	{
+		standbyServer.reactorConnectInfo.loginReqIndex = 1;
+	}
+
+	if (parameters.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
+	{
+		standbyServer.reactorConnectInfo.rsslConnectOptions.wsOpts.protocols = const_cast<char*>("rssl.json.v2");
+	}
+
+	reactorWarmstandByGroup.standbyServerCount = 1;
+	reactorWarmstandByGroup.standbyServerList = &standbyServer;
+	reactorWarmstandByGroup.warmStandbyMode = parameters.warmStandbyMode;
+
+	connOpts.warmStandbyGroupCount = 1;
+	connOpts.reactorWarmStandbyGroupList = &reactorWarmstandByGroup;
+
+	wtfSetService1Info(&rdmService[0]);
+	wtfSetService1Info(&rdmService[1]);
+
+	/* Setup warm standby connections and source directory information. */
+	wtfSetupWarmStandbyConnection(&connOpts, &warmStandbyExpectedMode[0], &rdmService[0], &rdmService[1], RSSL_FALSE, parameters.connectionType, parameters.multiLoginMsg);
+
+	/* Request first market price request */
+	rsslClearRequestMsg(&requestMsg);
+	requestMsg.msgBase.streamId = conStreamID;
+	requestMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	requestMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	requestMsg.flags = RSSL_RQMF_STREAMING;
+	requestMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	requestMsg.msgBase.msgKey.name = itemName1;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&requestMsg;
+	opts.pServiceName = &service1Name;
+	wtfSubmitMsg(&opts, WTF_TC_CONSUMER, NULL, RSSL_TRUE);
+
+	/* Provider receives the first request. */
+	wtfDispatch(WTF_TC_PROVIDER, 100);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRequestMsg = (RsslRequestMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRequestMsg->msgBase.msgClass == RSSL_MC_REQUEST);
+	ASSERT_TRUE(pRequestMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_HAS_PRIORITY));
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_NO_REFRESH));
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_STREAMING);
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_HAS_QOS);
+	ASSERT_TRUE(pRequestMsg->qos.timeliness == RSSL_QOS_TIME_REALTIME);
+	ASSERT_TRUE(pRequestMsg->qos.rate == RSSL_QOS_RATE_TICK_BY_TICK);
+	ASSERT_TRUE(pRequestMsg->msgBase.msgKey.flags & RSSL_MKF_HAS_NAME);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRequestMsg->msgBase.msgKey.name, &itemName1));
+	providerStreamId = pRequestMsg->msgBase.streamId;
+
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRequestMsg = (RsslRequestMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRequestMsg->msgBase.msgClass == RSSL_MC_REQUEST);
+	ASSERT_TRUE(pRequestMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_HAS_PRIORITY));
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_NO_REFRESH));
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_STREAMING);
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_HAS_QOS);
+	ASSERT_TRUE(pRequestMsg->qos.timeliness == RSSL_QOS_TIME_REALTIME);
+	ASSERT_TRUE(pRequestMsg->qos.rate == RSSL_QOS_RATE_TICK_BY_TICK);
+	ASSERT_TRUE(pRequestMsg->msgBase.msgKey.flags & RSSL_MKF_HAS_NAME);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRequestMsg->msgBase.msgKey.name, &itemName1));
+	providerStreamId = pRequestMsg->msgBase.streamId;
+
+	/* The active provider closes the item stream */
+	rsslClearStatusMsg(&statusMsg);
+	statusMsg.msgBase.streamId = providerStreamId;
+	statusMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	statusMsg.flags |= RSSL_STMF_HAS_MSG_KEY;
+	statusMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	statusMsg.msgBase.msgKey.name = itemName1;
+	statusMsg.flags |= RSSL_STMF_HAS_STATE;
+	statusMsg.state.streamState = RSSL_STREAM_CLOSED;
+	statusMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+	pWtfTestServer = getWtfTestServer(0);
+
+	ASSERT_TRUE(pWtfTestServer->warmStandbyMode == warmStandbyMode[0]);
+	ASSERT_TRUE(pWtfTestServer->pServer->portNumber == atoi(reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName));
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&statusMsg;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
+
+	pWtfTestServer = getWtfTestServer(1);
+
+	ASSERT_TRUE(pWtfTestServer->warmStandbyMode == warmStandbyMode[1]);
+	ASSERT_TRUE(pWtfTestServer->pServer->portNumber == atoi(standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName));
+
+	/* Consumer receives the close message for the first item stream from the active channel */
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pStatusMsg = (RsslStatusMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pStatusMsg->msgBase.streamId == conStreamID);
+	ASSERT_TRUE(pStatusMsg->msgBase.msgClass == RSSL_MC_STATUS);
+	ASSERT_TRUE(pStatusMsg->flags == (RSSL_STMF_HAS_STATE | RSSL_STMF_HAS_MSG_KEY));
+	ASSERT_TRUE(pStatusMsg->state.streamState == RSSL_STREAM_CLOSED);
+	ASSERT_TRUE(pStatusMsg->state.dataState == RSSL_DATA_SUSPECT);
+
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The standby server receives a close message from closing the item. */
+	wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pCloseMsg = (RsslCloseMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pCloseMsg->msgBase.streamId == providerStreamId);
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	/* Consumer should receive no status message from the standby server. */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The standby provider closes the item stream.  This is to simulate the Standby sending the close after the Active, but before it gets the Close message */
+	rsslClearStatusMsg(&statusMsg);
+	statusMsg.msgBase.streamId = providerStreamId;
+	statusMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	statusMsg.flags |= RSSL_STMF_HAS_MSG_KEY;
+	statusMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	statusMsg.msgBase.msgKey.name = itemName1;
+	statusMsg.flags |= RSSL_STMF_HAS_STATE;
+	statusMsg.state.streamState = RSSL_STREAM_CLOSED;
+	statusMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&statusMsg;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 1);
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	/* Consumer should receive no status message from the standby server. */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The standby server receives another generated close message because the watchlist has already closed the item. */
+	wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pCloseMsg = (RsslCloseMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pCloseMsg->msgBase.streamId == providerStreamId);
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* Closes the channel of active server. */
+	wtfCloseChannel(WTF_TC_PROVIDER, 0);
+
+	wtfDispatch(WTF_TC_CONSUMER, 400);
+
+	/* Consumer channel FD change but no other events */
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+
+	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
+	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_FD_CHANGE);
+
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	if (parameters.warmStandbyMode == RSSL_RWSB_MODE_LOGIN_BASED)
+	{
+		wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+
+		/* Provider side receives consumer connection status */
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_RDM_MSG);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_LOGIN);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_LG_MT_CONSUMER_CONNECTION_STATUS);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->loginMsg.consumerConnectionStatus.flags == RDM_LG_CCSF_HAS_WARM_STANDBY_INFO);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->loginMsg.consumerConnectionStatus.warmStandbyInfo.warmStandbyMode == RDM_LOGIN_SERVER_TYPE_ACTIVE);
+		ASSERT_TRUE(pEvent->rdmMsg.serverIndex == 1);
+	}
+	else
+	{
+		wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+
+		/* Provider side receives consumer connection status */
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_RDM_MSG);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_SOURCE);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_DR_MT_CONSUMER_STATUS);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].flags == RDM_DR_CSSF_HAS_WARM_STANDBY_MODE);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].serviceId == rdmService[1].serviceId);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].warmStandbyMode == RDM_DIRECTORY_SERVICE_TYPE_ACTIVE);
+		ASSERT_TRUE(pEvent->rdmMsg.serverIndex == 1);
+	}
+
+
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+
+	/* No more event */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	wtfFinishTest();
+}
+
+void warmStandbyTest_ProviderBothCloseItemStreamsInitialResponseStandbyFirst(WatchlistWarmStandbyTestParameters parameters)
+{
+	RsslReactorSubmitMsgOptions opts;
+	WtfEvent* pEvent;
+	RsslRequestMsg	requestMsg, * pRequestMsg;
+	RsslStatusMsg statusMsg, * pStatusMsg;
+	WtfSetupWarmStandbyOpts connOpts;
+	RsslReactorWarmStandbyGroup		reactorWarmstandByGroup;
+	RsslReactorWarmStandbyServerInfo standbyServer;
+	WtfTestServer* pWtfTestServer;
+
+	RsslBuffer		itemName1 = { 7, const_cast<char*>("ITEM1.N") };
+	RsslInt32		conStreamID = 5;
+	RsslInt32		providerStreamId;
+
+	char			mpDataBodyBuf[256];
+	RsslBuffer		mpDataBody = { 256, mpDataBodyBuf };
+	RsslUInt32		mpDataBodyLen = 256;
+	WtfWarmStandbyExpectedMode warmStandbyExpectedMode[2];
+	WtfWarmStandbyMode warmStandbyMode[2];
+	RsslRDMService rdmService[2]; /* index 0 is service for active server and 1 for standby server. */
+	RsslBuffer expectedStatusText = { 31, const_cast<char*>("Service for this item was lost.") };
+
+	if (parameters.warmStandbyMode == RSSL_RWSB_MODE_LOGIN_BASED)
+	{
+		warmStandbyExpectedMode[0].warmStandbyMode = RDM_LOGIN_SERVER_TYPE_ACTIVE;
+		warmStandbyExpectedMode[1].warmStandbyMode = RDM_LOGIN_SERVER_TYPE_STANDBY;
+		warmStandbyMode[0] = WTF_WSBM_LOGIN_BASED_SERVER_TYPE_ACTIVE;
+		warmStandbyMode[1] = WTF_WSBM_LOGIN_BASED_SERVER_TYPE_STANDBY;
+	}
+	else
+	{
+		warmStandbyExpectedMode[0].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_ACTIVE;
+		warmStandbyExpectedMode[1].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_STANDBY;
+		warmStandbyMode[0] = WTF_WSBM_SERVICE_BASED_ACTIVE;
+		warmStandbyMode[1] = WTF_WSBM_SERVICE_BASED_STANDBY;
+	}
+
+	ASSERT_TRUE(wtfStartTest());
+
+	wtfClearSetupWarmStandbyConnectionOpts(&connOpts);
+	connOpts.provideDefaultServiceLoad = RSSL_TRUE;
+
+	/* Set warm standby configuration with one active server and one stand by server */
+	rsslClearReactorWarmStandbyGroup(&reactorWarmstandByGroup);
+
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14011");
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.tcpOpts.tcp_nodelay = RSSL_TRUE;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+
+	if (parameters.multiLoginMsg)
+	{
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.loginReqIndex = 0;
+	}
+
+	if (parameters.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
+	{
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.wsOpts.protocols = const_cast<char*>("rssl.json.v2");
+	}
+
+	rsslClearReactorWarmStandbyServerInfo(&standbyServer);
+
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14012");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.tcpOpts.tcp_nodelay = RSSL_TRUE;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+
+	if (parameters.multiLoginMsg)
+	{
+		standbyServer.reactorConnectInfo.loginReqIndex = 1;
+	}
+
+	if (parameters.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
+	{
+		standbyServer.reactorConnectInfo.rsslConnectOptions.wsOpts.protocols = const_cast<char*>("rssl.json.v2");
+	}
+
+	reactorWarmstandByGroup.standbyServerCount = 1;
+	reactorWarmstandByGroup.standbyServerList = &standbyServer;
+	reactorWarmstandByGroup.warmStandbyMode = parameters.warmStandbyMode;
+
+	connOpts.warmStandbyGroupCount = 1;
+	connOpts.reactorWarmStandbyGroupList = &reactorWarmstandByGroup;
+
+	wtfSetService1Info(&rdmService[0]);
+	wtfSetService1Info(&rdmService[1]);
+
+	/* Setup warm standby connections and source directory information. */
+	wtfSetupWarmStandbyConnection(&connOpts, &warmStandbyExpectedMode[0], &rdmService[0], &rdmService[1], RSSL_FALSE, parameters.connectionType, parameters.multiLoginMsg);
+
+	/* Request first market price request */
+	rsslClearRequestMsg(&requestMsg);
+	requestMsg.msgBase.streamId = conStreamID;
+	requestMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	requestMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	requestMsg.flags = RSSL_RQMF_STREAMING;
+	requestMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	requestMsg.msgBase.msgKey.name = itemName1;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&requestMsg;
+	opts.pServiceName = &service1Name;
+	wtfSubmitMsg(&opts, WTF_TC_CONSUMER, NULL, RSSL_TRUE);
+
+	/* Provider receives the first request. */
+	wtfDispatch(WTF_TC_PROVIDER, 100);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRequestMsg = (RsslRequestMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRequestMsg->msgBase.msgClass == RSSL_MC_REQUEST);
+	ASSERT_TRUE(pRequestMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_HAS_PRIORITY));
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_NO_REFRESH));
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_STREAMING);
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_HAS_QOS);
+	ASSERT_TRUE(pRequestMsg->qos.timeliness == RSSL_QOS_TIME_REALTIME);
+	ASSERT_TRUE(pRequestMsg->qos.rate == RSSL_QOS_RATE_TICK_BY_TICK);
+	ASSERT_TRUE(pRequestMsg->msgBase.msgKey.flags & RSSL_MKF_HAS_NAME);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRequestMsg->msgBase.msgKey.name, &itemName1));
+	providerStreamId = pRequestMsg->msgBase.streamId;
+
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRequestMsg = (RsslRequestMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRequestMsg->msgBase.msgClass == RSSL_MC_REQUEST);
+	ASSERT_TRUE(pRequestMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_HAS_PRIORITY));
+	ASSERT_TRUE(!(pRequestMsg->flags & RSSL_RQMF_NO_REFRESH));
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_STREAMING);
+	ASSERT_TRUE(pRequestMsg->flags & RSSL_RQMF_HAS_QOS);
+	ASSERT_TRUE(pRequestMsg->qos.timeliness == RSSL_QOS_TIME_REALTIME);
+	ASSERT_TRUE(pRequestMsg->qos.rate == RSSL_QOS_RATE_TICK_BY_TICK);
+	ASSERT_TRUE(pRequestMsg->msgBase.msgKey.flags & RSSL_MKF_HAS_NAME);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRequestMsg->msgBase.msgKey.name, &itemName1));
+	providerStreamId = pRequestMsg->msgBase.streamId;
+
+	/* The standby provider closes the item stream */
+	rsslClearStatusMsg(&statusMsg);
+	statusMsg.msgBase.streamId = providerStreamId;
+	statusMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	statusMsg.flags |= RSSL_STMF_HAS_MSG_KEY;
+	statusMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	statusMsg.msgBase.msgKey.name = itemName1;
+	statusMsg.flags |= RSSL_STMF_HAS_STATE;
+	statusMsg.state.streamState = RSSL_STREAM_CLOSED;
+	statusMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&statusMsg;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 1);
+
+	pWtfTestServer = getWtfTestServer(0);
+
+	ASSERT_TRUE(pWtfTestServer->warmStandbyMode == warmStandbyMode[0]);
+	ASSERT_TRUE(pWtfTestServer->pServer->portNumber == atoi(reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName));
+
+	pWtfTestServer = getWtfTestServer(1);
+
+	ASSERT_TRUE(pWtfTestServer->warmStandbyMode == warmStandbyMode[1]);
+	ASSERT_TRUE(pWtfTestServer->pServer->portNumber == atoi(standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName));
+
+	/* Consumer receives nothing*/
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The active provider closes the item stream */
+	rsslClearStatusMsg(&statusMsg);
+	statusMsg.msgBase.streamId = providerStreamId;
+	statusMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	statusMsg.flags |= RSSL_STMF_HAS_MSG_KEY;
+	statusMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	statusMsg.msgBase.msgKey.name = itemName1;
+	statusMsg.flags |= RSSL_STMF_HAS_STATE;
+	statusMsg.state.streamState = RSSL_STREAM_CLOSED;
+	statusMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&statusMsg;
+	wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
+
+	/* Consumer receives the close message for the item stream from the active channel */
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pStatusMsg = (RsslStatusMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pStatusMsg->msgBase.streamId == conStreamID);
+	ASSERT_TRUE(pStatusMsg->msgBase.msgClass == RSSL_MC_STATUS);
+	ASSERT_TRUE(pStatusMsg->flags == (RSSL_STMF_HAS_STATE | RSSL_STMF_HAS_MSG_KEY));
+	ASSERT_TRUE(pStatusMsg->state.streamState == RSSL_STREAM_CLOSED);
+	ASSERT_TRUE(pStatusMsg->state.dataState == RSSL_DATA_SUSPECT);
+
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* The standby server receives nothing. */
+	wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	/* Consumer should receive no status message from the standby server. */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* Closes the channel of active server. */
+	wtfCloseChannel(WTF_TC_PROVIDER, 0);
+
+	wtfDispatch(WTF_TC_CONSUMER, 400);
+
+	/* Consumer channel FD change but no other events */
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+
+	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
+	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_FD_CHANGE);
+
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	if (parameters.warmStandbyMode == RSSL_RWSB_MODE_LOGIN_BASED)
+	{
+		wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+
+		/* Provider side receives consumer connection status */
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_RDM_MSG);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_LOGIN);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_LG_MT_CONSUMER_CONNECTION_STATUS);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->loginMsg.consumerConnectionStatus.flags == RDM_LG_CCSF_HAS_WARM_STANDBY_INFO);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->loginMsg.consumerConnectionStatus.warmStandbyInfo.warmStandbyMode == RDM_LOGIN_SERVER_TYPE_ACTIVE);
+		ASSERT_TRUE(pEvent->rdmMsg.serverIndex == 1);
+	}
+	else
+	{
+		wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+
+		/* Provider side receives consumer connection status */
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pEvent->base.type == WTF_DE_RDM_MSG);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_SOURCE);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_DR_MT_CONSUMER_STATUS);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].flags == RDM_DR_CSSF_HAS_WARM_STANDBY_MODE);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].serviceId == rdmService[1].serviceId);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].warmStandbyMode == RDM_DIRECTORY_SERVICE_TYPE_ACTIVE);
+		ASSERT_TRUE(pEvent->rdmMsg.serverIndex == 1);
+	}
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+
+	/* No more event */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	wtfFinishTest();
+}
+
+enum WsbClosedRecoverScenario
+{
+	WSB_CR_STATUS_ACTIVE_FIRST,		/* Established item; the active provider sends the denial status first. */
+	WSB_CR_STATUS_STANDBY_FIRST,	/* Established item; the standby provider sends the denial status first. */
+	WSB_CR_INITIAL_REFRESH			/* The active provider answers the request with a denial refresh. */
+};
+
+/* deniedStreamState is the stream state (CLOSED_RECOVER or CLOSED) the provider denies the item with. */
+
+static void warmStandbyTest_ProviderClosedRecoverItemStreams(WatchlistWarmStandbyTestParameters parameters, WsbClosedRecoverScenario scenario, RsslUInt8 deniedStreamState = RSSL_STREAM_CLOSED_RECOVER)
+{
+	RsslReactorSubmitMsgOptions opts;
+	WtfEvent* pEvent;
+	RsslRequestMsg	requestMsg, * pRequestMsg;
+	RsslRefreshMsg	refreshMsg, refreshMsg2, * pRefreshMsg;
+	RsslStatusMsg statusMsg, * pStatusMsg;
+	RsslCloseMsg* pCloseMsg;
+	WtfSetupWarmStandbyOpts connOpts;
+	RsslReactorWarmStandbyGroup		reactorWarmstandByGroup;
+	RsslReactorWarmStandbyServerInfo standbyServer;
+	WtfTestServer* pWtfTestServer;
+
+	RsslBuffer		itemName1 = { 7, const_cast<char*>("ITEM1.N") };
+	RsslInt32		conStreamID = 5;
+	RsslInt32		providerStreamId;
+
+	char			mpDataBodyBuf[256];
+	RsslBuffer		mpDataBody = { 256, mpDataBodyBuf };
+	RsslUInt32		mpDataBodyLen = 256;
+	WtfMarketPriceItem marketPriceItem;
+	WtfWarmStandbyExpectedMode warmStandbyExpectedMode[2];
+	WtfWarmStandbyMode warmStandbyMode[2];
+	RsslRDMService rdmService[2]; /* index 0 is service for active server and 1 for standby server. */
+
+	if (parameters.warmStandbyMode == RSSL_RWSB_MODE_LOGIN_BASED)
+	{
+		warmStandbyExpectedMode[0].warmStandbyMode = RDM_LOGIN_SERVER_TYPE_ACTIVE;
+		warmStandbyExpectedMode[1].warmStandbyMode = RDM_LOGIN_SERVER_TYPE_STANDBY;
+		warmStandbyMode[0] = WTF_WSBM_LOGIN_BASED_SERVER_TYPE_ACTIVE;
+		warmStandbyMode[1] = WTF_WSBM_LOGIN_BASED_SERVER_TYPE_STANDBY;
+	}
+	else
+	{
+		warmStandbyExpectedMode[0].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_ACTIVE;
+		warmStandbyExpectedMode[1].warmStandbyMode = RDM_DIRECTORY_SERVICE_TYPE_STANDBY;
+		warmStandbyMode[0] = WTF_WSBM_SERVICE_BASED_ACTIVE;
+		warmStandbyMode[1] = WTF_WSBM_SERVICE_BASED_STANDBY;
+	}
+
+	ASSERT_TRUE(wtfStartTest());
+
+	wtfClearSetupWarmStandbyConnectionOpts(&connOpts);
+	connOpts.provideDefaultServiceLoad = RSSL_TRUE;
+
+	/* With single-open the watchlist retries a CLOSED_RECOVER instead of closing the request. */
+	connOpts.singleOpen = RSSL_FALSE;
+
+	/* Set warm standby configuration with one active server and one standby server */
+	rsslClearReactorWarmStandbyGroup(&reactorWarmstandByGroup);
+
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14011");
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.tcpOpts.tcp_nodelay = RSSL_TRUE;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+
+	if (parameters.multiLoginMsg)
+	{
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.loginReqIndex = 0;
+	}
+
+	if (parameters.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
+	{
+		reactorWarmstandByGroup.startingActiveServer.reactorConnectInfo.rsslConnectOptions.wsOpts.protocols = const_cast<char*>("rssl.json.v2");
+	}
+
+	rsslClearReactorWarmStandbyServerInfo(&standbyServer);
+
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionType = parameters.connectionType;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.address = const_cast<char*>("localhost");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.connectionInfo.unified.serviceName = const_cast<char*>("14012");
+	standbyServer.reactorConnectInfo.rsslConnectOptions.tcpOpts.tcp_nodelay = RSSL_TRUE;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.majorVersion = RSSL_RWF_MAJOR_VERSION;
+	standbyServer.reactorConnectInfo.rsslConnectOptions.minorVersion = RSSL_RWF_MINOR_VERSION;
+
+	if (parameters.multiLoginMsg)
+	{
+		standbyServer.reactorConnectInfo.loginReqIndex = 1;
+	}
+
+	if (parameters.connectionType == RSSL_CONN_TYPE_WEBSOCKET)
+	{
+		standbyServer.reactorConnectInfo.rsslConnectOptions.wsOpts.protocols = const_cast<char*>("rssl.json.v2");
+	}
+
+	reactorWarmstandByGroup.standbyServerCount = 1;
+	reactorWarmstandByGroup.standbyServerList = &standbyServer;
+	reactorWarmstandByGroup.warmStandbyMode = parameters.warmStandbyMode;
+
+	connOpts.warmStandbyGroupCount = 1;
+	connOpts.reactorWarmStandbyGroupList = &reactorWarmstandByGroup;
+
+	wtfSetService1Info(&rdmService[0]);
+	wtfSetService1Info(&rdmService[1]);
+
+	/* Setup warm standby connections and source directory information. */
+	wtfSetupWarmStandbyConnection(&connOpts, &warmStandbyExpectedMode[0], &rdmService[0], &rdmService[1], RSSL_FALSE, parameters.connectionType, parameters.multiLoginMsg);
+
+	/* Request first market price request */
+	rsslClearRequestMsg(&requestMsg);
+	requestMsg.msgBase.streamId = conStreamID;
+	requestMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	requestMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	requestMsg.flags = RSSL_RQMF_STREAMING;
+	requestMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+	requestMsg.msgBase.msgKey.name = itemName1;
+
+	rsslClearReactorSubmitMsgOptions(&opts);
+	opts.pRsslMsg = (RsslMsg*)&requestMsg;
+	opts.pServiceName = &service1Name;
+	wtfSubmitMsg(&opts, WTF_TC_CONSUMER, NULL, RSSL_TRUE);
+
+	/* Both providers receive the request. */
+	wtfDispatch(WTF_TC_PROVIDER, 100);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRequestMsg = (RsslRequestMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRequestMsg->msgBase.msgClass == RSSL_MC_REQUEST);
+	ASSERT_TRUE(pRequestMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRequestMsg->msgBase.msgKey.name, &itemName1));
+	providerStreamId = pRequestMsg->msgBase.streamId;
+
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pRequestMsg = (RsslRequestMsg*)wtfGetRsslMsg(pEvent));
+	ASSERT_TRUE(pRequestMsg->msgBase.msgClass == RSSL_MC_REQUEST);
+	ASSERT_TRUE(pRequestMsg->msgBase.domainType == RSSL_DMT_MARKET_PRICE);
+	ASSERT_TRUE(rsslBufferIsEqual(&pRequestMsg->msgBase.msgKey.name, &itemName1));
+	providerStreamId = pRequestMsg->msgBase.streamId;
+
+	if (scenario != WSB_CR_INITIAL_REFRESH)
+	{
+		/* The active provider sends a refresh message with payload. */
+		rsslClearRefreshMsg(&refreshMsg);
+		refreshMsg.flags = RSSL_RFMF_HAS_MSG_KEY | RSSL_RFMF_CLEAR_CACHE | RSSL_RFMF_HAS_QOS
+			| RSSL_RFMF_SOLICITED | RSSL_RFMF_REFRESH_COMPLETE;
+		refreshMsg.msgBase.streamId = providerStreamId;
+		refreshMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+		refreshMsg.msgBase.containerType = RSSL_DT_FIELD_LIST;
+		refreshMsg.msgBase.msgKey.flags = RSSL_MKF_HAS_SERVICE_ID;
+		refreshMsg.msgBase.msgKey.serviceId = service1Id;
+		refreshMsg.qos.timeliness = RSSL_QOS_TIME_REALTIME;
+		refreshMsg.qos.rate = RSSL_QOS_RATE_TICK_BY_TICK;
+		refreshMsg.state.streamState = RSSL_STREAM_OPEN;
+		refreshMsg.state.dataState = RSSL_DATA_OK;
+		mpDataBody.length = mpDataBodyLen;
+
+		wtfInitMarketPriceItemFields(&marketPriceItem);
+		ASSERT_TRUE(wtfProviderEncodeMarketPriceDataBody(&mpDataBody, &marketPriceItem) == RSSL_RET_SUCCESS);
+		refreshMsg.msgBase.encDataBody = mpDataBody;
+
+		pWtfTestServer = getWtfTestServer(0);
+		ASSERT_TRUE(pWtfTestServer->warmStandbyMode == warmStandbyMode[0]);
+
+		rsslClearReactorSubmitMsgOptions(&opts);
+		opts.pRsslMsg = (RsslMsg*)&refreshMsg;
+		wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
+
+		pWtfTestServer = getWtfTestServer(1);
+		ASSERT_TRUE(pWtfTestServer->warmStandbyMode == warmStandbyMode[1]);
+
+		/* The standby server sends a refresh message with no payload. */
+		rsslClearRefreshMsg(&refreshMsg2);
+		refreshMsg2.flags = RSSL_RFMF_HAS_MSG_KEY | RSSL_RFMF_CLEAR_CACHE | RSSL_RFMF_HAS_QOS
+			| RSSL_RFMF_SOLICITED | RSSL_RFMF_REFRESH_COMPLETE;
+		refreshMsg2.msgBase.streamId = providerStreamId;
+		refreshMsg2.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+		refreshMsg2.msgBase.containerType = RSSL_DT_NO_DATA;
+		refreshMsg2.msgBase.msgKey.flags = RSSL_MKF_HAS_SERVICE_ID;
+		refreshMsg2.msgBase.msgKey.serviceId = service1Id;
+		refreshMsg2.qos.timeliness = RSSL_QOS_TIME_REALTIME;
+		refreshMsg2.qos.rate = RSSL_QOS_RATE_TICK_BY_TICK;
+		refreshMsg2.state.streamState = RSSL_STREAM_OPEN;
+		refreshMsg2.state.dataState = RSSL_DATA_OK;
+
+		rsslClearReactorSubmitMsgOptions(&opts);
+		opts.pRsslMsg = (RsslMsg*)&refreshMsg2;
+		wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 1);
+
+		/* Consumer receives a refresh message from the active server only. */
+		wtfDispatch(WTF_TC_CONSUMER, 400);
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pRefreshMsg = (RsslRefreshMsg*)wtfGetRsslMsg(pEvent));
+		ASSERT_TRUE(pRefreshMsg->msgBase.streamId == conStreamID);
+		ASSERT_TRUE(pRefreshMsg->state.streamState == RSSL_STREAM_OPEN);
+		ASSERT_TRUE(pRefreshMsg->state.dataState == RSSL_DATA_OK);
+
+		wtfDispatch(WTF_TC_CONSUMER, 100);
+		ASSERT_FALSE(pEvent = wtfGetEvent());
+	}
+
+	if (scenario == WSB_CR_STATUS_STANDBY_FIRST)
+	{
+		/* The standby provider denies the item; the status is cached on the standby channel. */
+		rsslClearStatusMsg(&statusMsg);
+		statusMsg.msgBase.streamId = providerStreamId;
+		statusMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+		statusMsg.flags |= RSSL_STMF_HAS_MSG_KEY;
+		statusMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+		statusMsg.msgBase.msgKey.name = itemName1;
+		statusMsg.flags |= RSSL_STMF_HAS_STATE;
+		statusMsg.state.streamState = deniedStreamState;
+		statusMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+		rsslClearReactorSubmitMsgOptions(&opts);
+		opts.pRsslMsg = (RsslMsg*)&statusMsg;
+		wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 1);
+
+		/* Consumer receives nothing */
+		wtfDispatch(WTF_TC_CONSUMER, 100);
+		ASSERT_FALSE(pEvent = wtfGetEvent());
+	}
+
+	/* The active provider denies the item. */
+	if (scenario == WSB_CR_INITIAL_REFRESH)
+	{
+		rsslClearRefreshMsg(&refreshMsg);
+		refreshMsg.flags = RSSL_RFMF_HAS_MSG_KEY | RSSL_RFMF_SOLICITED | RSSL_RFMF_REFRESH_COMPLETE;
+		refreshMsg.msgBase.streamId = providerStreamId;
+		refreshMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+		refreshMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+		refreshMsg.msgBase.msgKey.flags = RSSL_MKF_HAS_SERVICE_ID;
+		refreshMsg.msgBase.msgKey.serviceId = service1Id;
+		refreshMsg.state.streamState = deniedStreamState;
+		refreshMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+		rsslClearReactorSubmitMsgOptions(&opts);
+		opts.pRsslMsg = (RsslMsg*)&refreshMsg;
+		wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
+	}
+	else
+	{
+		rsslClearStatusMsg(&statusMsg);
+		statusMsg.msgBase.streamId = providerStreamId;
+		statusMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+		statusMsg.flags |= RSSL_STMF_HAS_MSG_KEY;
+		statusMsg.msgBase.msgKey.flags |= RSSL_MKF_HAS_NAME;
+		statusMsg.msgBase.msgKey.name = itemName1;
+		statusMsg.flags |= RSSL_STMF_HAS_STATE;
+		statusMsg.state.streamState = deniedStreamState;
+		statusMsg.state.dataState = RSSL_DATA_SUSPECT;
+
+		rsslClearReactorSubmitMsgOptions(&opts);
+		opts.pRsslMsg = (RsslMsg*)&statusMsg;
+		wtfSubmitMsg(&opts, WTF_TC_PROVIDER, NULL, RSSL_TRUE, 0);
+	}
+
+	/* Consumer receives the denial from the active channel and cleans up the stream. */
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	if (scenario == WSB_CR_INITIAL_REFRESH)
+	{
+		ASSERT_TRUE(pRefreshMsg = (RsslRefreshMsg*)wtfGetRsslMsg(pEvent));
+		ASSERT_TRUE(pRefreshMsg->msgBase.msgClass == RSSL_MC_REFRESH);
+		ASSERT_TRUE(pRefreshMsg->msgBase.streamId == conStreamID);
+		ASSERT_TRUE(pRefreshMsg->state.streamState == deniedStreamState);
+		ASSERT_TRUE(pRefreshMsg->state.dataState == RSSL_DATA_SUSPECT);
+	}
+	else
+	{
+		ASSERT_TRUE(pStatusMsg = (RsslStatusMsg*)wtfGetRsslMsg(pEvent));
+		ASSERT_TRUE(pStatusMsg->msgBase.msgClass == RSSL_MC_STATUS);
+		ASSERT_TRUE(pStatusMsg->msgBase.streamId == conStreamID);
+		ASSERT_TRUE(pStatusMsg->flags == (RSSL_STMF_HAS_STATE | RSSL_STMF_HAS_MSG_KEY));
+		ASSERT_TRUE(pStatusMsg->state.streamState == deniedStreamState);
+		ASSERT_TRUE(pStatusMsg->state.dataState == RSSL_DATA_SUSPECT);
+	}
+
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+	if (scenario == WSB_CR_STATUS_STANDBY_FIRST)
+	{
+		/* The standby channel's watchlist already closed the item, so there is nothing to close. */
+		ASSERT_FALSE(pEvent = wtfGetEvent());
+	}
+	else
+	{
+		/* The standby server receives a close message from closing the item. */
+		ASSERT_TRUE(pEvent = wtfGetEvent());
+		ASSERT_TRUE(pCloseMsg = (RsslCloseMsg*)wtfGetRsslMsg(pEvent));
+		ASSERT_TRUE(pCloseMsg->msgBase.streamId == providerStreamId);
+		ASSERT_FALSE(pEvent = wtfGetEvent());
+	}
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	/* Closes the channel of active server. The standby must not replay a status for the closed item. */
+	wtfCloseChannel(WTF_TC_PROVIDER, 0);
+
+	wtfDispatch(WTF_TC_CONSUMER, 400);
+
+	/* Consumer channel FD change but no other events */
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pEvent->base.type == WTF_DE_CHNL);
+	ASSERT_TRUE(pEvent->channelEvent.channelEventType == RSSL_RC_CET_FD_CHANGE);
+
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	wtfDispatch(WTF_TC_PROVIDER, 100, 1);
+
+	/* Provider side receives consumer connection status */
+	ASSERT_TRUE(pEvent = wtfGetEvent());
+	ASSERT_TRUE(pEvent->base.type == WTF_DE_RDM_MSG);
+	if (parameters.warmStandbyMode == RSSL_RWSB_MODE_LOGIN_BASED)
+	{
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_LOGIN);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_LG_MT_CONSUMER_CONNECTION_STATUS);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->loginMsg.consumerConnectionStatus.warmStandbyInfo.warmStandbyMode == RDM_LOGIN_SERVER_TYPE_ACTIVE);
+	}
+	else
+	{
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.domainType == RSSL_DMT_SOURCE);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->rdmMsgBase.rdmMsgType == RDM_DR_MT_CONSUMER_STATUS);
+		ASSERT_TRUE(pEvent->rdmMsg.pRdmMsg->directoryMsg.consumerStatus.consumerServiceStatusList[0].warmStandbyMode == RDM_DIRECTORY_SERVICE_TYPE_ACTIVE);
+	}
+	ASSERT_TRUE(pEvent->rdmMsg.serverIndex == 1);
+
+	wtfDispatch(WTF_TC_CONSUMER, 100);
+
+	/* No more event */
+	ASSERT_FALSE(pEvent = wtfGetEvent());
+
+	wtfFinishTest();
+}
+
+void warmStandbyTest_ProviderClosedRecoverItemStreamsActiveFirst(WatchlistWarmStandbyTestParameters parameters)
+{
+	warmStandbyTest_ProviderClosedRecoverItemStreams(parameters, WSB_CR_STATUS_ACTIVE_FIRST);
+}
+
+void warmStandbyTest_ProviderClosedRecoverItemStreamsStandbyFirst(WatchlistWarmStandbyTestParameters parameters)
+{
+	warmStandbyTest_ProviderClosedRecoverItemStreams(parameters, WSB_CR_STATUS_STANDBY_FIRST);
+}
+
+void warmStandbyTest_ProviderClosedRecoverItemStreamsInitialRefresh(WatchlistWarmStandbyTestParameters parameters)
+{
+	warmStandbyTest_ProviderClosedRecoverItemStreams(parameters, WSB_CR_INITIAL_REFRESH);
+}
+
+void warmStandbyTest_ProviderClosedItemStreamsInitialRefresh(WatchlistWarmStandbyTestParameters parameters)
+{
+	warmStandbyTest_ProviderClosedRecoverItemStreams(parameters, WSB_CR_INITIAL_REFRESH, RSSL_STREAM_CLOSED);
+}
+
 
 void warmStandbyTest_SubmitPrivateStream(WatchlistWarmStandbyTestParameters parameters)
 {

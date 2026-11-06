@@ -7900,6 +7900,71 @@ static RsslRet _reactorEncodeRDMAsRsslMsg(RsslReactorImpl *pReactorImpl, RsslRea
 	return RSSL_RET_SUCCESS;
 }
 
+/* Closes the item on every other warm standby channel that still has it open, or drops its cached recovery message if the watchlist already closed it. */
+static void _reactorWSCloseItemOnOtherChannels(RsslReactorChannelImpl *pReactorChannel, RsslInt32 streamId)
+{
+	RsslReactorWarmStandByHandlerImpl *pWarmStandByHandlerImpl = pReactorChannel->pWarmStandByHandlerImpl;
+	RsslQueueLink *pLink;
+	RsslQueueLink *pItemLink;
+	RsslReactorChannelImpl *pProcessReactorChannel;
+	RsslCloseMsg rsslCloseMsg;
+	RsslErrorInfo errorInfo;
+
+	rsslClearCloseMsg(&rsslCloseMsg);
+	rsslCloseMsg.msgBase.streamId = streamId;
+
+	RSSL_MUTEX_LOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
+
+	RSSL_QUEUE_FOR_EACH_LINK(&pWarmStandByHandlerImpl->rsslChannelQueue, pLink)
+	{
+		pProcessReactorChannel = RSSL_QUEUE_LINK_TO_OBJECT(RsslReactorChannelImpl, warmstandbyChannelLink, pLink);
+
+		if (pProcessReactorChannel != pReactorChannel)
+		{
+			RsslWatchlistImpl* pWatchlistImpl = (RsslWatchlistImpl*)pProcessReactorChannel->pWatchlist;
+
+			// This stream is currently active in the standby channel, so we need to close it.
+			if (rsslHashTableFind(&pWatchlistImpl->base.requestsByStreamId, &streamId, NULL) != NULL)
+			{
+				RsslWatchlistProcessMsgOptions processOpts;
+				rsslWatchlistClearProcessMsgOptions(&processOpts);
+				processOpts.pRsslMsg = (RsslMsg*)&rsslCloseMsg;
+				processOpts.majorVersion = pProcessReactorChannel->reactorChannel.majorVersion;
+				processOpts.minorVersion = pProcessReactorChannel->reactorChannel.minorVersion;
+
+				_reactorSubmitWatchlistMsg(pReactorChannel->pParentReactor, pProcessReactorChannel, &processOpts, &errorInfo);
+			}
+			else if (pProcessReactorChannel->pWSRecoveryMsgList != NULL)
+			{
+				// This stream is not currently in the active streams, but may have been already closed, so we need to go through the WSB handler to remove it from the standby channel's cache.
+				RSSL_QUEUE_FOR_EACH_LINK(pProcessReactorChannel->pWSRecoveryMsgList, pItemLink)
+				{
+					RsslReactorWSRecoveryMsgInfo* pStandbyMsgInfo = RSSL_QUEUE_LINK_TO_OBJECT(RsslReactorWSRecoveryMsgInfo, queueLink, pItemLink);
+
+					if (pStandbyMsgInfo->streamId == streamId)
+					{
+						rsslQueueRemoveLink(pProcessReactorChannel->pWSRecoveryMsgList, pItemLink);
+
+						if (pStandbyMsgInfo->msgKey.name.data)
+							free(pStandbyMsgInfo->msgKey.name.data);
+
+						if (pStandbyMsgInfo->serviceName.data)
+							free(pStandbyMsgInfo->serviceName.data);
+
+						if (pStandbyMsgInfo->rsslState.text.data)
+							free(pStandbyMsgInfo->rsslState.text.data);
+
+						free(pStandbyMsgInfo);
+						break;
+					}
+				}
+			}
+		}
+	}
+
+	RSSL_MUTEX_UNLOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
+}
+
 /* Calls the defaultMsgCallback. */
 static void _reactorCallDefaultCallback(RsslReactorImpl *pReactorImpl, RsslReactorChannelImpl *pReactorChannel, ReactorProcessMsgOptions *pOpts)
 {
@@ -7931,31 +7996,7 @@ static void _reactorCallDefaultCallback(RsslReactorImpl *pReactorImpl, RsslReact
 		{
 			if (_reactorHandlesWarmStandby(pReactorChannel))
 			{
-				RsslReactorWarmStandByHandlerImpl *pReactorWarmStandByHandlerImpl = pReactorChannel->pWarmStandByHandlerImpl;
-				RsslQueueLink *pLink;
-				RsslReactorChannelImpl *pProcessReactorChannel;
-
-				RSSL_MUTEX_LOCK(&pReactorWarmStandByHandlerImpl->warmStandByHandlerMutex);
-				RSSL_QUEUE_FOR_EACH_LINK(&pReactorWarmStandByHandlerImpl->rsslChannelQueue, pLink)
-				{
-					pProcessReactorChannel = RSSL_QUEUE_LINK_TO_OBJECT(RsslReactorChannelImpl, warmstandbyChannelLink, pLink);
-
-					if (pProcessReactorChannel != pReactorChannel && pOpts->pRsslMsg->msgBase.streamId != 0)
-					{
-						RsslWatchlistProcessMsgOptions processOpts;
-						RsslCloseMsg rsslCloseMsg;
-						RsslErrorInfo errorInfo;
-						rsslWatchlistClearProcessMsgOptions(&processOpts);
-						rsslClearCloseMsg(&rsslCloseMsg);
-						rsslCloseMsg.msgBase.streamId = pOpts->pRsslMsg->msgBase.streamId;
-						processOpts.pRsslMsg = (RsslMsg*)&rsslCloseMsg;
-						processOpts.majorVersion = pProcessReactorChannel->reactorChannel.majorVersion;
-						processOpts.minorVersion = pProcessReactorChannel->reactorChannel.minorVersion;
-
-						_reactorSubmitWatchlistMsg(pProcessReactorChannel->pParentReactor, pProcessReactorChannel, &processOpts, &errorInfo);
-					}
-				}
-				RSSL_MUTEX_UNLOCK(&pReactorWarmStandByHandlerImpl->warmStandByHandlerMutex);
+				_reactorWSCloseItemOnOtherChannels(pReactorChannel, pOpts->pRsslMsg->msgBase.streamId);
 			}
 		}
 	}
@@ -15245,9 +15286,7 @@ static RsslRet _reactorWSReadWatchlistMsg(RsslReactorImpl *pReactorImpl, RsslRea
 	RsslRet ret = RSSL_RET_SUCCESS;
 	RsslReactorWarmStandByHandlerImpl *pWarmStandByHandlerImpl = pReactorChannel->pWarmStandByHandlerImpl;
 	RsslReactorWarmStandbyGroupImpl *pWarmStandByGroupImpl = &pWarmStandByHandlerImpl->warmStandbyGroupList[pWarmStandByHandlerImpl->currentWSyGroupIndex];
-	RsslReactorChannelImpl *pProcessReactorChannel = NULL;
-	RsslQueueLink *pLink = NULL;
-	RsslStatusMsg *pStatusMsg = NULL;
+	RsslState *pState = NULL;
 	RsslBool closeOnStandby = RSSL_FALSE;
 	RsslBool isActiveServer = RSSL_FALSE;
 	ReactorWSProcessMsgOptions wsProcessMsgOptions;
@@ -15282,44 +15321,37 @@ static RsslRet _reactorWSReadWatchlistMsg(RsslReactorImpl *pReactorImpl, RsslRea
 	/* Fanout the close message to all standby servers */
 	if (isActiveServer)
 	{
-		if (pOptions->pRsslMsg && pOptions->pRsslMsg->msgBase.msgClass == RSSL_MC_STATUS && pOptions->pRsslMsg->msgBase.domainType != RSSL_DMT_SYMBOL_LIST)
+		if (pOptions->pRsslMsg && pOptions->pRsslMsg->msgBase.domainType != RSSL_DMT_SYMBOL_LIST)
 		{
-			pStatusMsg = (RsslStatusMsg*)pOptions->pRsslMsg;
-
-			if ( (pStatusMsg->flags & RSSL_STMF_HAS_STATE) != 0)
+			if (pOptions->pRsslMsg->msgBase.msgClass == RSSL_MC_STATUS)
 			{
-				RsslStreamStates streamState = pStatusMsg->state.streamState;
-				if (streamState == RSSL_STREAM_CLOSED)
-				{
+				if ((pOptions->pRsslMsg->statusMsg.flags & RSSL_STMF_HAS_STATE) != 0)
+					pState = &pOptions->pRsslMsg->statusMsg.state;
+			}
+			else if (pOptions->pRsslMsg->msgBase.msgClass == RSSL_MC_REFRESH)
+				pState = &pOptions->pRsslMsg->refreshMsg.state;
+		}
+
+		if (pState != NULL)
+		{
+			if (pState->streamState == RSSL_STREAM_CLOSED)
+			{
+				closeOnStandby = RSSL_TRUE;
+			}
+			else if (pState->streamState == RSSL_STREAM_CLOSED_RECOVER)
+			{
+				/* The watchlist retries the request when single-open is on. Only fan out if it closed the request. */
+				RsslWatchlistImpl *pActiveWatchlistImpl = (RsslWatchlistImpl*)pReactorChannel->pWatchlist;
+				RsslInt32 streamId = pOptions->pRsslMsg->msgBase.streamId;
+
+				if (rsslHashTableFind(&pActiveWatchlistImpl->base.requestsByStreamId, &streamId, NULL) == NULL)
 					closeOnStandby = RSSL_TRUE;
-				}
 			}
 		}
 
 		if (closeOnStandby)
 		{
-			RsslCloseMsg rsslCloseMsg;
-			rsslClearCloseMsg(&rsslCloseMsg);
-			rsslCloseMsg.msgBase.streamId = pOptions->pRsslMsg->msgBase.streamId;
-
-			RSSL_MUTEX_LOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
-			RSSL_QUEUE_FOR_EACH_LINK(&pWarmStandByHandlerImpl->rsslChannelQueue, pLink)
-			{
-				pProcessReactorChannel = RSSL_QUEUE_LINK_TO_OBJECT(RsslReactorChannelImpl, warmstandbyChannelLink, pLink);
-
-				if(pProcessReactorChannel != pReactorChannel)
-				{
-					RsslWatchlistProcessMsgOptions processOpts;
-					rsslWatchlistClearProcessMsgOptions(&processOpts);
-					processOpts.pRsslMsg = (RsslMsg*)&rsslCloseMsg;
-					processOpts.majorVersion = pProcessReactorChannel->reactorChannel.majorVersion;
-					processOpts.minorVersion = pProcessReactorChannel->reactorChannel.minorVersion;
-
-					_reactorSubmitWatchlistMsg(pReactorImpl, pProcessReactorChannel, &processOpts, pError);
-				}
-
-			}
-			RSSL_MUTEX_UNLOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
+			_reactorWSCloseItemOnOtherChannels(pReactorChannel, pOptions->pRsslMsg->msgBase.streamId);
 		}
 	}
 
@@ -15695,7 +15727,7 @@ static RsslRet _reactorWSNotifyStatusMsg(RsslReactorChannelImpl *pReactorChannel
 	RsslMsgEvent msgEvent;
 	RsslStatusMsg statusMsg;
 	RsslStreamInfo streamInfo;
-	RsslQueueLink *pLink;
+	RsslQueueLink *pLink = NULL;
 	RsslReactorWSRecoveryMsgInfo* pWSRecoveryMsgInfo = NULL;
 	RsslReactorWarmStandByHandlerImpl *pWarmStandByHandlerImpl = pReactorChannel->pWarmStandByHandlerImpl;
 	RsslReactorChannel* pCallbackChannel = &pWarmStandByHandlerImpl->mainReactorChannelImpl.reactorChannel;
@@ -15730,33 +15762,7 @@ static RsslRet _reactorWSNotifyStatusMsg(RsslReactorChannelImpl *pReactorChannel
 		_reactorSetInCallback(pReactorChannel->pParentReactor, RSSL_FALSE);
 
 		/* Send close status for all channels that still subscribes to this item. */
-		{
-			RsslCloseMsg rsslCloseMsg;
-			RsslReactorChannelImpl *pProcessReactorChannel;
-			RsslErrorInfo rsslErrorInfo;
-
-			rsslClearCloseMsg(&rsslCloseMsg);
-			rsslCloseMsg.msgBase.streamId = pWSRecoveryMsgInfo->streamId;
-
-			RSSL_MUTEX_LOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
-			RSSL_QUEUE_FOR_EACH_LINK(&pWarmStandByHandlerImpl->rsslChannelQueue, pLink)
-			{
-				pProcessReactorChannel = RSSL_QUEUE_LINK_TO_OBJECT(RsslReactorChannelImpl, warmstandbyChannelLink, pLink);
-
-				if (pProcessReactorChannel != pReactorChannel)
-				{
-					RsslWatchlistProcessMsgOptions processOpts;
-					rsslWatchlistClearProcessMsgOptions(&processOpts);
-					processOpts.pRsslMsg = (RsslMsg*)&rsslCloseMsg;
-					processOpts.majorVersion = pProcessReactorChannel->reactorChannel.majorVersion;
-					processOpts.minorVersion = pProcessReactorChannel->reactorChannel.minorVersion;
-
-					_reactorSubmitWatchlistMsg(pReactorChannel->pParentReactor, pProcessReactorChannel, &processOpts, &rsslErrorInfo);
-				}
-
-			}
-			RSSL_MUTEX_UNLOCK(&pWarmStandByHandlerImpl->warmStandByHandlerMutex);
-		}
+		_reactorWSCloseItemOnOtherChannels(pReactorChannel, pWSRecoveryMsgInfo->streamId);
 
 		if (pWSRecoveryMsgInfo->msgKey.name.data)
 			free(pWSRecoveryMsgInfo->msgKey.name.data);

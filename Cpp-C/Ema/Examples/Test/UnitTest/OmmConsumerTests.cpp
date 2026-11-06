@@ -14836,6 +14836,692 @@ TEST_F(OmmConsumerTest, ServiceBasedPreferredHostFallBackWithInCurrentWSBGroupAn
 	}
 }
 
+/*
+* WSB-Login scenario: Consumer connects to WSB group with 2 providers, requests an item, gets a response from both, then the active closes the stream.
+* Then, close the 1st provider(active), and make sure that the item does not get recovered.
+* The test checks that the consumer receives the appropriate status messages
+*/
+TEST_F(OmmConsumerTest, WSBLogin_BothProvidersCloseItemStreamsActiveFirst)
+{
+	Map serviceMap;
+	setupSingleServiceMap(serviceMap, "DIRECT_FEED", 1);
+	ProviderTestOptions provTestOptions;
+	OmmProvider* provider1 = NULL;
+
+	provTestOptions.directoryPayload = &serviceMap;
+
+	IProviderTestClientBase provClient1(provTestOptions);
+
+	OmmIProviderConfig provConfig1("EmaConfigTest.xml");
+	provConfig1.adminControlDirectory(OmmIProviderConfig::UserControlEnum).providerName("TestProvider_15000").port("15000");
+
+	IProviderTestClientBase provClient2(provTestOptions);
+
+	OmmIProviderConfig provConfig2("EmaConfigTest.xml");
+	provConfig2.adminControlDirectory(OmmIProviderConfig::UserControlEnum).providerName("TestProvider_15001").port("15001");
+
+
+	ConsumerTestOptions consTestOptions;
+	consTestOptions.getChannelInformation = true;
+	ConsumerTestClientBase consClient(consTestOptions);
+	OmmConsumerConfig consConfig("EmaConfigTest.xml");
+	consConfig.consumerName("WarmStandby_1WSBGroup_2Connection_Login");
+
+	try
+	{
+		ReqMsg consRequest;
+		StatusMsg provStatus;
+		Msg* msg;
+		RefreshMsg* refreshMsg;
+		StatusMsg* statusMsg;
+		ReqMsg* reqMsg;
+
+		/* WarmStandbyChannel_3 */
+		provider1 = new OmmProvider(provConfig1, provClient1);
+		OmmProvider provider2(provConfig2, provClient2);
+
+		OmmConsumer cons(consConfig, consClient); // Add a OmmConsumerClient to receive the preferred host channel events.
+
+		testSleep(1000);
+
+		ASSERT_EQ(provClient1.wsbActiveState, 0);
+		ASSERT_EQ(provClient2.wsbActiveState, 1);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+
+		msg = consClient.popMsg();
+
+		// Checks the login response message from the starting server of WarmStandbyChannel_4
+		ASSERT_EQ(msg->getDataType(), DataType::RefreshMsgEnum);
+		refreshMsg = static_cast<RefreshMsg*>(msg);
+		ASSERT_EQ(refreshMsg->getDomainType(), MMT_LOGIN);
+		ASSERT_TRUE(refreshMsg->getComplete());
+		ASSERT_STREQ(refreshMsg->getState().toString(), "Open / Ok / None / 'Login Accepted'");
+		ASSERT_EQ(refreshMsg->getAttrib().getDataType(), DataType::ElementListEnum);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		// Request an item
+		consRequest.clear().name("Item").domainType(MMT_MARKET_PRICE).serviceName("DIRECT_FEED");
+
+		UInt64 handle2 = cons.registerClient(consRequest, consClient);
+
+		testSleep(500);
+
+		// Check to see that the request has been made to both providers
+		ASSERT_EQ(provClient1.getMessageQueueSize(), 1);
+		msg = provClient1.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::ReqMsgEnum);
+		reqMsg = static_cast<ReqMsg*>(msg);
+		ASSERT_EQ(reqMsg->getName(), "Item");
+		ASSERT_EQ(reqMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(reqMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(reqMsg->getServiceId(), 1);
+
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 1);
+		msg = provClient2.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::ReqMsgEnum);
+		reqMsg = static_cast<ReqMsg*>(msg);
+		ASSERT_EQ(reqMsg->getName(), "Item");
+		ASSERT_EQ(reqMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(reqMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(reqMsg->getServiceId(), 1);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+
+		msg = consClient.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::RefreshMsgEnum);
+		refreshMsg = static_cast<RefreshMsg*>(msg);
+		ASSERT_EQ(refreshMsg->getName(), "Item");
+		ASSERT_EQ(refreshMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(refreshMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(refreshMsg->getServiceId(), (UInt32)1);
+		ASSERT_TRUE(refreshMsg->getComplete());
+
+		UInt64 itemHandle = provClient1.activeRequests[0].handle;
+
+		provClient1.activeRequests.removePosition(0);
+
+		// Close the item stream from the 1st active provider
+		provider1->submit(provStatus.clear().state(OmmState::ClosedEnum, OmmState::SuspectEnum).serviceName("DIRECT_FEED"), itemHandle);
+
+		testSleep(500);
+
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+		msg = consClient.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::StatusMsgEnum);
+		statusMsg = static_cast<StatusMsg*>(msg);
+		ASSERT_EQ(statusMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(statusMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(statusMsg->getServiceId(), 1);
+		ASSERT_EQ(statusMsg->getState().getStreamState(), OmmState::ClosedEnum);
+		ASSERT_EQ(statusMsg->getState().getDataState(), OmmState::SuspectEnum);
+
+		// Prov 1 gets nothing
+		ASSERT_EQ(provClient1.getMessageQueueSize(), 0);
+		// Prov 2 gets a req message for the item stream from the onClose callback
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 1);
+		msg = provClient2.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::ReqMsgEnum);
+		reqMsg = static_cast<ReqMsg*>(msg);
+		ASSERT_EQ(reqMsg->getName(), "Item");
+		ASSERT_EQ(reqMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(reqMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(reqMsg->getServiceId(), 1);
+		
+		// Close provider 1
+		delete provider1;
+		provider1 = NULL;
+
+		testSleep(500);
+		// Prov2 gets the wsb active generic msg
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 1);
+		ASSERT_EQ(provClient2.wsbActiveState, 0);
+		provClient2.clear();
+
+		// Prov2 does not send anything to the consumer
+		ASSERT_EQ(consClient.getMessageQueueSize(), 0);
+	}
+	catch (...)
+	{
+		if(provider1 != NULL)
+			delete provider1;
+
+		ASSERT_TRUE(false) << "uncaught exception in test";
+	}
+}
+
+/*
+* WSB-Login scenario: Consumer connects to WSB group with 2 providers, requests an item, gets a response from both, then the standby closes the stream followed by the active.
+* Then, close the 1st provider(active), and make sure that the item does not get recovered.
+* The test checks that the consumer receives the appropriate status messages
+*/
+TEST_F(OmmConsumerTest, WSBLogin_BothProvidersCloseItemStreamsStandbyFirst)
+{
+	Map serviceMap;
+	setupSingleServiceMap(serviceMap, "DIRECT_FEED", 1);
+	ProviderTestOptions provTestOptions;
+	OmmProvider* provider1 = NULL;
+
+	provTestOptions.directoryPayload = &serviceMap;
+
+	IProviderTestClientBase provClient1(provTestOptions);
+
+	OmmIProviderConfig provConfig1("EmaConfigTest.xml");
+	provConfig1.adminControlDirectory(OmmIProviderConfig::UserControlEnum).providerName("TestProvider_15000").port("15000");
+
+	IProviderTestClientBase provClient2(provTestOptions);
+
+	OmmIProviderConfig provConfig2("EmaConfigTest.xml");
+	provConfig2.adminControlDirectory(OmmIProviderConfig::UserControlEnum).providerName("TestProvider_15001").port("15001");
+
+
+	ConsumerTestOptions consTestOptions;
+	consTestOptions.getChannelInformation = true;
+	ConsumerTestClientBase consClient(consTestOptions);
+	OmmConsumerConfig consConfig("EmaConfigTest.xml");
+	consConfig.consumerName("WarmStandby_1WSBGroup_2Connection_Login");
+
+	try
+	{
+		ReqMsg consRequest;
+		StatusMsg provStatus;
+		Msg* msg;
+		RefreshMsg* refreshMsg;
+		StatusMsg* statusMsg;
+		ReqMsg* reqMsg;
+
+		/* WarmStandbyChannel_3 */
+		provider1 = new OmmProvider(provConfig1, provClient1);
+		OmmProvider provider2(provConfig2, provClient2);
+
+		OmmConsumer cons(consConfig, consClient); // Add a OmmConsumerClient to receive the preferred host channel events.
+
+		testSleep(1000);
+
+		ASSERT_EQ(provClient1.wsbActiveState, 0);
+		ASSERT_EQ(provClient2.wsbActiveState, 1);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+
+		msg = consClient.popMsg();
+
+		// Checks the login response message from the starting server of WarmStandbyChannel_4
+		ASSERT_EQ(msg->getDataType(), DataType::RefreshMsgEnum);
+		refreshMsg = static_cast<RefreshMsg*>(msg);
+		ASSERT_EQ(refreshMsg->getDomainType(), MMT_LOGIN);
+		ASSERT_TRUE(refreshMsg->getComplete());
+		ASSERT_STREQ(refreshMsg->getState().toString(), "Open / Ok / None / 'Login Accepted'");
+		ASSERT_EQ(refreshMsg->getAttrib().getDataType(), DataType::ElementListEnum);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		// Request an item
+		consRequest.clear().name("Item").domainType(MMT_MARKET_PRICE).serviceName("DIRECT_FEED");
+
+		UInt64 handle2 = cons.registerClient(consRequest, consClient);
+
+		testSleep(500);
+
+		// Check to see that the request has been made to both providers
+		ASSERT_EQ(provClient1.getMessageQueueSize(), 1);
+		msg = provClient1.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::ReqMsgEnum);
+		reqMsg = static_cast<ReqMsg*>(msg);
+		ASSERT_EQ(reqMsg->getName(), "Item");
+		ASSERT_EQ(reqMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(reqMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(reqMsg->getServiceId(), 1);
+
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 1);
+		msg = provClient2.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::ReqMsgEnum);
+		reqMsg = static_cast<ReqMsg*>(msg);
+		ASSERT_EQ(reqMsg->getName(), "Item");
+		ASSERT_EQ(reqMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(reqMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(reqMsg->getServiceId(), 1);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+
+		msg = consClient.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::RefreshMsgEnum);
+		refreshMsg = static_cast<RefreshMsg*>(msg);
+		ASSERT_EQ(refreshMsg->getName(), "Item");
+		ASSERT_EQ(refreshMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(refreshMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(refreshMsg->getServiceId(), (UInt32)1);
+		ASSERT_TRUE(refreshMsg->getComplete());
+
+		UInt64 itemHandle = provClient2.activeRequests[0].handle;
+
+		provClient2.activeRequests.removePosition(0);
+
+		// Close the item stream from the standby provider
+		provider2.submit(provStatus.clear().state(OmmState::ClosedEnum, OmmState::SuspectEnum).serviceName("DIRECT_FEED"), itemHandle);
+
+		testSleep(500);
+
+		// Consumer should get nothing
+		ASSERT_EQ(consClient.getMessageQueueSize(), 0);
+		// Prov 1 gets nothing
+		ASSERT_EQ(provClient1.getMessageQueueSize(), 0);
+		// Prov 2 gets nothing
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 0);
+
+		// Close the item stream from the active provider
+		itemHandle = provClient1.activeRequests[0].handle;
+
+		provClient1.activeRequests.removePosition(0);
+
+		provider1->submit(provStatus.clear().state(OmmState::ClosedEnum, OmmState::SuspectEnum).serviceName("DIRECT_FEED"), itemHandle);
+
+		testSleep(500);
+
+		// Consumer gets a status CLOSED/SUSPECT
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+		msg = consClient.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::StatusMsgEnum);
+		statusMsg = static_cast<StatusMsg*>(msg);
+		ASSERT_EQ(statusMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(statusMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(statusMsg->getServiceId(), 1);
+		ASSERT_EQ(statusMsg->getState().getStreamState(), OmmState::ClosedEnum);
+		ASSERT_EQ(statusMsg->getState().getDataState(), OmmState::SuspectEnum);
+
+		// Prov 1 gets nothing
+		ASSERT_EQ(provClient1.getMessageQueueSize(), 0);
+		// Prov 2 gets nothing
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 0);
+
+		// Close provider 1
+		delete provider1;
+		provider1 = NULL;
+
+		testSleep(500);
+		// Prov2 gets the wsb active generic msg
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 1);
+		ASSERT_EQ(provClient2.wsbActiveState, 0);
+		provClient2.clear();
+
+		// Prov2 does not send anything to the consumer
+		ASSERT_EQ(consClient.getMessageQueueSize(), 0);
+	}
+	catch (...)
+	{
+		if (provider1 != NULL)
+			delete provider1;
+
+		ASSERT_TRUE(false) << "uncaught exception in test";
+	}
+}
+
+/*
+* WSB-Service scenario: Consumer connects to WSB group with 2 providers, requests an item, gets a response from both, then the active closes the stream.
+* Then, close the 1st provider(active), and make sure that the item does not get recovered.
+* The test checks that the consumer receives the appropriate status messages
+*/
+TEST_F(OmmConsumerTest, WSBService_BothProvidersCloseItemStreamsActiveFirst)
+{
+	Map serviceMap;
+	setupSingleServiceMap(serviceMap, "DIRECT_FEED", 1);
+	ProviderTestOptions provTestOptions;
+	OmmProvider* provider1 = NULL;
+
+	provTestOptions.directoryPayload = &serviceMap;
+
+	IProviderTestClientBase provClient1(provTestOptions);
+
+	OmmIProviderConfig provConfig1("EmaConfigTest.xml");
+	provConfig1.adminControlDirectory(OmmIProviderConfig::UserControlEnum).providerName("TestProvider_15000").port("15000");
+
+	IProviderTestClientBase provClient2(provTestOptions);
+
+	OmmIProviderConfig provConfig2("EmaConfigTest.xml");
+	provConfig2.adminControlDirectory(OmmIProviderConfig::UserControlEnum).providerName("TestProvider_15001").port("15001");
+
+
+	ConsumerTestOptions consTestOptions;
+	consTestOptions.getChannelInformation = true;
+	ConsumerTestClientBase consClient(consTestOptions);
+	OmmConsumerConfig consConfig("EmaConfigTest.xml");
+	consConfig.consumerName("WarmStandby_1WSBGroup_2Connection_Service");
+
+	try
+	{
+		ReqMsg consRequest;
+		StatusMsg provStatus;
+		Msg* msg;
+		RefreshMsg* refreshMsg;
+		StatusMsg* statusMsg;
+		ReqMsg* reqMsg;
+
+		/* WarmStandbyChannel_3 */
+		provider1 = new OmmProvider(provConfig1, provClient1);
+		OmmProvider provider2(provConfig2, provClient2);
+
+		OmmConsumer cons(consConfig, consClient); // Add a OmmConsumerClient to receive the preferred host channel events.
+
+		testSleep(1000);
+
+		ASSERT_EQ(provClient1.wsbActiveState, 0);
+		ASSERT_EQ(provClient2.wsbActiveState, 1);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+
+		msg = consClient.popMsg();
+
+		// Checks the login response message from the starting server of WarmStandbyChannel_4
+		ASSERT_EQ(msg->getDataType(), DataType::RefreshMsgEnum);
+		refreshMsg = static_cast<RefreshMsg*>(msg);
+		ASSERT_EQ(refreshMsg->getDomainType(), MMT_LOGIN);
+		ASSERT_TRUE(refreshMsg->getComplete());
+		ASSERT_STREQ(refreshMsg->getState().toString(), "Open / Ok / None / 'Login Accepted'");
+		ASSERT_EQ(refreshMsg->getAttrib().getDataType(), DataType::ElementListEnum);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		// Request an item
+		consRequest.clear().name("Item").domainType(MMT_MARKET_PRICE).serviceName("DIRECT_FEED");
+
+		UInt64 handle2 = cons.registerClient(consRequest, consClient);
+
+		testSleep(500);
+
+		// Check to see that the request has been made to both providers
+		ASSERT_EQ(provClient1.getMessageQueueSize(), 1);
+		msg = provClient1.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::ReqMsgEnum);
+		reqMsg = static_cast<ReqMsg*>(msg);
+		ASSERT_EQ(reqMsg->getName(), "Item");
+		ASSERT_EQ(reqMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(reqMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(reqMsg->getServiceId(), 1);
+
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 1);
+		msg = provClient2.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::ReqMsgEnum);
+		reqMsg = static_cast<ReqMsg*>(msg);
+		ASSERT_EQ(reqMsg->getName(), "Item");
+		ASSERT_EQ(reqMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(reqMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(reqMsg->getServiceId(), 1);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+
+		msg = consClient.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::RefreshMsgEnum);
+		refreshMsg = static_cast<RefreshMsg*>(msg);
+		ASSERT_EQ(refreshMsg->getName(), "Item");
+		ASSERT_EQ(refreshMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(refreshMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(refreshMsg->getServiceId(), (UInt32)1);
+		ASSERT_TRUE(refreshMsg->getComplete());
+
+		UInt64 itemHandle = provClient1.activeRequests[0].handle;
+
+		provClient1.activeRequests.removePosition(0);
+
+		// Close the item stream from the 1st active provider
+		provider1->submit(provStatus.clear().state(OmmState::ClosedEnum, OmmState::SuspectEnum).serviceName("DIRECT_FEED"), itemHandle);
+
+		testSleep(500);
+
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+		msg = consClient.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::StatusMsgEnum);
+		statusMsg = static_cast<StatusMsg*>(msg);
+		ASSERT_EQ(statusMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(statusMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(statusMsg->getServiceId(), 1);
+		ASSERT_EQ(statusMsg->getState().getStreamState(), OmmState::ClosedEnum);
+		ASSERT_EQ(statusMsg->getState().getDataState(), OmmState::SuspectEnum);
+
+		// Prov 1 gets nothing
+		ASSERT_EQ(provClient1.getMessageQueueSize(), 0);
+		// Prov 2 gets a req message for the item stream from the onClose callback
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 1);
+		msg = provClient2.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::ReqMsgEnum);
+		reqMsg = static_cast<ReqMsg*>(msg);
+		ASSERT_EQ(reqMsg->getName(), "Item");
+		ASSERT_EQ(reqMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(reqMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(reqMsg->getServiceId(), 1);
+
+		// Close provider 1
+		delete provider1;
+		provider1 = NULL;
+
+		testSleep(500);
+		// Prov2 gets the wsb active generic msg
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 1);
+		ASSERT_EQ(provClient2.wsbActiveState, 0);
+		provClient2.clear();
+
+		// Prov2 does not send anything to the consumer
+		ASSERT_EQ(consClient.getMessageQueueSize(), 0);
+	}
+	catch (...)
+	{
+		if (provider1 != NULL)
+			delete provider1;
+
+		ASSERT_TRUE(false) << "uncaught exception in test";
+	}
+}
+
+/*
+* WSB-Service scenario: Consumer connects to WSB group with 2 providers, requests an item, gets a response from both, then the standby closes the stream followed by the active.
+* Then, close the 1st provider(active), and make sure that the item does not get recovered.
+* The test checks that the consumer receives the appropriate status messages
+*/
+TEST_F(OmmConsumerTest, WSBService_BothProvidersCloseItemStreamsStandbyFirst)
+{
+	Map serviceMap;
+	setupSingleServiceMap(serviceMap, "DIRECT_FEED", 1);
+	ProviderTestOptions provTestOptions;
+	OmmProvider* provider1 = NULL;
+
+	provTestOptions.directoryPayload = &serviceMap;
+
+	IProviderTestClientBase provClient1(provTestOptions);
+
+	OmmIProviderConfig provConfig1("EmaConfigTest.xml");
+	provConfig1.adminControlDirectory(OmmIProviderConfig::UserControlEnum).providerName("TestProvider_15000").port("15000");
+
+	IProviderTestClientBase provClient2(provTestOptions);
+
+	OmmIProviderConfig provConfig2("EmaConfigTest.xml");
+	provConfig2.adminControlDirectory(OmmIProviderConfig::UserControlEnum).providerName("TestProvider_15001").port("15001");
+
+
+	ConsumerTestOptions consTestOptions;
+	consTestOptions.getChannelInformation = true;
+	ConsumerTestClientBase consClient(consTestOptions);
+	OmmConsumerConfig consConfig("EmaConfigTest.xml");
+	consConfig.consumerName("WarmStandby_1WSBGroup_2Connection_Login");
+
+	try
+	{
+		ReqMsg consRequest;
+		StatusMsg provStatus;
+		Msg* msg;
+		RefreshMsg* refreshMsg;
+		StatusMsg* statusMsg;
+		ReqMsg* reqMsg;
+
+		/* WarmStandbyChannel_3 */
+		provider1 = new OmmProvider(provConfig1, provClient1);
+		OmmProvider provider2(provConfig2, provClient2);
+
+		OmmConsumer cons(consConfig, consClient); // Add a OmmConsumerClient to receive the preferred host channel events.
+
+		testSleep(1000);
+
+		ASSERT_EQ(provClient1.wsbActiveState, 0);
+		ASSERT_EQ(provClient2.wsbActiveState, 1);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+
+		msg = consClient.popMsg();
+
+		// Checks the login response message from the starting server of WarmStandbyChannel_4
+		ASSERT_EQ(msg->getDataType(), DataType::RefreshMsgEnum);
+		refreshMsg = static_cast<RefreshMsg*>(msg);
+		ASSERT_EQ(refreshMsg->getDomainType(), MMT_LOGIN);
+		ASSERT_TRUE(refreshMsg->getComplete());
+		ASSERT_STREQ(refreshMsg->getState().toString(), "Open / Ok / None / 'Login Accepted'");
+		ASSERT_EQ(refreshMsg->getAttrib().getDataType(), DataType::ElementListEnum);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		// Request an item
+		consRequest.clear().name("Item").domainType(MMT_MARKET_PRICE).serviceName("DIRECT_FEED");
+
+		UInt64 handle2 = cons.registerClient(consRequest, consClient);
+
+		testSleep(500);
+
+		// Check to see that the request has been made to both providers
+		ASSERT_EQ(provClient1.getMessageQueueSize(), 1);
+		msg = provClient1.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::ReqMsgEnum);
+		reqMsg = static_cast<ReqMsg*>(msg);
+		ASSERT_EQ(reqMsg->getName(), "Item");
+		ASSERT_EQ(reqMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(reqMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(reqMsg->getServiceId(), 1);
+
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 1);
+		msg = provClient2.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::ReqMsgEnum);
+		reqMsg = static_cast<ReqMsg*>(msg);
+		ASSERT_EQ(reqMsg->getName(), "Item");
+		ASSERT_EQ(reqMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(reqMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(reqMsg->getServiceId(), 1);
+
+		provClient1.clear();
+		provClient2.clear();
+
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+
+		msg = consClient.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::RefreshMsgEnum);
+		refreshMsg = static_cast<RefreshMsg*>(msg);
+		ASSERT_EQ(refreshMsg->getName(), "Item");
+		ASSERT_EQ(refreshMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(refreshMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(refreshMsg->getServiceId(), (UInt32)1);
+		ASSERT_TRUE(refreshMsg->getComplete());
+
+		UInt64 itemHandle = provClient2.activeRequests[0].handle;
+
+		provClient2.activeRequests.removePosition(0);
+
+		// Close the item stream from the standby provider
+		provider2.submit(provStatus.clear().state(OmmState::ClosedEnum, OmmState::SuspectEnum).serviceName("DIRECT_FEED"), itemHandle);
+
+		testSleep(500);
+
+		// Consumer should get nothing
+		ASSERT_EQ(consClient.getMessageQueueSize(), 0);
+		// Prov 1 gets nothing
+		ASSERT_EQ(provClient1.getMessageQueueSize(), 0);
+		// Prov 2 gets nothing
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 0);
+
+		// Close the item stream from the active provider
+		itemHandle = provClient1.activeRequests[0].handle;
+
+		provClient1.activeRequests.removePosition(0);
+
+		provider1->submit(provStatus.clear().state(OmmState::ClosedEnum, OmmState::SuspectEnum).serviceName("DIRECT_FEED"), itemHandle);
+
+		testSleep(500);
+
+		// Consumer gets a status CLOSED/SUSPECT
+		ASSERT_EQ(consClient.getMessageQueueSize(), 1);
+		msg = consClient.popMsg();
+
+		ASSERT_EQ(msg->getDataType(), DataType::StatusMsgEnum);
+		statusMsg = static_cast<StatusMsg*>(msg);
+		ASSERT_EQ(statusMsg->getDomainType(), MMT_MARKET_PRICE);
+		ASSERT_EQ(statusMsg->getServiceName(), "DIRECT_FEED");
+		ASSERT_EQ(statusMsg->getServiceId(), 1);
+		ASSERT_EQ(statusMsg->getState().getStreamState(), OmmState::ClosedEnum);
+		ASSERT_EQ(statusMsg->getState().getDataState(), OmmState::SuspectEnum);
+
+		// Prov 1 gets nothing
+		ASSERT_EQ(provClient1.getMessageQueueSize(), 0);
+		// Prov 2 gets nothing
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 0);
+
+		// Close provider 1
+		delete provider1;
+		provider1 = NULL;
+
+		testSleep(500);
+		// Prov2 gets the wsb active generic msg
+		ASSERT_EQ(provClient2.getMessageQueueSize(), 1);
+		ASSERT_EQ(provClient2.wsbActiveState, 0);
+		provClient2.clear();
+
+		// Prov2 does not send anything to the consumer
+		ASSERT_EQ(consClient.getMessageQueueSize(), 0);
+	}
+	catch (...)
+	{
+		if (provider1 != NULL)
+			delete provider1;
+
+		ASSERT_TRUE(false) << "uncaught exception in test";
+	}
+}
+
 //////
 
 /* OmmConsumer constructors overloading variant */

@@ -811,6 +811,15 @@ void IProviderTestClientBase::onClose(const ReqMsg& reqMsg, const OmmProviderEve
 {
 	RSSL_MUTEX_LOCK(&_poolLock);
 
+	for (int i = 0; i < activeRequests.size(); ++i)
+	{
+		if (activeRequests[i].handle == event.getHandle())
+		{
+			activeRequests.removePosition(i);
+			break;
+		}
+	}
+
 	ReqMsg* newReqMsg = new ReqMsg(reqMsg);
 	_messageQueue.push_back(newReqMsg);
 	_messageList.push_back(newReqMsg);
