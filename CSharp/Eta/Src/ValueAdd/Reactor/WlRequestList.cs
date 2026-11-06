@@ -171,5 +171,15 @@ namespace LSEG.Eta.ValueAdd.Reactor
             elem.m_next = null;
             --_count;
         }
+
+        public WlRequest? GetCurrentPosition()
+        {
+            return _iter;
+        }
+
+        public void ResetPosition(WlRequest? pos)
+        {
+            _iter = pos;
+        }
     }
 }

@@ -162,6 +162,28 @@ public class TestReactor : IDisposable
         return Dispatch(expectedEventCount, timeout, channelWasClosed);
     }
 
+    public TestReactor Dispatch(int expectedEventCount, long timeoutMillis) =>
+        Dispatch(expectedEventCount, false, timeoutMillis);
+
+    /// <summary>
+    /// Calls dispatch on the component's Reactor, and will store received events for
+    /// later review.
+    /// </summary>
+    /// <remarks>
+    /// The test will verify that the exact number of events is received, and will fail if
+    /// fewer or more are received.
+    ///
+    /// Used for forced close connection from client, use <see cref="Dispatch(int)"/> for ordinary scenarios
+    /// </remarks>
+    /// <param name="expectedEventCount">The exact number of events that should be received.</param>
+    /// <param name="channelWasClosed">true if client forcible have closed channel</param>
+    public TestReactor Dispatch(int expectedEventCount, bool channelWasClosed, long timeoutMillis)
+    {
+        TimeSpan timeout = TimeSpan.FromMilliseconds(timeoutMillis);
+
+        return Dispatch(expectedEventCount, timeout, channelWasClosed);
+    }
+
 
     /// <summary>
     /// Waits for notification on the component's Reactor, and calls dispatch when

@@ -6,13 +6,10 @@
  *|-----------------------------------------------------------------------------
  */
 
-using LSEG.Eta.Common;
-using LSEG.Eta.ValueAdd.Common;
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+
+using LSEG.Eta.Common;
+using LSEG.Eta.ValueAdd.Common;         
 using Buffer = LSEG.Eta.Codec.Buffer;
 
 namespace LSEG.Eta.ValueAdd.Reactor
@@ -25,6 +22,11 @@ namespace LSEG.Eta.ValueAdd.Reactor
             public void SetPrev(WlItemGroupNode? thisPrev, WlItemGroupNode? thatPrev) { thisPrev!._prev = thatPrev; }
             public WlItemGroupNode? GetNext(WlItemGroupNode thisNext) { return thisNext._next; }
             public void SetNext(WlItemGroupNode? thisNext, WlItemGroupNode? thatNext) { thisNext!._next = thatNext; }
+           
+            public bool IsInList(WlItemGroupNode elem, WlItemGroupNode? head)
+            {
+                return elem._prev != null || elem._next != null || elem == head; ;
+            }
         }
 
         internal static readonly WlItemGroupNodeLink ITEM_GROUP_NODE_LINK = new();

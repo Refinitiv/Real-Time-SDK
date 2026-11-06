@@ -1054,12 +1054,18 @@ namespace LSEG.Ema.Access
                 requestMsg.MsgKey.Flags |= MsgKeyFlags.HAS_SERVICE_ID;
             }
 
-            /* There is no need to clone batch request as it is not used for recovering */
-            if (Session() != null && RequestMsg == null && !requestMsg.CheckHasBatch())
+            /* Store the request message for recovery and view tracking.
+                * reportError is used to determine whether this is an application submit or Watchlist submit.
+                * Watchlist Submits do not require copying. */
+            if (Session() != null && reportError && !requestMsg.CheckHasBatch())
             {
-                RequestMsg = new Eta.Codec.Msg();
+                if (RequestMsg == null)
+                {
+                    RequestMsg = new Eta.Codec.Msg();
+                    RequestMsg.MsgClass = MsgClasses.REQUEST;
+                }
 
-                RequestMsg.MsgClass = MsgClasses.REQUEST;
+                /* Always update the stored request message with the latest view information */
                 requestMsg.Copy(RequestMsg, CopyMsgFlags.ALL_FLAGS);
             }
 

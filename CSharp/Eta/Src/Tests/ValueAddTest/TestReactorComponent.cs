@@ -247,6 +247,16 @@ public abstract class TestReactorComponent : IDisposable
         return SubmitAndDispatch(msg, submitOptions, false);
     }
 
+    /// <summary>
+    /// Sends a Msg to the component's channel, and dispatches to ensure no events are
+    /// received and any internal flush events are processed.
+    /// </summary>
+    ///
+    public ReactorReturnCode SubmitAndDispatch(Msg msg, ReactorSubmitOptions submitOptions, long timeoutMillis)
+    {
+        return SubmitAndDispatch(msg, submitOptions, false, timeoutMillis);
+    }
+
 
     /// <summary>
     /// Sends a Msg to the component's channel, and dispatches. Allowing any unprocessed messages left
@@ -258,6 +268,16 @@ public abstract class TestReactorComponent : IDisposable
         return ret;
     }
 
+    /// <summary>
+    /// Sends a Msg to the component's channel, and dispatches. Allowing any unprocessed messages left
+    /// </summary>
+    public ReactorReturnCode SubmitAndDispatch(Msg msg, ReactorSubmitOptions submitOptions, bool expectFailures, long timeoutMillis)
+    {
+        ReactorReturnCode ret = Submit(msg, submitOptions, expectFailures);
+        TestReactor.Dispatch(expectFailures ? -1 : 0, timeoutMillis);
+        return ret;
+    }
+
 
     /** Sends an RDM message to the component's channel, and dispatches to ensure no
      * events are received and any internal flush events are processed. */
@@ -265,6 +285,15 @@ public abstract class TestReactorComponent : IDisposable
     {
         ReactorReturnCode ret = Submit(msg, submitOptions);
         TestReactor.Dispatch(0);
+        return ret;
+    }
+
+    /** Sends an RDM message to the component's channel, and dispatches to ensure no
+     * events are received and any internal flush events are processed. */
+    public ReactorReturnCode SubmitAndDispatch(MsgBase msg, ReactorSubmitOptions submitOptions, long timeoutMillis)
+    {
+        ReactorReturnCode ret = Submit(msg, submitOptions);
+        TestReactor.Dispatch(0, timeoutMillis);
         return ret;
     }
 

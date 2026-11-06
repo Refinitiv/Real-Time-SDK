@@ -236,6 +236,11 @@ namespace LSEG.Ema.Access.Tests.RequestRouting
 
                 RefreshMsg cloneMsg = new(refreshMsg);
 
+                if (!EmaCallbackMsgSet.Contains(cloneMsg))
+                {
+                    EmaCallbackMsgSet.Add(cloneMsg);
+                }
+
                 m_Output.WriteLine($"\n>>>>>>>>>>>>>> Consumer received refresh message in domain {cloneMsg.DomainType()}");
                 if (cloneMsg.HasServiceName)
                     m_Output.WriteLine($", serviceName: {cloneMsg.ServiceName()}");
@@ -298,6 +303,11 @@ namespace LSEG.Ema.Access.Tests.RequestRouting
             {
                 UpdateMsg cloneMsg = new(updateMsg);
 
+                if (!EmaCallbackMsgSet.Contains(cloneMsg))
+                {
+                    EmaCallbackMsgSet.Add(cloneMsg);
+                }
+
                 m_Output.WriteLine(cloneMsg.ToString());
 
                 m_MessageQueue.Enqueue(cloneMsg);
@@ -322,6 +332,11 @@ namespace LSEG.Ema.Access.Tests.RequestRouting
             try
             {
                 StatusMsg cloneMsg = new(statusMsg);
+
+                if (!EmaCallbackMsgSet.Contains(cloneMsg))
+                {
+                    EmaCallbackMsgSet.Add(cloneMsg);
+                }
 
                 m_Output.WriteLine(cloneMsg.ToString());
 
@@ -348,6 +363,11 @@ namespace LSEG.Ema.Access.Tests.RequestRouting
             {
                 AckMsg cloneMsg = new(ackMsg);
 
+                if (!EmaCallbackMsgSet.Contains(cloneMsg))
+                {
+                    EmaCallbackMsgSet.Add(cloneMsg);
+                }
+
                 m_Output.WriteLine(cloneMsg.ToString());
 
                 m_MessageQueue.Enqueue(cloneMsg);
@@ -372,6 +392,11 @@ namespace LSEG.Ema.Access.Tests.RequestRouting
             try
             {
                 GenericMsg cloneMsg = new(genericMsg);
+
+                if (!EmaCallbackMsgSet.Contains(cloneMsg))
+                {
+                    EmaCallbackMsgSet.Add(cloneMsg);
+                }
 
                 m_Output.WriteLine(cloneMsg.ToString());
 

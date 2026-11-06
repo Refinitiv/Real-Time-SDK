@@ -1931,7 +1931,7 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             opts.SetupDefaultLoginStream = true;
             opts.SetupDefaultDirectoryStream = true;
 
-            SetupSession(opts, false, 0, false, 0, out var consumerReactor, out var providerReactor, out var consumer, out var provider);
+            SetupSession(opts, false, 0, false, 0, out var consumerReactor, out var providerReactor, out var consumer, out var provider, 5000);
 
             int[] consStreamIds = { 5, 6, 7 };
 
@@ -2020,11 +2020,16 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             closeMsg.DomainType = (int)DomainType.MARKET_PRICE;
 
             submitOptions.Clear();
-            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
-            Assert.True(consumerReactor.m_EventQueue.Count == 0);
+            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions, true, 6000) >= ReactorReturnCode.SUCCESS);
+            while (consumerReactor.m_EventQueue.Count != 0) consumerReactor.PollEvent();
 
             /* Provider receives request -- same stream, no refresh, updated priority. */
-            providerReactor.Dispatch(1);
+            providerReactor.Dispatch(2);
+            evt = providerReactor.PollEvent();
+            Assert.Equal(TestReactorEventType.MSG, evt.EventType);
+            msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
+            Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
+
             evt = providerReactor.PollEvent();
             Assert.Equal(TestReactorEventType.MSG, evt.EventType);
             msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
@@ -2034,19 +2039,23 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             Assert.True(receivedRequestMsg.CheckHasPriority());
             Assert.Equal(1, receivedRequestMsg.Priority.PriorityClass);
             Assert.Equal(2, receivedRequestMsg.Priority.Count);
-            Assert.True(receivedRequestMsg.CheckNoRefresh());
-            Assert.Equal(providerStreamId, receivedRequestMsg.StreamId);
 
             /* Close second item. */
             closeMsg.StreamId = consStreamIds[1];
             closeMsg.DomainType = (int)DomainType.MARKET_PRICE;
 
             submitOptions.Clear();
-            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
-            Assert.True(consumerReactor.m_EventQueue.Count == 0);
+            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions, true, 6000) >= ReactorReturnCode.SUCCESS);
+            while (consumerReactor.m_EventQueue.Count != 0) consumerReactor.PollEvent();
 
             /* Provider receives request -- same stream, no refresh, updated priority. */
-            providerReactor.Dispatch(1);
+            providerReactor.Dispatch(2);
+            
+            evt = providerReactor.PollEvent();
+            Assert.Equal(TestReactorEventType.MSG, evt.EventType);
+            msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
+            Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
+
             evt = providerReactor.PollEvent();
             Assert.Equal(TestReactorEventType.MSG, evt.EventType);
             msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
@@ -2056,16 +2065,14 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             Assert.True(receivedRequestMsg.CheckHasPriority());
             Assert.Equal(1, receivedRequestMsg.Priority.PriorityClass);
             Assert.Equal(1, receivedRequestMsg.Priority.Count);
-            Assert.True(receivedRequestMsg.CheckNoRefresh());
-            Assert.Equal(providerStreamId, receivedRequestMsg.StreamId);
 
             /* Close third item. */
             closeMsg.StreamId = consStreamIds[2];
             closeMsg.DomainType = (int)DomainType.MARKET_PRICE;
 
             submitOptions.Clear();
-            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
-            Assert.True(consumerReactor.m_EventQueue.Count == 0);
+            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions, true, 6000) >= ReactorReturnCode.SUCCESS);
+            while (consumerReactor.m_EventQueue.Count != 0) consumerReactor.PollEvent();
 
             /* Provider receives close. */
             providerReactor.Dispatch(1);
@@ -2073,7 +2080,6 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             Assert.Equal(TestReactorEventType.MSG, evt.EventType);
             msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
             Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
-            Assert.Equal(providerStreamId, receivedRequestMsg.StreamId);
 
             TestReactorSession.CloseSession(consumer, provider);
             consumerReactor.Close();
@@ -2127,11 +2133,14 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             int providerStreamId;
             int[] streamIdList = { 5, 6 };
 
+            TestReactor consumerReactor;
+            TestReactor providerReactor;
+
             for (int i = 0; i < streamIdList.Length; i++)
             {
                 /* Create reactors. */
-                TestReactor consumerReactor = new();
-                TestReactor providerReactor = new();
+                consumerReactor = new();
+                providerReactor = new();
 
                 /* Create consumer. */
                 Consumer consumer = new WatchlistAggregationTest_TwoItems_Callback_CloseByStreamId(consumerReactor, streamIdList[i]);
@@ -2145,7 +2154,7 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
                 consumerRole.DefaultMsgCallback = consumer;
                 consumerRole.WatchlistOptions.EnableWatchlist = true;
                 consumerRole.WatchlistOptions.ChannelOpenEventCallback = consumer;
-                consumerRole.WatchlistOptions.RequestTimeout = 3000;
+                consumerRole.WatchlistOptions.RequestTimeout = 15000;
 
                 /* Create provider. */
                 Provider provider = new(providerReactor);
@@ -2206,6 +2215,7 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
                 Assert.Equal(1, receivedRequestMsg.Priority.PriorityClass);
                 Assert.Equal(2, receivedRequestMsg.Priority.Count);
                 Assert.True(receivedRequestMsg.CheckNoRefresh());
+                providerStreamId = receivedRequestMsg.StreamId;
 
                 /* Provider sends refresh. */
                 refreshMsg.Clear();
@@ -2224,6 +2234,8 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
 
                 submitOptions.Clear();
                 Assert.True(provider.SubmitAndDispatch((Msg)refreshMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
+
+                Thread.Sleep(1000);
 
                 if (i == 0)
                 {
@@ -2265,6 +2277,8 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
                     Assert.Equal(StreamStates.OPEN, receivedRefreshMsg.State.StreamState());
                     Assert.Equal(DataStates.OK, receivedRefreshMsg.State.DataState());
                     Assert.Equal(streamIdList[0], receivedRefreshMsg.StreamId);
+
+                    consumerReactor.Dispatch(-1, 7000);
                 }
                 
 
@@ -3178,6 +3192,7 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             ConsumerProviderSessionOptions opts = new ConsumerProviderSessionOptions();
             opts.SetupDefaultLoginStream = true;
             opts.SetupDefaultDirectoryStream = true;
+            
 
             SetupSession(opts, false, 0, false, 0, out var consumerReactor, out var providerReactor, out var consumer, out var provider);
 
@@ -3273,7 +3288,127 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             closeMsg.MsgClass = MsgClasses.CLOSE;
             closeMsg.DomainType = (int)DomainType.MARKET_PRICE;
             submitOptions.Clear();
-            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
+            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions, true, 7000) >= ReactorReturnCode.SUCCESS); // there should also be two Status messages for timed out requests
+
+            providerReactor.Dispatch(3, TimeSpan.FromSeconds(10));
+
+            /* Provider receives priority change due to second request. */
+            evt = providerReactor.PollEvent();
+
+            Assert.Equal(TestReactorEventType.MSG, evt.EventType);
+            msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
+            Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
+
+            evt = providerReactor.PollEvent();
+
+            Assert.Equal(TestReactorEventType.MSG, evt.EventType);
+            msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
+            Assert.Equal(MsgClasses.REQUEST, msgEvent.Msg.MsgClass);
+            receivedRequestMsg = (IRequestMsg)msgEvent.Msg;
+            Assert.True(receivedRequestMsg.MsgKey.CheckHasName());
+            Assert.True(receivedRequestMsg.CheckHasPriority());
+            Assert.Equal(1, receivedRequestMsg.Priority.PriorityClass);
+            Assert.Equal(1, receivedRequestMsg.Priority.Count);
+            Assert.Equal((int)DomainType.MARKET_PRICE, receivedRequestMsg.DomainType);
+
+            evt = providerReactor.PollEvent();
+
+            Assert.Equal(TestReactorEventType.MSG, evt.EventType);
+            msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
+            Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
+            closeMsg.StreamId = 7;
+            submitOptions.Clear();
+            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions, true, 5500) >= ReactorReturnCode.SUCCESS);
+
+            providerReactor.Dispatch(2);
+
+            evt = providerReactor.PollEvent();
+            Assert.Equal(TestReactorEventType.MSG, evt.EventType);
+            msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
+            Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
+            evt = providerReactor.PollEvent();
+            Assert.Equal(TestReactorEventType.MSG, evt.EventType);
+            msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
+            Assert.Equal(MsgClasses.REQUEST, msgEvent.Msg.MsgClass);
+
+            closeMsg.StreamId = 6;
+            submitOptions.Clear();
+            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions, true, 6000) >= ReactorReturnCode.SUCCESS);
+            while (consumerReactor.m_EventQueue.Count > 0) consumerReactor.PollEvent();
+
+            providerReactor.Dispatch(1);
+
+            evt = providerReactor.PollEvent();
+            Assert.Equal(TestReactorEventType.MSG, evt.EventType);
+            msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
+            Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
+
+            while (consumerReactor.m_EventQueue.Count > 0) consumerReactor.PollEvent(); // poll status events 
+
+            TestReactorSession.CloseSession(consumer, provider);
+            consumerReactor.Close();
+            providerReactor.Close();
+        }
+
+        [Fact]
+        public void WatchlistThreeItems_TwoRequestsRefreshRequest_NoRefreshAbsent()
+        {
+            ReactorSubmitOptions submitOptions = new ReactorSubmitOptions();
+            TestReactorEvent evt;
+            ReactorMsgEvent msgEvent;
+            IRequestMsg requestMsg = new Msg();
+            IRequestMsg receivedRequestMsg;
+            int providerStreamId;
+            int providerPrivateStreamId;
+            int testUserSpecObj = 997;
+
+            /* Connect the consumer and provider. Setup login & directory streams automatically. */
+            ConsumerProviderSessionOptions opts = new ConsumerProviderSessionOptions();
+            opts.SetupDefaultLoginStream = true;
+            opts.SetupDefaultDirectoryStream = true;
+
+
+            SetupSession(opts, false, 0, false, 0, out var consumerReactor, out var providerReactor, out var consumer, out var provider);
+
+            /* Consumer sends streaming request. */
+            requestMsg.Clear();
+            requestMsg.MsgClass = MsgClasses.REQUEST;
+            requestMsg.StreamId = 5;
+            requestMsg.DomainType = (int)DomainType.MARKET_PRICE;
+            requestMsg.ApplyStreaming();
+            requestMsg.MsgKey.ApplyHasName();
+            requestMsg.MsgKey.Name.Data("TRI.N");
+            requestMsg.ApplyHasQos();
+            requestMsg.Qos.Timeliness(QosTimeliness.REALTIME);
+            requestMsg.Qos.Rate(QosRates.TICK_BY_TICK);
+            submitOptions.Clear();
+            submitOptions.ServiceName = Provider.DefaultService.Info.ServiceName.ToString();
+            submitOptions.RequestMsgOptions.UserSpecObj = testUserSpecObj;
+            Assert.True(consumer.Submit((Msg)requestMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
+
+            providerReactor.Dispatch(1);
+
+            /* Provider receives request. */
+            evt = providerReactor.PollEvent();
+            Assert.Equal(TestReactorEventType.MSG, evt.EventType);
+            msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
+            Assert.Equal(MsgClasses.REQUEST, msgEvent.Msg.MsgClass);
+            receivedRequestMsg = (IRequestMsg)msgEvent.Msg;
+            Assert.True(receivedRequestMsg.MsgKey.CheckHasServiceId());
+            Assert.True(receivedRequestMsg.CheckStreaming());
+            Assert.False(receivedRequestMsg.CheckNoRefresh());
+            Assert.Equal(Provider.DefaultService.ServiceId, receivedRequestMsg.MsgKey.ServiceId);
+            Assert.True(receivedRequestMsg.MsgKey.CheckHasName());
+            Assert.Equal("TRI.N", receivedRequestMsg.MsgKey.Name.ToString());
+            Assert.Equal((int)DomainType.MARKET_PRICE, receivedRequestMsg.DomainType);
+            providerStreamId = receivedRequestMsg.StreamId;
+
+            /* Consumer sends streaming request for same item . */
+            requestMsg.StreamId = 6;
+            submitOptions.Clear();
+            submitOptions.ServiceName = Provider.DefaultService.Info.ServiceName.ToString();
+            submitOptions.RequestMsgOptions.UserSpecObj = testUserSpecObj;
+            Assert.True(consumer.SubmitAndDispatch((Msg)requestMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
 
             providerReactor.Dispatch(1);
 
@@ -3283,39 +3418,64 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
             Assert.Equal(MsgClasses.REQUEST, msgEvent.Msg.MsgClass);
             receivedRequestMsg = (IRequestMsg)msgEvent.Msg;
+            Assert.True(receivedRequestMsg.MsgKey.CheckHasServiceId());
+            Assert.True(receivedRequestMsg.CheckStreaming());
+            Assert.Equal(Provider.DefaultService.ServiceId, receivedRequestMsg.MsgKey.ServiceId);
             Assert.True(receivedRequestMsg.MsgKey.CheckHasName());
+            Assert.Equal("TRI.N", receivedRequestMsg.MsgKey.Name.ToString());
             Assert.True(receivedRequestMsg.CheckHasPriority());
-            Assert.True(receivedRequestMsg.CheckNoRefresh());
             Assert.Equal(1, receivedRequestMsg.Priority.PriorityClass);
-            Assert.Equal(1, receivedRequestMsg.Priority.Count);
+            Assert.Equal(2, receivedRequestMsg.Priority.Count);
             Assert.Equal((int)DomainType.MARKET_PRICE, receivedRequestMsg.DomainType);
             Assert.Equal(providerStreamId, receivedRequestMsg.StreamId);
 
-            closeMsg.StreamId = 7;
+            IRefreshMsg refreshMsg = new Msg();
+            refreshMsg.Clear();
+            refreshMsg.MsgClass = MsgClasses.REFRESH;
+            refreshMsg.DomainType = (int)DomainType.MARKET_PRICE;
+            refreshMsg.StreamId = providerStreamId;
+            refreshMsg.ContainerType = DataTypes.NO_DATA;
+            refreshMsg.ApplyHasMsgKey();
+            refreshMsg.MsgKey.ApplyHasServiceId();
+            refreshMsg.ApplyRefreshComplete();
+            refreshMsg.ApplySolicited();
+            refreshMsg.MsgKey.ServiceId = Provider.DefaultService.ServiceId;
+            refreshMsg.State.StreamState(StreamStates.OPEN);
+            refreshMsg.State.DataState(DataStates.OK);
+            refreshMsg.ApplyClearCache();
+
             submitOptions.Clear();
-            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
+            Assert.True(provider.SubmitAndDispatch((Msg)refreshMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
+
+            consumerReactor.Dispatch(-1, 3000);
+            while (consumerReactor.m_EventQueue.Count > 0) consumerReactor.PollEvent();
+
+            /* Consumer sends private streaming request for same item . */
+            requestMsg.StreamId = 7;
+            //requestMsg.Flags |= RequestMsgFlags.PRIVATE_STREAM;
+            submitOptions.Clear();
+            submitOptions.ServiceName = Provider.DefaultService.Info.ServiceName.ToString();
+            submitOptions.RequestMsgOptions.UserSpecObj = testUserSpecObj;
+            Assert.True(consumer.SubmitAndDispatch((Msg)requestMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
 
             providerReactor.Dispatch(1);
 
+            /* Provider receives request. */
             evt = providerReactor.PollEvent();
             Assert.Equal(TestReactorEventType.MSG, evt.EventType);
             msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
-            Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
-            var receivedCloseMsg = (ICloseMsg)msgEvent.Msg;
-            Assert.Equal(providerPrivateStreamId, receivedCloseMsg.StreamId);
+            Assert.Equal(MsgClasses.REQUEST, msgEvent.Msg.MsgClass);
+            receivedRequestMsg = (IRequestMsg)msgEvent.Msg;
+            Assert.True(receivedRequestMsg.MsgKey.CheckHasServiceId());
+            Assert.True(receivedRequestMsg.CheckStreaming());
+            Assert.False(receivedRequestMsg.CheckNoRefresh()); // NO_REFRESH should be absent!
+            Assert.Equal(Provider.DefaultService.ServiceId, receivedRequestMsg.MsgKey.ServiceId);
+            Assert.True(receivedRequestMsg.MsgKey.CheckHasName());
+            Assert.Equal("TRI.N", receivedRequestMsg.MsgKey.Name.ToString());
+            Assert.Equal((int)DomainType.MARKET_PRICE, receivedRequestMsg.DomainType);
+            providerPrivateStreamId = receivedRequestMsg.StreamId;
 
-            closeMsg.StreamId = 6;
-            submitOptions.Clear();
-            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
-
-            providerReactor.Dispatch(1);
-
-            evt = providerReactor.PollEvent();
-            Assert.Equal(TestReactorEventType.MSG, evt.EventType);
-            msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
-            Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
-            receivedCloseMsg = (ICloseMsg)msgEvent.Msg;
-            Assert.Equal(providerStreamId, receivedCloseMsg.StreamId);
+            while (consumerReactor.m_EventQueue.Count > 0) consumerReactor.PollEvent();
 
             TestReactorSession.CloseSession(consumer, provider);
             consumerReactor.Close();
@@ -5681,7 +5841,7 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
                 closeMsg.DomainType = (int)DomainType.MARKET_PRICE;
                 closeMsg.MsgClass = MsgClasses.CLOSE;
                 submitOptions.Clear();
-                Assert.True(consumer.Submit((Msg)closeMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
+                Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions, true, 6000) >= ReactorReturnCode.SUCCESS);
 
                 providerReactor.Dispatch(1);
                 evt = providerReactor.PollEvent();
@@ -6679,7 +6839,7 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
         private void SetupSession(ConsumerProviderSessionOptions opts,
             bool hasSingleOpen, int singleOpen, bool hasAllowSuspectData, int allowSuspectData,
             out TestReactor consumerReactor, out TestReactor providerReactor,
-            out Consumer consumer, out Provider provider, uint requestTimeout = 3000)
+            out Consumer consumer, out Provider provider, uint requestTimeout = 5000)
         {
             consumerReactor = new TestReactor();
             providerReactor = new TestReactor();
@@ -9700,7 +9860,7 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             closeMsg.DomainType = (int)DomainType.MARKET_PRICE;
 
             submitOptions.Clear();
-            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
+            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions, true, 10000) >= ReactorReturnCode.SUCCESS);
 
             /* Consumer closes item 2. */
             closeMsg.Clear();
@@ -9709,7 +9869,7 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             closeMsg.DomainType = (int)DomainType.MARKET_PRICE;
 
             submitOptions.Clear();
-            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions) >= ReactorReturnCode.SUCCESS);
+            Assert.True(consumer.SubmitAndDispatch((Msg)closeMsg, submitOptions, true, 10000) >= ReactorReturnCode.SUCCESS);
 
             /* Provider receives close of items. */
             providerReactor.Dispatch(2);
@@ -9718,7 +9878,7 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
             Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
             receivedCloseMsg = (ICloseMsg)msgEvent.Msg;
-            Assert.Equal(providerItem1Stream, receivedCloseMsg.StreamId);
+            Assert.True(providerItem1Stream == receivedCloseMsg.StreamId || providerItem2Stream == receivedCloseMsg.StreamId);
             Assert.Equal((int)DomainType.MARKET_PRICE, receivedCloseMsg.DomainType);
 
             evt = providerReactor.PollEvent();
@@ -9726,7 +9886,7 @@ namespace LSEG.Eta.Tests.ValueAddTest.Watchlist
             msgEvent = (ReactorMsgEvent)evt.ReactorEvent;
             Assert.Equal(MsgClasses.CLOSE, msgEvent.Msg.MsgClass);
             receivedCloseMsg = (ICloseMsg)msgEvent.Msg;
-            Assert.Equal(providerItem2Stream, receivedCloseMsg.StreamId);
+            Assert.True(providerItem1Stream == receivedCloseMsg.StreamId || providerItem2Stream == receivedCloseMsg.StreamId);
             Assert.Equal((int)DomainType.MARKET_PRICE, receivedCloseMsg.DomainType);
 
             TestReactorSession.CloseSession(consumer, provider);

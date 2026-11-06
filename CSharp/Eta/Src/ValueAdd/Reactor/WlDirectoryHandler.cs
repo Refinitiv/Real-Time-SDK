@@ -6,11 +6,12 @@
  *|-----------------------------------------------------------------------------
  */
 
+using System.Diagnostics;
+using System.Net;
+using System.Net.Security;
 using LSEG.Eta.Codec;
 using LSEG.Eta.Rdm;
 using LSEG.Eta.ValueAdd.Rdm;
-using System.Diagnostics;
-using System.Net;
 using static LSEG.Eta.Rdm.Directory;
 using Buffer = LSEG.Eta.Codec.Buffer;
 
@@ -378,6 +379,11 @@ namespace LSEG.Eta.ValueAdd.Reactor
                 m_DirectoryStream.ResponseReceived();
             }
 
+            if (msg.CheckSolicited())
+            {
+                m_DirectoryStream.RequestVsRefreshCount = Math.Max(0, m_DirectoryStream.RequestVsRefreshCount - 1);
+            }
+
             m_DirectoryRefresh.Clear();
             m_DirectoryRefresh.Decode(dIter, (Msg)msg);
 
@@ -461,6 +467,11 @@ namespace LSEG.Eta.ValueAdd.Reactor
                     ReactorReturnCode.FAILURE,
                     "WlDirectoryHandler.ReadStatusMsg",
                     $"Failed to decode status message, return code: {codecReturnCode.GetAsString()}");
+            }
+
+            if (m_DirectoryStream.RequestPending)
+            {
+                m_DirectoryStream.RequestVsRefreshCount = Math.Max(0, m_DirectoryStream.RequestVsRefreshCount - 1);
             }
 
             // notify stream that response received

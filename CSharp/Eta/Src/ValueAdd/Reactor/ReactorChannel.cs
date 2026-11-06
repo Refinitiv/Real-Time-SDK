@@ -82,6 +82,12 @@ namespace LSEG.Eta.ValueAdd.Reactor
 
             [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
             public void SetNext(ReactorChannel? thisNext, ReactorChannel? thatNext) { thisNext!._reactorChannelNext = thatNext; }
+            
+            [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
+            public bool IsInList(ReactorChannel elem, ReactorChannel? head)
+            {
+                return elem._reactorChannelNext != null || elem._reactorChannelPrev != null || elem == head;
+            }
         }
 
         /* This is used to indicate the worker thread only whether the closed ack is sent from worker to Reactor */

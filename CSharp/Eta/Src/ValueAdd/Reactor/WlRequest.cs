@@ -5,10 +5,10 @@
  *|           Copyright (C) 2023-2024 LSEG. All rights reserved.     
  *|-----------------------------------------------------------------------------
  */
-using LSEG.Eta.ValueAdd.Common;
-using LSEG.Eta.Codec;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using LSEG.Eta.Codec;
+using LSEG.Eta.ValueAdd.Common;
 
 namespace LSEG.Eta.ValueAdd.Reactor
 {
@@ -24,13 +24,18 @@ namespace LSEG.Eta.ValueAdd.Reactor
             PENDING_REQUEST,            // Waiting to send a request message via WlStream
             PENDING_REFRESH,            // Waiting to receive a refresh message
             PENDING_COMPLETE_REFRESH,   // Waiting to receive the complete refresh message for multi-part
-            OPEN 						// Request has been completed	
+            OPEN, 						// Request has been completed
+            CANCELED                    // Request has been canceled
         }
 
         /* Link for WlItemStream queue */
         internal WlRequest? m_next, m_prev;
 
+        /* Link for canceled requests queue */
+        internal WlRequest? m_c_next, m_c_prev;
+
         internal static readonly WlRequestLink WL_REQUEST_LINK = new();
+        internal static readonly WlRequestLink WL_CANCELED_REQUEST_LINK = new();
 
         internal GCHandle m_handle;
         internal GCHandle m_reqMsgHandle;
@@ -54,7 +59,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
         private uint m_ServiceId;
 
         /// <summary>
-        /// Gets or sets service ID fo the request.
+        /// Gets or sets service ID of the request.
         /// </summary>
         public uint ServiceId
         {
@@ -144,5 +149,11 @@ namespace LSEG.Eta.ValueAdd.Reactor
 
         [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
         public void SetNext(WlRequest? thisNext, WlRequest? thatNext) { thisNext!.m_next = thatNext; }
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
+        public bool IsInList(WlRequest elem, WlRequest? head)
+        {
+            return elem.m_prev != null || elem.m_next != null || elem == head;
+        }
     }
 }

@@ -8830,8 +8830,6 @@ namespace LSEG.Ema.Access.Tests.RequestRouting
                 Assert.Equal("DIRECT_FEED", recvReqMsg.ServiceName());
                 Assert.Equal("LSEG.O", recvReqMsg.Name());
 
-                recvReqMsg = providerClient1.WaitForMessage<RequestMsg>();
-
                 StatusMsg statusMsg = consumerClient.WaitForMessage<StatusMsg>();
 
                 Assert.Equal(5, statusMsg.StreamId());

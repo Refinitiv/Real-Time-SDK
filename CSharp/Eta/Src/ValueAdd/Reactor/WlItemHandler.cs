@@ -7,6 +7,7 @@
  */
 
 using System.Diagnostics;
+using System.Net;
 using System.Runtime.CompilerServices;
 
 using LSEG.Eta.Codec;
@@ -489,6 +490,8 @@ namespace LSEG.Eta.ValueAdd.Reactor
                         m_SubmitOptions.RequestMsgOptions.UserSpecObj = request.WatchlistStreamInfo.UserSpec;
                         AddToPendingRequestTable((WlItemRequest)request, m_SubmitOptions);
 
+                        ((WlItemRequest)request).ItemChangeFlags &= ~WlItemRequest.ChangeFlags.IS_ADDED_TO_USER_REQUEST_LIST;
+
                         if ((ret = CallbackUserWithMsg("WlItemHandler.ReadMsg", msg, request, out errorInfo)) < ReactorReturnCode.SUCCESS)
                         {
                             break;
@@ -572,9 +575,8 @@ namespace LSEG.Eta.ValueAdd.Reactor
             m_SnapshotViewClosed = false;
             int currentViewCount = 0;
             bool isRefreshComplete = msg.CheckRefreshComplete();
-            bool fanoutViewPendingRefresh = wlItemStream.RefreshState == WlItemStream.RefreshStateFlag.PENDING_VIEW_REFRESH 
-                && wlItemStream.AggregateView != null 
-                && wlItemStream.AggregateView.ElementCount != wlItemStream.RequestsWithViewCount;
+            bool fanoutViewPendingRefresh = wlItemStream.RefreshState == WlItemStream.RefreshStateFlag.PENDING_VIEW_REFRESH
+                || (msg.CheckSolicited() && wlItemStream.RequestMsg.CheckHasView());
             bool solicitedRefresh = wlItemStream.RefreshState == WlItemStream.RefreshStateFlag.PENDING_REFRESH 
                 || wlItemStream.RefreshState == WlItemStream.RefreshStateFlag.PENDING_REFRESH_COMPLETE;
 
@@ -612,6 +614,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
             }
 
             int usrRequestList = wlItemStream.UserRequestDlList.Count();
+            List<WlRequest>? canceledRequests = null;
 
             // decrease number of outstanding requests on service when the request has not been removed by the user
             if (isRefreshComplete && (usrRequestList != 0))
@@ -620,6 +623,12 @@ namespace LSEG.Eta.ValueAdd.Reactor
                 {
                     wlService.NumOutstandingRequests--;
                 }
+            }
+
+            if (msg.CheckSolicited())
+            {
+                if (isRefreshComplete)
+                    wlItemStream.RequestVsRefreshCount = Math.Max(0, wlItemStream.RequestVsRefreshCount - 1);
             }
 
             // fanout refresh message to user requests associated with the stream
@@ -631,13 +640,22 @@ namespace LSEG.Eta.ValueAdd.Reactor
                 requestStreaming = (request.RequestMsg.Flags & RequestMsgFlags.STREAMING) > 0;
                 request.HandlePendingViewFanout(fanoutViewPendingRefresh);
 
+                if (request.ReqState == WlRequest.State.CANCELED)
+                {
+                    if (canceledRequests == null) canceledRequests = new List<WlRequest>();
+                    canceledRequests.Add(request);
+
+                    request = (WlItemRequest?)wlItemStream.UserRequestDlList.Forth();
+                    continue;
+                }
+
                 // only fanout if refresh is desired and refresh is unsolicited or to those whose state is awaiting refresh
                 if ( (fanoutFirstRefresh || !request.RequestMsg.CheckNoRefresh()) &&
                     (!msg.CheckSolicited() ||
                      request.SolicitedRefreshNeededForView(solicitedRefresh) ||
                      request.ReqState == WlRequest.State.PENDING_REFRESH ||
-                     request.ReqState == WlRequest.State.PENDING_COMPLETE_REFRESH) ||
-                     fanoutViewPendingRefresh)
+                     request.ReqState == WlRequest.State.PENDING_COMPLETE_REFRESH ||
+                     fanoutViewPendingRefresh))
                 {
                     // check refresh complete flag and change state of user request accordingly
                     if (isRefreshComplete)
@@ -747,7 +765,9 @@ namespace LSEG.Eta.ValueAdd.Reactor
                             CloseWlItemStream(wlItemStream);
                         }
 
+                        wlItemStream.IsInCallback = true;
                         ret = CallbackUserWithMsg("WlItemHandler.ReadRefreshMsg", msg, request, out errorInfo);
+                        wlItemStream.IsInCallback = false;
                         request.ReturnToPool();
 
                         if (ret < ReactorReturnCode.SUCCESS)
@@ -767,11 +787,15 @@ namespace LSEG.Eta.ValueAdd.Reactor
                     {
                         WlRequest? tempWlRequest;
                         m_Watchlist.StreamIdToWlRequestDict!.TryGetValue(msg.StreamId, out tempWlRequest);
-                        if( (ret = CallbackUserWithMsg("WlItemHandler.ReadRefreshMsg", msg, tempWlRequest!, out errorInfo)) < ReactorReturnCode.SUCCESS)
+                        var currIter = wlItemStream.UserRequestDlList.GetCurrentPosition();
+                        wlItemStream.IsInCallback = true;
+                        if ( (ret = CallbackUserWithMsg("WlItemHandler.ReadRefreshMsg", msg, tempWlRequest!, out errorInfo)) < ReactorReturnCode.SUCCESS)
                         {
                             // break out of loop for any error
                             break;
                         }
+                        wlItemStream.IsInCallback = false;
+                        wlItemStream.UserRequestDlList.ResetPosition(currIter);
                     }
 
                     msg.State.StreamState(tempStreamState);
@@ -784,15 +808,40 @@ namespace LSEG.Eta.ValueAdd.Reactor
                     }
                 }
 
+                if (request.ReqState == WlRequest.State.CANCELED)
+                {
+                    if (canceledRequests == null) canceledRequests = new List<WlRequest>();
+                    canceledRequests.Add(request);
+                }
+
                 request = (WlItemRequest?)wlItemStream.UserRequestDlList.Forth();
 
             } // End while loop
+
+            if (canceledRequests != null)
+            {
+                foreach (WlRequest canceledRequest in canceledRequests)
+                {
+                    WlItemRequest canceledItemRequest = (WlItemRequest)canceledRequest;
+
+                    wlItemStream.UserRequestDlList.Remove(canceledItemRequest);
+                    canceledItemRequest.ItemChangeFlags &= ~WlItemRequest.ChangeFlags.IS_ADDED_TO_USER_REQUEST_LIST;
+
+                    ret = FinalizeRemovedUserRequest(canceledItemRequest, wlItemStream, m_SubmitOptions, out errorInfo, true);
+                    if (ret < ReactorReturnCode.SUCCESS)
+                    {
+                        return ret;
+                    }
+                }
+
+                canceledRequests.Clear();
+            }
 
             if (m_CurrentFanoutStream != null)
             {
                 /* if no longer waiting for snapshot, send requests in waiting request list */
                 if (wlItemStream.WaitingRequestDlList.Count() > 0 &&
-                        (wlItemStream.RefreshState != WlItemStream.RefreshStateFlag.PENDING_REFRESH_COMPLETE))
+                        (wlItemStream.RefreshState != WlItemStream.RefreshStateFlag.PENDING_REFRESH_COMPLETE) && wlItemStream.RequestVsRefreshCount == 0)
                 {
                     WlItemRequest? waitingUserRequest;
                     while ((wlItemStream.RefreshState < WlItemStream.RefreshStateFlag.PENDING_REFRESH) 
@@ -809,18 +858,35 @@ namespace LSEG.Eta.ValueAdd.Reactor
                     }
                 }
 
+                if (wlItemStream.UserRequestDlList.Count() == 0 && wlItemStream.WaitingRequestDlList.Count() == 0)
+                {
+                    CloseWlItemStream(wlItemStream);
+                    m_CurrentFanoutStream = null;
+                }
+
                 if (m_SnapshotViewClosed)
                 {
                     m_SnapshotViewClosed = false;
 
-                    if (currentViewCount > 0 && wlItemStream.RequestsWithViewCount == currentViewCount 
+                    if (currentViewCount > 0 && wlItemStream.RequestsWithViewCount >= currentViewCount 
                         && wlItemStream.UserRequestDlList.Count() > 0 
                         && (viewChangedFromRemove || (wlItemStream.AggregateView?.CommittedViews.Count ?? 0) == 0)
                         && wlItemStream.RequestsWithViewCount == wlItemStream.UserRequestDlList.Count())
                     {
-                        wlItemStream.RequestMsg.Flags |= RequestMsgFlags.NO_REFRESH;
+                        bool needsSolicitedRefresh = false;
+                        var req = wlItemStream.UserRequestDlList.Start();
+                        while (req != null)
+                        {
+                            if (req.ReqState == WlRequest.State.PENDING_REFRESH)
+                            {
+                                needsSolicitedRefresh = true;
+                                break;
+                            }
+                            req = wlItemStream.UserRequestDlList.Forth();
+                        }
+                        if (!needsSolicitedRefresh) wlItemStream.RequestMsg.Flags |= RequestMsgFlags.NO_REFRESH;
                         wlItemStream.SendMsg(wlItemStream.RequestMsg, m_SubmitOptions, false, out errorInfo);
-                        wlItemStream.RequestMsg.Flags &= ~RequestMsgFlags.NO_REFRESH;
+                        if (!needsSolicitedRefresh) wlItemStream.RequestMsg.Flags &= ~RequestMsgFlags.NO_REFRESH;
                     }
                 }
             }
@@ -882,15 +948,21 @@ namespace LSEG.Eta.ValueAdd.Reactor
             ReactorReturnCode ret = ReactorReturnCode.SUCCESS;
             errorInfo = null;
 
-            if(wlItemStream.WlService != null && wlItemStream.RequestPending)
+            if (wlItemStream.RequestPending)
             {
-                wlItemStream.WlService.NumOutstandingRequests--;
+                if (wlItemStream.WlService != null)
+                {
+                    wlItemStream.WlService.NumOutstandingRequests--;
+                }
+
+                wlItemStream.RequestVsRefreshCount = Math.Max(0, wlItemStream.RequestVsRefreshCount - 1);
             }
+            
 
             // notify stream that response received
             wlItemStream.ResponseReceived();
 
-            if(statusMsg.CheckHasState())
+            if (statusMsg.CheckHasState())
             {
                 statusMsg.State.Copy(wlItemStream.State);
             }
@@ -903,6 +975,8 @@ namespace LSEG.Eta.ValueAdd.Reactor
                 // fanout status message to user requests associated with the stream
                 while (request != null)
                 {
+                    if (request.ReqState == WlRequest.State.CANCELED) continue;
+
                     // update stream id in message to that of user request
                     statusMsg.StreamId = request.RequestMsg.StreamId;
 
@@ -1536,14 +1610,6 @@ namespace LSEG.Eta.ValueAdd.Reactor
                     WlItemStream? wlItemStream = (WlItemStream?)wlRequest.WatchlistStream;
                     if (wlItemStream != null)
                     {
-                        if (wlItemStream.RequestPending && wlItemStream.UserRequestDlList.Count() == 1)
-                        {
-                            if (wlItemStream.WlService != null)
-                            {
-                                wlItemStream.WlService.NumOutstandingRequests--;
-                            }
-                        }
-
                         ret = RemoveUserRequestFromOpenStream((WlItemRequest)wlRequest, msg, wlItemStream, submitOptions, out errorInfo);
                     }
                     else
@@ -1647,6 +1713,12 @@ namespace LSEG.Eta.ValueAdd.Reactor
             return ret;
         }
 
+        private bool RequestWaitingForRefresh(WlRequest wlRequest)
+        {
+            return wlRequest.ReqState == WlRequest.State.PENDING_REFRESH 
+                || wlRequest.ReqState == WlRequest.State.PENDING_COMPLETE_REFRESH;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
         private ReactorReturnCode HandlePost(WlItemRequest wlItemRequest, IMsg msg, ReactorSubmitOptions submitOptions, 
             out ReactorErrorInfo? errorInfo)
@@ -1738,6 +1810,122 @@ namespace LSEG.Eta.ValueAdd.Reactor
         }
 
         [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
+        private ReactorReturnCode FinalizeRemovedUserRequest(WlItemRequest wlItemRequest, WlItemStream wlItemStream,
+           ReactorSubmitOptions submitOptions, out ReactorErrorInfo? errorInfo, bool deferProviderActionForWaitingRequests)
+        {
+            errorInfo = null;
+
+            bool sendProviderAction = !(deferProviderActionForWaitingRequests && wlItemStream.WaitingRequestDlList.Count() != 0);
+
+            wlItemStream.RefreshState = WlItemStream.RefreshStateFlag.NONE;
+
+            if (wlItemRequest.RequestMsg.CheckPause())
+            {
+                wlItemStream.NumPausedRequestsCount -= 1;
+            }
+
+            if (wlItemRequest.RequestMsg.CheckHasView() && wlItemStream.RequestsWithViewCount > 0)
+            {
+                RemoveRequestView(wlItemStream, wlItemRequest, out _);
+                wlItemStream.Flags |= WlItemStream.StatusFlags.PENDING_VIEW_CHANGE;
+            }
+            else if (wlItemStream.RequestsWithViewCount > 0)
+            {
+                wlItemStream.Flags |= WlItemStream.StatusFlags.PENDING_VIEW_CHANGE;
+            }
+
+            if (wlItemStream.State.StreamState() == StreamStates.OPEN)
+            {
+                if (wlItemStream.UserRequestDlList.Count() == 0)
+                {
+                    if (sendProviderAction)
+                    {
+                        if (wlItemStream.RequestPending && wlItemStream.WlService != null)
+                            wlItemStream.WlService.NumOutstandingRequests = wlItemStream.WlService.NumOutstandingRequests - 1;
+
+                        // Last user request was removed so we have to treat any waiting request as canceled
+                        // before issuing stream close to avoid stale pending-refresh. Set requestPending to false.
+                        wlItemStream.ResponseReceived();
+
+                        CloseWlItemStream((WlItemStream)wlItemRequest.WatchlistStream!);
+
+                        m_CloseMsg.Clear();
+                        m_CloseMsg.MsgClass = MsgClasses.CLOSE;
+                        m_CloseMsg.StreamId = wlItemRequest.WatchlistStream!.StreamId;
+                        m_CloseMsg.DomainType = wlItemRequest.WatchlistStream.StreamDomainType;
+                        
+                        ReactorReturnCode ret;
+
+                        if ((ret = wlItemRequest.WatchlistStream.SendMsgOutOfLoop(m_CloseMsg, submitOptions, out errorInfo)) < ReactorReturnCode.SUCCESS)
+                        {
+                            return ret;
+                        }
+
+                        // If inside dispatch reading a message on this stream,
+                        // don't repool it yet. The fanout will still be accessing it, e.g. iterating over its userRequestList.
+                        // If not in dispatch, however, it's safe to repool it now.
+                        if (wlItemStream == m_CurrentFanoutStream)
+                            m_CurrentFanoutStream = null;
+                        else
+                            wlItemRequest.WatchlistStream.ReturnToPool();
+                    }
+                }
+                else
+                {
+                    // update priority
+                    // reduce stream priority count by that in user request being closed
+                    int streamPriorityCount = wlItemRequest.WatchlistStream!.RequestMsg.CheckHasPriority() ?
+                            wlItemRequest.WatchlistStream.RequestMsg.Priority.Count : 1;
+                    int userRequestPriorityCount = wlItemRequest.RequestMsg.CheckHasPriority() ?
+                            wlItemRequest.RequestMsg.Priority.Count : 1;
+                    wlItemRequest.WatchlistStream.RequestMsg.Priority.Count = streamPriorityCount - userRequestPriorityCount;
+
+                    if (sendProviderAction)
+                    {
+                        if (wlItemStream.RequestPending && wlItemStream.WlService != null)
+                            wlItemStream.WlService.NumOutstandingRequests = wlItemStream.WlService.NumOutstandingRequests - 1;
+
+                        // resend and preserve solicited refresh's behavior for any remaining pending requests
+                        bool needsSolicitedRefresh = false;
+                        
+                        var currIter = wlItemStream.UserRequestDlList.GetCurrentPosition();
+                        var remainingRequest = wlItemStream.UserRequestDlList.Start();
+                        
+                        while (remainingRequest != null)
+                        {
+                            if (remainingRequest.ReqState == WlRequest.State.PENDING_REFRESH)
+                            {
+                                needsSolicitedRefresh = true;
+                                break;
+                            }
+                            remainingRequest = wlItemStream.UserRequestDlList.Forth();
+                        }
+                        wlItemStream.UserRequestDlList.ResetPosition(currIter);
+
+                        if (!needsSolicitedRefresh)
+                            wlItemRequest.WatchlistStream.RequestMsg.Flags |= RequestMsgFlags.NO_REFRESH;
+
+                        ((WlItemStream)wlItemRequest.WatchlistStream).SendMsg(wlItemRequest.WatchlistStream.RequestMsg, submitOptions, true, out errorInfo);
+
+                        if (!needsSolicitedRefresh)
+                            wlItemRequest.WatchlistStream.RequestMsg.Flags  &= ~RequestMsgFlags.NO_REFRESH;
+                    }
+                }
+            }
+
+            if (wlItemRequest.WatchlistStream != null)
+            {
+                wlItemStream.WaitingRequestDlList.Remove(wlItemRequest, WlItemRequest.WAIT_ITEM_REQUEST_LINK);
+                wlItemStream.UserRequestDlList.Remove(wlItemRequest);
+            }
+
+            CloseWlRequest(wlItemRequest);
+            RepoolWlRequest(wlItemRequest);
+
+            return ReactorReturnCode.SUCCESS;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
         private ReactorReturnCode RemoveUserRequestFromOpenStream(WlItemRequest wlItemRequest, IMsg msg, WlItemStream wlItemStream, 
             ReactorSubmitOptions submitOptions, out ReactorErrorInfo? errorInfo)
         {
@@ -1773,91 +1961,16 @@ namespace LSEG.Eta.ValueAdd.Reactor
                 }
                 else
                 {
+                    if (RequestWaitingForRefresh(request) || wlItemStream.IsInCallback)
+                    {
+                        request.ReqState = WlRequest.State.CANCELED;
+                        if (!wlItemStream.m_RequestTimeoutTimer!.IsActive) wlItemStream.m_RequestTimeoutTimer!.Start();
+                        break;
+                    }
+
                     wlItemStream.UserRequestDlList.Remove(request);
-
-                    wlItemStream.RefreshState = WlItemStream.RefreshStateFlag.NONE;
-
-                    if (wlItemRequest.RequestMsg.CheckPause())
-                    {
-                        wlItemStream.NumPausedRequestsCount--;
-                    }
-
-                    if (wlItemRequest.RequestMsg.CheckHasView() && wlItemStream.RequestsWithViewCount > 0)
-                    {
-                        RemoveRequestView(wlItemStream, wlItemRequest, out _);
-                        wlItemStream.Flags |= WlItemStream.StatusFlags.PENDING_VIEW_CHANGE;
-                    }
-                    else if (wlItemStream.RequestsWithViewCount > 0)
-                    {
-                        wlItemStream.Flags |= WlItemStream.StatusFlags.PENDING_VIEW_CHANGE;
-                    }
-
-                    if (wlItemStream.State.StreamState() == StreamStates.OPEN || wlItemStream.RequestPending)
-                    {
-                        // Stream is open; need to change priority or close it.
-                        if (wlItemStream.UserRequestDlList.Count() == 0)
-                        {
-                            CloseWlItemStream((WlItemStream)wlItemRequest.WatchlistStream!);
-
-                            msg.Copy(m_CloseMsg, CopyMsgFlags.NONE);
-
-                            WlItemStream tempWlItemStream = (WlItemStream)wlItemRequest.WatchlistStream!;
-
-                            m_CloseMsg.StreamId = tempWlItemStream.StreamId;
-
-                            ret = tempWlItemStream.SendMsg(m_CloseMsg, submitOptions, false, out errorInfo);
-
-                            if(ret == ReactorReturnCode.NO_BUFFERS)
-                            {
-                                ret = ReactorReturnCode.SUCCESS;
-                            }
-
-                            if (ret < ReactorReturnCode.SUCCESS)
-                            {
-                                return ret;
-                            }
-
-                            // If inside dispatch reading a message on this stream,
-                            // don't repool it yet. The fanout will still be accessing it, e.g. iterating over its UserRequestList.
-                            // If not in dispatch, however, it's safe to repool it now.
-                            if (wlItemStream == m_CurrentFanoutStream)
-                                m_CurrentFanoutStream = null;
-                            else
-                                tempWlItemStream.ReturnToPool();
-                        }
-                        else
-                        {
-                            WlItemStream tempWlItemStream = (WlItemStream)wlItemRequest.WatchlistStream!;
-
-                            // update priority
-                            // reduce stream priority count by that in user request being closed
-                            int streamPriorityCount = tempWlItemStream.RequestMsg.CheckHasPriority() ?
-                                    tempWlItemStream.RequestMsg.Priority.Count : 1;
-                            int userRequestPriorityCount = wlItemRequest.RequestMsg.CheckHasPriority() ?
-                                    wlItemRequest.RequestMsg.Priority.Count : 1;
-                            tempWlItemStream.RequestMsg.Priority.Count = streamPriorityCount - userRequestPriorityCount;
-
-                            // resend
-                            bool needRefresh = ((tempWlItemStream.RequestMsg.Flags & RequestMsgFlags.NO_REFRESH) == 0);
-
-                            if ((wlItemStream.Flags & WlItemStream.StatusFlags.PENDING_VIEW_CHANGE) == 0)
-                            {
-                                tempWlItemStream.RequestMsg.Flags |= RequestMsgFlags.NO_REFRESH;
-                            }
-
-                            tempWlItemStream.SendMsg(tempWlItemStream.RequestMsg, submitOptions, true, out errorInfo);
-
-                            // Remove the RequestMsgFlags.NO_REFRESH flag if it is set temporary in the SendMsg() method.
-                            if (!needRefresh)
-                            {
-                                tempWlItemStream.RequestMsg.Flags &= ~RequestMsgFlags.NO_REFRESH;
-                            }
-                        }
-                    }
-
-                    // close watchlist request
-                    CloseWlRequest(wlItemRequest);
-                    RepoolWlRequest(wlItemRequest);
+                    ((WlItemRequest)request).ItemChangeFlags &= ~WlItemRequest.ChangeFlags.IS_ADDED_TO_USER_REQUEST_LIST;
+                    ret = FinalizeRemovedUserRequest(wlItemRequest, wlItemStream, submitOptions, out errorInfo, false);
                     break;
                 }
             }
@@ -2679,6 +2792,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
 
             wlItemRequest.WatchlistStream = wlItemStream;
             wlItemStream!.UserRequestDlList.PushBack(wlItemRequest);
+            wlItemRequest.ItemChangeFlags |= WlItemRequest.ChangeFlags.IS_ADDED_TO_USER_REQUEST_LIST;
             var streamRequest = wlItemStream.RequestMsg;
 
             if ((requestMsgFlags & RequestMsgFlags.HAS_VIEW) > 0 && requestMsg.DomainType != (int)DomainType.SYMBOL_LIST)
@@ -2893,9 +3007,14 @@ namespace LSEG.Eta.ValueAdd.Reactor
                         return ret;
                 }
 
-                // add request to stream
-                wlItemStream.UserRequestDlList.PushBack(wlItemRequest);
-
+                // Checks to add user request to the stream only once. 
+                if ((wlItemRequest.ItemChangeFlags & WlItemRequest.ChangeFlags.IS_ADDED_TO_USER_REQUEST_LIST) == 0)
+                {
+                    // add request to stream
+                    wlItemStream.UserRequestDlList.PushBack(wlItemRequest);
+                    wlItemRequest.ItemChangeFlags |= WlItemRequest.ChangeFlags.IS_ADDED_TO_USER_REQUEST_LIST;
+                }
+                
                 // handle pause request for this stream
                 if (wlItemRequest.RequestMsg.CheckPause() && wlItemRequest.RequestMsg.CheckStreaming())
                 {
@@ -2907,6 +3026,8 @@ namespace LSEG.Eta.ValueAdd.Reactor
 
                 // retrieve request from stream
                 IRequestMsg streamRequestMsg = wlItemStream.RequestMsg;
+
+                bool originalHadNoRefresh = streamRequestMsg.CheckNoRefresh();
 
                 if (!requestMsg.CheckStreaming())
                 {
@@ -2993,6 +3114,9 @@ namespace LSEG.Eta.ValueAdd.Reactor
                         }
                     }
                 }
+
+                // Remove NO_REFRESH in case it was added for request still waiting for PENDING_REFRESH 
+                if (!originalHadNoRefresh) streamRequestMsg.Flags &= ~RequestMsgFlags.NO_REFRESH;
             }
             else
             {
@@ -3008,7 +3132,13 @@ namespace LSEG.Eta.ValueAdd.Reactor
 
                     // join the snapshot request to the existing snapshot stream
                     wlItemRequest.ReqState = WlRequest.State.PENDING_REFRESH;
-                    wlItemStream.UserRequestDlList.PushBack(wlItemRequest);
+                    // Checks to add user request to the stream only once. 
+                    if ((wlItemRequest.ItemChangeFlags & WlItemRequest.ChangeFlags.IS_ADDED_TO_USER_REQUEST_LIST) == 0)
+                    {
+                        // add request to stream
+                        wlItemStream.UserRequestDlList.PushBack(wlItemRequest);
+                        wlItemRequest.ItemChangeFlags |= WlItemRequest.ChangeFlags.IS_ADDED_TO_USER_REQUEST_LIST;
+                    }
                 }
                 // WlItemStream is waiting a response for snapshot request and the user's request is snapshot without view
                 else if (!wlItemRequest.RequestMsg.CheckStreaming() && (wlItemStream.RefreshState == WlItemStream.RefreshStateFlag.PENDING_REFRESH) &&
@@ -3022,6 +3152,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
                 {
                     // currently in the middle of snapshot, multi-part refresh or pending view
                     wlItemRequest.ReqState = WlRequest.State.PENDING_REQUEST;
+                    wlItemRequest.View = null;
                     wlItemStream.WaitingRequestDlList.PushBack(wlItemRequest, WlItemRequest.WAIT_ITEM_REQUEST_LINK);
                 }
             }
@@ -3105,6 +3236,9 @@ namespace LSEG.Eta.ValueAdd.Reactor
                 {
                     wlItemRequest.WatchlistStreamInfo.ServiceName = submitOptions.ServiceName;
                     wlItemRequest.WatchlistStreamInfo.UserSpec = submitOptions.RequestMsgOptions.UserSpecObj;
+                    // Request may carry decoded view metadata before a WlView is created
+                    // Clear installed view state while it's in the waiting Request List
+                    wlItemRequest.View = null;
                     wlService.WaitingRequestList.AddLast(wlItemRequest);
 
                     if (wlItemRequest.BatchRequestHelper != null) /* Additional handling for the batch request with the same item name */
@@ -3450,18 +3584,25 @@ namespace LSEG.Eta.ValueAdd.Reactor
                         if (!requestMsg.CheckNoRefresh())
                         {
                             wlItemRequest.ReqState = WlRequest.State.PENDING_REFRESH;
-                        }
-                    }
 
-                    // remove the temporary no refresh flag after sending the request.
-                    if (streamRequestMsg.CheckNoRefresh())
-                    {
-                        streamRequestMsg.Flags &= ~RequestMsgFlags.NO_REFRESH;
+                            // A view reissue expects a new solicited refresh fanout cycle.
+                            if ((wlItemRequest.ItemChangeFlags & WlItemRequest.ChangeFlags.REISSUE_VIEW_CHANGE) > 0)
+                                wlItemRequest.ItemChangeFlags &= ~WlItemRequest.ChangeFlags.FANOUT_SOLICITED_AFTER_VIEW;
+                        }
+
+                        // remove the temporary no refresh flag after sending the request.
+                       // if (streamRequestMsg.CheckNoRefresh())
+                       // {
+                       //     streamRequestMsg.Flags &= ~RequestMsgFlags.NO_REFRESH;
+                       // }
                     }
 
                     if (m_HasPendingViewRequest)
                     {
-                        wlItemStream.WaitingRequestDlList.PushBack(wlItemRequest, WlItemRequest.WAIT_ITEM_REQUEST_LINK);
+                        /* wlRequest is already added to the user request list to receive the response.
+                           So, the wlRequest is added to the waiting list to wait for pending view change. */
+                        
+                        wlItemStream.WaitingRequestDlList.PushBackSingle(wlItemRequest, WlItemRequest.WAIT_ITEM_REQUEST_LINK);
                         m_HasPendingViewRequest = false;
                     }
                 }
@@ -3470,7 +3611,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
                     // add to waiting request list
                     if( (wlItemRequest.ItemChangeFlags & WlItemRequest.ChangeFlags.STATE_CHANGE) != 0)
                     {
-                        wlItemStream.WaitingRequestDlList.PushBack(wlItemRequest, WlItemRequest.WAIT_ITEM_REQUEST_LINK);
+                        wlItemStream.WaitingRequestDlList.PushBackSingle(wlItemRequest, WlItemRequest.WAIT_ITEM_REQUEST_LINK);
                     }
                 }
             }
@@ -3478,6 +3619,12 @@ namespace LSEG.Eta.ValueAdd.Reactor
             {
                 return Reactor.PopulateErrorInfo(out errorInfo, ReactorReturnCode.FAILURE, "WlItemHandler.HandleItemReissue",
                     "Request reissue while stream state is known as open.");
+            }
+
+            // remove the temporary no refresh flag after sending the request.
+            if (streamRequestMsg.CheckNoRefresh())
+            {
+                streamRequestMsg.Flags &= ~RequestMsgFlags.NO_REFRESH;
             }
 
             errorInfo = null;
@@ -4037,6 +4184,12 @@ namespace LSEG.Eta.ValueAdd.Reactor
                         break;
                 }
 
+                WlItemStream? wlStream = (WlItemStream?)wlItemRequest.WatchlistStream;
+                if (wlStream != null && wlStream.AggregateView != null)
+                {
+                    wlStream.AggregateView.NewViews.Remove(wlItemRequest.View);
+                }
+
                 if (wlItemRequest.View.FieldList != null)
                 {
                     wlItemRequest.View.FieldList = null;
@@ -4355,6 +4508,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
         {
             errorInfo = null;
             wlItemRequest.ViewElemCount = 0;
+            wlItemRequest.ViewType = 0;
             bool viewDataFound = false;
             int viewElemCount = 0;
             m_ElementList.Clear();
@@ -4651,7 +4805,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
         }
 
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        static void RemoveRequestView(WlItemStream wlItemStream,WlItemRequest wlItemRequest, out bool viewChangedToZero)
+        static void RemoveRequestView(WlItemStream wlItemStream, WlItemRequest wlItemRequest, out bool viewChangedToZero)
         {
             viewChangedToZero = false;
             if (!wlItemRequest.RequestMsg.CheckHasView())
@@ -4814,16 +4968,36 @@ namespace LSEG.Eta.ValueAdd.Reactor
                 var request = (WlItemRequest?)wlItemStream.UserRequestDlList.Pop();
                 while (request != null)
                 {
-                    request.ReqState = WlRequest.State.PENDING_REQUEST;
-
-                    // Add to request timeout list only if single open supported.
-                    if(m_Watchlist.LoginHandler.SupportSingleOpen)
+                    request.ItemChangeFlags &= ~WlItemRequest.ChangeFlags.IS_ADDED_TO_USER_REQUEST_LIST;
+                    if (request.ReqState == WlRequest.State.CANCELED)
                     {
-                        RequestTimeoutDlList.PushBack(request, WlItemRequest.TIMEOUT_ITEM_REQUEST_LINK);
+                        CloseWlRequest(request);
+                        RepoolWlRequest(request);
+
+                        request = (WlItemRequest?)wlItemStream.UserRequestDlList.Pop();
+                        continue;
                     }
 
+                    request.ReqState = WlRequest.State.PENDING_REQUEST;
+
+                    bool addedToTimeoutList = false;
+
+                    // Add to request timeout list only if single open supported.
+                    if (!request.RequestMsg.CheckPrivateStream() && (m_Watchlist.LoginHandler.SupportSingleOpen || m_Watchlist.LoginHandler.SupportAllowSuspectData))
+                    {
+                        RequestTimeoutDlList.PushBack(request, WlItemRequest.TIMEOUT_ITEM_REQUEST_LINK);
+                        addedToTimeoutList = true;
+                    }
+
+                    // Always send status message about this stream state
                     SendStatus(request.RequestMsg.StreamId, request.RequestMsg.DomainType, "Request timeout",
                         request.RequestMsg.CheckPrivateStream(), out _);
+
+                    // In the case where the request was not added to the timeout list, close it
+                    if (!addedToTimeoutList)
+                    {
+                        CloseWlRequest(request);
+                    }
 
                     request = (WlItemRequest?)wlItemStream.UserRequestDlList.Pop();
                 }
@@ -4832,16 +5006,34 @@ namespace LSEG.Eta.ValueAdd.Reactor
                 var waitingRequest = wlItemStream.WaitingRequestDlList.Pop(WlItemRequest.WAIT_ITEM_REQUEST_LINK);
                 while (waitingRequest != null)
                 {
+                    if (waitingRequest.ReqState == WlRequest.State.CANCELED)
+                    {
+                        CloseWlRequest(waitingRequest);
+                        RepoolWlRequest(waitingRequest);
+                        continue;
+                    }
+
+                    waitingRequest.ReqState = WlRequest.State.PENDING_REQUEST;
+
+                    bool addedToTimeoutList = false;
+
                     // Add to request timeout list only if single open supported.
-                    if (m_Watchlist.LoginHandler.SupportSingleOpen)
+                    if (!waitingRequest.RequestMsg.CheckPrivateStream() && (m_Watchlist.LoginHandler.SupportSingleOpen || m_Watchlist.LoginHandler.SupportAllowSuspectData))
                     {
                         RequestTimeoutDlList.PushBack(waitingRequest, WlItemRequest.TIMEOUT_ITEM_REQUEST_LINK);
+                        addedToTimeoutList = true;
                     }
                     else
                     {
                         // Send the status message to close the item request as single open is not supported.
                         SendStatus(waitingRequest.RequestMsg.StreamId, waitingRequest.RequestMsg.DomainType, "Request timeout",
                         waitingRequest.RequestMsg.CheckPrivateStream(), out _);
+                    }
+
+                    // In the case where the request was not added to the timeout list, close it
+                    if (!addedToTimeoutList)
+                    {
+                        CloseWlRequest(waitingRequest);
                     }
 
                     waitingRequest = wlItemStream.WaitingRequestDlList.Pop(WlItemRequest.WAIT_ITEM_REQUEST_LINK);

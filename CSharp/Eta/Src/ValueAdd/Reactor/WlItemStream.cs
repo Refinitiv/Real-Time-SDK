@@ -107,6 +107,8 @@ namespace LSEG.Eta.ValueAdd.Reactor
         internal GCHandle m_waitingReqListHandle;
         internal GCHandle[] m_streamIdLinkHandle = new GCHandle[2];
 
+        internal bool IsInCallback = false;
+
         public WlItemStream() : base()
         {
             m_waitingReqListHandle = GCHandle.Alloc(WaitingRequestDlList, GCHandleType.Normal);
@@ -140,6 +142,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
             if (WaitingRequestDlList.Count() > 0) { while (WaitingRequestDlList.Pop(WlItemRequest.WAIT_ITEM_REQUEST_LINK) != null) { } }
             NumPausedRequestsCount = 0;
             ItemGroup = null;
+            RequestVsRefreshCount = 0;
         }
 
         /// <summary>
@@ -230,6 +233,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
                         // Start request timer if refresh expected and refresh it not already pending
                         if (msg.MsgClass == MsgClasses.REQUEST)
                         {
+                            if (!((IRequestMsg)msg).CheckNoRefresh()) RequestVsRefreshCount++;
                             // copy submitted request message to cached request message if not done already
                             if (msg != RequestMsg)
                             {

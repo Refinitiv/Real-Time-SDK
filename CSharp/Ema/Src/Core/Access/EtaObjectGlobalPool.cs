@@ -110,29 +110,40 @@ namespace LSEG.Ema.Access
             if (encodeIterator != null)
             {
                 var buffer = encodeIterator.Buffer();
-                encodeIterator.Clear();
-                m_etaEncodeIteratorPool.Add(encodeIterator);
-                m_objectPoolTracker.OnReturnToPool(encodeIterator);
+                if (m_etaEncodeIteratorPool.Count() < INITIAL_POOL_SIZE)
+                {
+                    encodeIterator.Clear();
+                    m_etaEncodeIteratorPool.Add(encodeIterator);
+                    m_objectPoolTracker.OnReturnToPool(encodeIterator);
+                }
                 ReturnBuffer(buffer);
             }
         }
 
         public void ReturnBuffer(Buffer buffer)
         {
-            buffer.Clear();
-            m_etaBufferPool.Add(buffer);
-            m_objectPoolTracker.OnReturnToPool(buffer);
+            if (m_etaBufferPool.Count() < INITIAL_POOL_SIZE)
+            {
+                buffer.Clear();
+                m_etaBufferPool.Add(buffer);
+                m_objectPoolTracker.OnReturnToPool(buffer);
+            }
         }
 
         public void ReturnByteBuffer(ByteBuffer? byteBuffer)
         {
-            if (byteBuffer != null
-                && byteBuffer.Contents != null
-                && m_etaByteBufferBySizePool.ContainsKey(byteBuffer.Contents.Length))
+            if (byteBuffer != null && byteBuffer.Contents != null && m_etaByteBufferBySizePool.ContainsKey(byteBuffer.Contents.Length))
             {
-                byteBuffer.Clear();
-                m_etaByteBufferBySizePool[byteBuffer.Contents.Length].Add(byteBuffer);
-                m_objectPoolTracker.OnReturnToPool(byteBuffer);
+                if (m_etaByteBufferBySizePool[byteBuffer.Contents.Length].Count() < INITIAL_POOL_SIZE)
+                {
+                    byteBuffer.Clear();
+                    m_etaByteBufferBySizePool[byteBuffer.Contents.Length].Add(byteBuffer);
+                    m_objectPoolTracker.OnReturnToPool(byteBuffer);
+                }
+                else
+                {
+                    byteBuffer.Dispose();
+                }
             }
         }
 

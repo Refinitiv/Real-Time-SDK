@@ -6,15 +6,18 @@
  *|-----------------------------------------------------------------------------
  */
 
-using LSEG.Eta.Codec;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using LSEG.Eta.Codec;
+using LSEG.Eta.ValueAdd.Common;
 using static LSEG.Eta.Rdm.SymbolList;
 
 namespace LSEG.Eta.ValueAdd.Reactor
 {
     internal sealed class WlItemRequest : WlRequest
     {
+        private WlView? m_view;
+
         internal GCHandle m_matchedQosHandle;
         /// <summary>
         /// Defines item request flags
@@ -57,7 +60,12 @@ namespace LSEG.Eta.ValueAdd.Reactor
             /// <summary>
             /// Indicates whether to fanout solicited after view response
             /// </summary>
-            FANOUT_SOLICITED_AFTER_VIEW = 0x04
+            FANOUT_SOLICITED_AFTER_VIEW = 0x04,
+
+            /// <summary>
+            /// Indicates whether the request has already been added to the request list
+            /// </summary>
+            IS_ADDED_TO_USER_REQUEST_LIST = 0x08
         }
         
         internal sealed class ItemRequestLink : Common.VaDoubleLinkList<WlItemRequest>.ILink<WlItemRequest>
@@ -77,6 +85,12 @@ namespace LSEG.Eta.ValueAdd.Reactor
             public WlItemRequest? GetNext(WlItemRequest thisNext) { return thisNext.m_next_item[m_itemNum]; }
             [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
             public void SetNext(WlItemRequest? thisNext, WlItemRequest? thatNext) { thisNext!.m_next_item[m_itemNum] = thatNext; }
+
+            [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
+            public bool IsInList(WlItemRequest elem, WlItemRequest? head)
+            {
+                return elem.m_prev_item[m_itemNum] != null || elem.m_next_item[m_itemNum] != null || elem == head;
+            }
         }
 
         internal WlItemRequest?[] m_prev_item = new WlItemRequest?[2];
@@ -114,7 +128,18 @@ namespace LSEG.Eta.ValueAdd.Reactor
         /// <summary>
         /// Gets or sets a view for this request if any.
         /// </summary>
-        public WlView? View { get; set; }
+        public WlView? View 
+        { 
+            get => m_view; 
+            set { 
+                m_view = value;
+                if (value == null)
+                {
+                    ViewType = 0;
+                    ViewElemCount = 0;
+                }
+            } 
+        }
 
         /// <summary>
         /// Indicates whether this item request receives initial response
@@ -163,7 +188,6 @@ namespace LSEG.Eta.ValueAdd.Reactor
         public override void Clear()
         {
             base.Clear();
-
             ItemReqFlags = Flags.NONE;
             ItemChangeFlags = ChangeFlags.NONE;
             View = null;

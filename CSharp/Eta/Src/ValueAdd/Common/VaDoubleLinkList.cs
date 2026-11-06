@@ -62,6 +62,14 @@ namespace LSEG.Eta.ValueAdd.Common
 			/// <param name="thisNext">The element to set next link</param>
 			/// <param name="thatNext">The element's next link</param>
 			void SetNext(V? thisNext, V? thatNext);
+
+            /// <summary>
+            /// Determines whether the object is currently in the list which corresponds to this link
+            /// </summary>
+            /// <param name="elem">element to be tested</param>
+            /// <param name="head">the head of the current list</param>
+            /// <returns>true in case the element is in the list, false otherwise</returns>
+            bool IsInList(V elem, V? head) { return false; }
 		}
 
 		/// <summary>
@@ -117,6 +125,35 @@ namespace LSEG.Eta.ValueAdd.Common
 		}
 
         /// <summary>
+        /// Adds an element to the front of the list if it is not already in the list.
+        /// </summary>
+        /// <param name="elem">The element to add</param>
+        /// <param name="queueLink">The link for the element</param>
+        [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
+        public void PushBackSingle(T elem, ILink<T> queueLink)
+        {
+            if (!queueLink.IsInList(elem, _head))
+            {
+                if (DEBUG_LIST) VerifyList(queueLink);
+                if (_tail != null)
+                {
+                    queueLink.SetPrev(elem, _tail);
+                    queueLink.SetNext(_tail, elem);
+                    _tail = elem;
+                }
+                else
+                {
+                    queueLink.SetPrev(elem, null);
+                    _head = _tail = elem;
+                }
+
+                queueLink.SetNext(elem, null);
+                ++_count;
+                if (DEBUG_LIST) VerifyList(queueLink);
+            }
+        }
+
+        /// <summary>
         /// Adds an element to the back of the list
         /// </summary>
         /// <param name="elem">the element to add</param>
@@ -141,6 +178,35 @@ namespace LSEG.Eta.ValueAdd.Common
 			++_count;
 			if (DEBUG_LIST) VerifyList(queueLink);
 		}
+
+        /// <summary>
+        /// Pushes element to this list in case it is not yet present in this list
+        /// </summary>
+        /// <param name="elem">the element to be pushed</param>
+        /// <param name="queueLink">Current list's link</param>
+        [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)]
+        public void PushSingle(T elem, ILink<T> queueLink)
+        {
+            if (!queueLink.IsInList(elem, _head))
+            {
+                if (DEBUG_LIST) VerifyList(queueLink);
+                if (_head != null)
+                {
+                    queueLink.SetNext(elem, _head);
+                    queueLink.SetPrev(_head, elem);
+                    _head = elem;
+                }
+                else
+                {
+                    queueLink.SetNext(elem, null);
+                    _head = _tail = elem;
+                }
+
+                queueLink.SetPrev(elem, null);
+                ++_count;
+                if (DEBUG_LIST) VerifyList(queueLink);
+            }                
+        }
 
         /// <summary>
         /// Adds an element before the element in the list

@@ -16,7 +16,7 @@
 			<!-- Channel or ChannelSet may be specified -->
 			<Channel value="Channel_1"/>
 			<Dictionary value="Dictionary_3"/>
-			<XmlTraceToStdout value="1"/>
+			<XmlTraceToStdout value="0"/>
 		</Consumer>
 		<Consumer>
 			<!-- Name is mandatory	-->
@@ -215,6 +215,21 @@
 			<ReconnectMinDelay value="1000" />
 			<ReconnectMaxDelay value="2000" />
 		</Consumer>
+		<Consumer>
+			<Name value="Consumer_40"/>
+			<ChannelSet value="Channel_1, Channel_2, Channel_3" />
+			<PreferredChannelName value="Channel_2" />
+			<Dictionary value="Dictionary_3"/>
+			<LoginRequestTimeOut value="30000"/>
+			<DirectoryRequestTimeOut value="30000"/>
+			<RequestTimeout value="30000"/>
+			<XmlTraceToStdout value="1"/>
+			<EnablePreferredHostOptions value="1"/>
+			<ReconnectAttemptLimit value="1"/>
+			<ReconnectMinDelay value="1000" />
+			<ReconnectMaxDelay value="1000" />
+			<PHDetectionTimeInterval value="7"/>
+		</Consumer>
 	</ConsumerList>
 </ConsumerGroup>
 
@@ -243,6 +258,7 @@
 			<MaxDispatchCountApiThread value="500" />
 			<MaxDispatchCountUserThread value="500" />
 			<RefreshFirstRequired value="1" />
+			<XmlTraceToStdout value="0"/>
 		</IProvider>
 		<IProvider>
 			<!-- Name is mandatory                                                           -->

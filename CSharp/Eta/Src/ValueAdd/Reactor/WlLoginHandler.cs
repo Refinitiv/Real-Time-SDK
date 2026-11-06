@@ -769,6 +769,11 @@ namespace LSEG.Eta.ValueAdd.Reactor
                 wlStream.ResponseReceived();
             }
 
+            if (((IRefreshMsg)msg).CheckSolicited())
+            {
+                wlStream.RequestVsRefreshCount = Math.Max(0, wlStream.RequestVsRefreshCount - 1);
+            }
+
             // convert to rdm login refresh and save
             CodecReturnCode decodeError;
             if ((decodeError = m_LoginRefresh.Decode(dIter, msg)) != CodecReturnCode.SUCCESS)
@@ -845,6 +850,11 @@ namespace LSEG.Eta.ValueAdd.Reactor
         {
             // convert to rdm login status and save
             m_LoginStatus.Decode(dIter, msg);
+
+            if (wlStream.RequestPending)
+            {
+                wlStream.RequestVsRefreshCount = Math.Max(0, wlStream.RequestVsRefreshCount - 1);
+            }
 
             // notify stream that response received
             wlStream.ResponseReceived();

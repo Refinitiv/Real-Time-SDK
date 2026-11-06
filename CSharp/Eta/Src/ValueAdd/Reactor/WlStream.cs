@@ -24,7 +24,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
         private Dictionary<Tuple<long, long>, WlPostTimeoutInfo>? m_PostIdToMsgTable;
         /// list to track post ACK timeouts
         private LinkedList<WlPostTimeoutInfo>? m_PostTimeoutInfoPool;
-        private WlTimeoutTimer? m_RequestTimeoutTimer;
+        internal WlTimeoutTimer? m_RequestTimeoutTimer;
         private Watchlist? m_Watchlist;
         internal ByteBuffer m_stateTextBuffer = new ByteBuffer(256);
 
@@ -33,6 +33,8 @@ namespace LSEG.Eta.ValueAdd.Reactor
         internal GCHandle m_userReqListHandle;
 
         internal Action<WlTimeoutTimer> m_requestTimeoutAction;
+
+        internal int RequestVsRefreshCount = 0;
 
         /// <summary>
         /// Gets or sets a Watchlist
@@ -134,7 +136,16 @@ namespace LSEG.Eta.ValueAdd.Reactor
             RequestPending = false;
             WlHandler = null;
             Watchlist = null;
-            if (UserRequestDlList.Count() > 0) { while (UserRequestDlList.Pop() != null) { } }
+            if (UserRequestDlList.Count() > 0) 
+            {
+                var request = UserRequestDlList.Pop();
+                while (request != null) 
+                { 
+                    if (request is WlItemRequest) { ((WlItemRequest)request).ItemChangeFlags = 0; }
+                    request = UserRequestDlList.Pop();
+                } 
+            }
+            
             m_RequestTimeoutTimer?.ReturnToPool();
             m_RequestTimeoutTimer = null;
             m_stateTextBuffer.Clear();
@@ -335,6 +346,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
                     {
                         if (msg.MsgClass == MsgClasses.REQUEST)
                         {
+                            if (!((IRequestMsg)msg).CheckNoRefresh() && this is WlItemStream) ((WlItemStream)this).RequestVsRefreshCount++;
                             if (msg != RequestMsg)
                             {
                                 CodecReturnCode codecReturnCode;
@@ -440,6 +452,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
         internal virtual void ChannelDown()
         {
             RequestPending = false;
+            RequestVsRefreshCount = 0;
             m_RequestTimeoutTimer?.Stop();
         }
 
@@ -641,6 +654,7 @@ namespace LSEG.Eta.ValueAdd.Reactor
 
                         // notify handler of request timeout
                         WlHandler!.OnRequestTimeout(this);
+                        RequestVsRefreshCount = Math.Max(0, RequestVsRefreshCount - 1);
                     }
                 }
             }
