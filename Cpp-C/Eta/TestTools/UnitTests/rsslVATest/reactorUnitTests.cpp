@@ -6,7 +6,8 @@
  *|-----------------------------------------------------------------------------
  */
 
- #include "reactorUnitTests.h"
+#include "reactorUnitTests.h"
+#include "rtr/rsslReactorImpl.h"
 
 namespace rsslReactorTests
 {
