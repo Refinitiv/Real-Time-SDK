@@ -6,6 +6,7 @@
  *|-----------------------------------------------------------------------------
  */
 
+#include "OmmBaseImpl.h"
 #include "OmmConsumer.h"
 #include "OmmConsumerImpl.h"
 #include "OmmConsumerConfigImpl.h"
@@ -282,9 +283,8 @@ void OmmConsumerImpl::loadDictionary()
 		}
 		else
 		{
-			if (timeOutLengthInMicroSeconds != 0) pWatcher->cancel();
-
-			
+			if (timeOutLengthInMicroSeconds != 0)
+				pWatcher->cancel();
 		}
 	}
 
@@ -610,8 +610,23 @@ void OmmConsumerImpl::removeAllSocket()
 
 Int64 OmmConsumerImpl::dispatch( Int64 timeOut )
 {
-	if ( _activeConfig.operationModel == OmmConsumerConfig::UserDispatchEnum && !_atExit )
-		return rsslReactorDispatchLoop( timeOut, _activeConfig.maxDispatchCountUserThread, _bMsgDispatched );
+	if (_activeConfig.operationModel == OmmConsumerConfig::UserDispatchEnum)
+	{
+		if (!_atExit)
+		{
+			Int64 ret = rsslReactorDispatchLoop(timeOut, _activeConfig.maxDispatchCountUserThread, _bMsgDispatched);
+			if (_callbackExceptionOccurred && _atExit)
+			{
+				throwIueException("User callback initiated exit while dispatching.",
+					OmmInvalidUsageException::InvalidOperationEnum);
+			}
+			return ret;
+		}
+		else
+		{
+			throwIueException("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		}
+	}
 
 	return OmmConsumer::TimeoutEnum;
 }
@@ -656,20 +671,47 @@ UInt64 OmmConsumerImpl::registerClient( const TunnelStreamRequest& tunnelStreamR
 
 RsslReactorCallbackRet OmmConsumerImpl::tunnelStreamStatusEventCallback( RsslTunnelStream* pTunnelStream, RsslTunnelStreamStatusEvent* pTunnelStreamStatusEvent )
 {
-	static_cast<TunnelItem*>( pTunnelStream->userSpecPtr )->getImpl().eventReceived();
-	return static_cast<TunnelItem*>( pTunnelStream->userSpecPtr )->getImpl().getItemCallbackClient().processCallback( pTunnelStream, pTunnelStreamStatusEvent );
+	OmmBaseImpl &impl = static_cast<TunnelItem*>( pTunnelStream->userSpecPtr )->getImpl();
+	impl.eventReceived();
+	try
+	{
+		return impl.getItemCallbackClient().processCallback( pTunnelStream, pTunnelStreamStatusEvent );
+	}
+	catch (...)
+	{
+		impl.handleCallbackException("tunnelStreamStatusEventCallback");
+		return RSSL_RC_CRET_FAILURE;
+	}
 }
 
 RsslReactorCallbackRet OmmConsumerImpl::tunnelStreamDefaultMsgCallback( RsslTunnelStream* pTunnelStream, RsslTunnelStreamMsgEvent* pTunnelStreamMsgEvent )
 {
-	static_cast<TunnelItem*>( pTunnelStream->userSpecPtr )->getImpl().eventReceived();
-	return static_cast<TunnelItem*>( pTunnelStream->userSpecPtr )->getImpl().getItemCallbackClient().processCallback( pTunnelStream, pTunnelStreamMsgEvent );
+	OmmBaseImpl &impl = static_cast<TunnelItem*>( pTunnelStream->userSpecPtr )->getImpl();
+	impl.eventReceived();
+	try
+	{
+		return impl.getItemCallbackClient().processCallback( pTunnelStream, pTunnelStreamMsgEvent );
+	}
+	catch (...)
+	{
+		impl.handleCallbackException("tunnelStreamDefaultMsgCallback");
+		return RSSL_RC_CRET_FAILURE;
+	}
 }
 
 RsslReactorCallbackRet OmmConsumerImpl::tunnelStreamQueueMsgCallback( RsslTunnelStream* pTunnelStream, RsslTunnelStreamQueueMsgEvent* pTunnelStreamQueueMsgEvent )
 {
-	static_cast<TunnelItem*>( pTunnelStream->userSpecPtr )->getImpl().eventReceived();
-	return static_cast<TunnelItem*>( pTunnelStream->userSpecPtr )->getImpl().getItemCallbackClient().processCallback( pTunnelStream, pTunnelStreamQueueMsgEvent );
+	OmmBaseImpl &impl = static_cast<TunnelItem*>( pTunnelStream->userSpecPtr )->getImpl();
+	impl.eventReceived();
+	try
+	{
+		return impl.getItemCallbackClient().processCallback( pTunnelStream, pTunnelStreamQueueMsgEvent );
+	}
+	catch (...)
+	{
+		impl.handleCallbackException("tunnelStreamQueueMsgCallback");
+		return RSSL_RC_CRET_FAILURE;
+	}
 }
 
 void OmmConsumerImpl::createDictionaryCallbackClient( DictionaryCallbackClient*& dictionaryCallbackClient, OmmBaseImpl& impl )
@@ -697,7 +739,7 @@ OmmCommonImpl::ImplementationType OmmConsumerImpl::getImplType()
 void OmmConsumerImpl::getChannelInformation(ChannelInformation& ci) 
 {
 	ci.clear();
-	if (_state == NotInitializedEnum || _pReactorChannel == NULL)
+	if (_state == NotInitializedEnum || _pReactorChannel == NULL || _atExit)
 	{
 		return;
 	}
@@ -708,7 +750,7 @@ void OmmConsumerImpl::getChannelInformation(ChannelInformation& ci)
 void OmmConsumerImpl::getSessionInformation(EmaVector<ChannelInformation>& infoVector) 
 {
 	infoVector.clear();
-	if (_state == NotInitializedEnum || _pRoutingSession == NULL) {
+	if (_state == NotInitializedEnum || _pRoutingSession == NULL || _atExit) {
 		
 		return;
 	}
@@ -736,7 +778,7 @@ void OmmConsumerImpl::getChannelStatistics(ChannelStatistics& cs)
 
 	_userLock.lock();
 
-	if (_state == NotInitializedEnum) 
+	if (_state == NotInitializedEnum || _atExit) 
 	{
 		_userLock.unlock();
 		EmaString temp("No active channel to getChannelStatistics.");
@@ -777,6 +819,13 @@ void OmmConsumerImpl::getChannelStatistics(ChannelStatistics& cs)
 void OmmConsumerImpl::modifyIOCtl(Int32 code, void* value)
 {
 	_userLock.lock();
+
+	if (_atExit)
+	{
+		_userLock.unlock();
+		handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
 
 	if (_pRoutingSession == NULL)
 	{
@@ -1006,6 +1055,13 @@ void OmmConsumerImpl::renewLoginMsgCredentials(LoginMsgCredentialRenewal& creden
 void OmmConsumerImpl::fallbackPreferredHost()
 {
 	_userLock.lock();
+
+	if (_atExit)
+	{
+		_userLock.unlock();
+		handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
 
 	if (_pRoutingSession == NULL)
 	{

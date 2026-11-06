@@ -338,9 +338,10 @@ RsslRet rsslWatchlistDispatch(RsslWatchlist *pWatchlist, RsslInt64 currentTime,
 					/* ... and service cache is not empty. */
 					if (serviceList.serviceCount == 0 && pWatchlistImpl->base.pServiceCache->_serviceList.count > 0)
 					{
-						wlSendServiceListToRequest(&pWatchlistImpl->base, &pWatchlistImpl->directory,
+						if ((ret = wlSendServiceListToRequest(&pWatchlistImpl->base, &pWatchlistImpl->directory,
 							pDirectoryRequest, NULL, 0,
-							pErrorInfo);
+							pErrorInfo)) != RSSL_RET_SUCCESS)
+							return ret;
 					}
 				}
 				else
@@ -357,9 +358,12 @@ RsslRet rsslWatchlistDispatch(RsslWatchlist *pWatchlist, RsslInt64 currentTime,
 				}
 
 				if (serviceList.serviceCount)
-					wlSendServiceListToRequest(&pWatchlistImpl->base, &pWatchlistImpl->directory,
+				{
+					if ((ret = wlSendServiceListToRequest(&pWatchlistImpl->base, &pWatchlistImpl->directory,
 							pDirectoryRequest, serviceList.serviceList, serviceList.serviceCount, 
-							pErrorInfo);
+							pErrorInfo)) != RSSL_RET_SUCCESS)
+						return ret;
+				}
 				
 				break;
 			}

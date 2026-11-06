@@ -2,7 +2,7 @@
  *|            This source code is provided under the Apache 2.0 license
  *|  and is provided AS IS with no warranty or guarantee of fit for purpose.
  *|                See the project's LICENSE.md for details.
- *|           Copyright (C) 2015,2019-2020,2024 LSEG. All rights reserved.
+ *|           Copyright (C) 2015,2019-2020,2024,2026 LSEG. All rights reserved.
  *|-----------------------------------------------------------------------------
  */
 
@@ -79,4 +79,45 @@ void throwJConverterException(const char* text, Int32 errorCode,
 	RsslReactorChannel* reactorChannel, ClientSession* clientSession, OmmProvider* provider)
 {
 	OmmJsonConverterExceptionImpl::throwException(text, errorCode, reactorChannel, clientSession, provider);
+}
+
+// Centralized exception handling for callbacks. This must be called only from within a catch
+// block while an exception is actively being handled. It inspects and logs the active exception
+// WITHOUT affecting it: like printf, it is a pure side-effect. It never rethrows and never
+// consumes the active exception, so the caller may use a bare "throw;" afterwards to propagate
+// it, or simply return to suppress it. Calling it without an active exception invokes
+// std::terminate().
+EmaString s_handleCallbackException(const char* callbackName)
+{
+	EmaString exceptionText;
+
+	exceptionText.set("Unhandled callback exception caught in ")
+		.append(callbackName)
+		.append(". Exception details: ");
+
+	// Recover the original exception type for logging only. The nested "throw;" rethrows the
+	// currently handled exception so we can inspect its type; the nested catch blocks handle
+	// that rethrow WITHOUT rethrowing again, leaving the outer active exception untouched.
+	try
+	{
+		throw;
+	}
+	catch (const OmmException& exc)
+	{
+		exceptionText.append("OmmException type=").append(exc.getExceptionTypeAsString()).append(" text=").append(exc.getText());
+	}
+	catch (const std::exception& exc)
+	{
+		exceptionText.append("std::exception text=").append(exc.what());
+	}
+	catch (const char* text)
+	{
+		exceptionText.append("const char* exception text=").append(text);
+	}
+	catch (...)
+	{
+		exceptionText.append("Unknown exception");
+	}
+
+	return exceptionText;
 }

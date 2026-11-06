@@ -144,9 +144,8 @@ Data* Decoder::setRsslData(Data** pLoadPool, RsslDataType rsslType, RsslDecodeIt
 			&decodeIter, pDecodeIter->_majorVersion, pDecodeIter->_minorVersion);
 		if (retCode != RSSL_RET_SUCCESS)
 		{
-			setErrorData(pLoadPool[DataType::ErrorEnum], OmmError::IteratorSetFailureEnum,
+			return setErrorData(pLoadPool[DataType::ErrorEnum], OmmError::IteratorSetFailureEnum,
 				pDecodeIter, pRsslBuffer);
-			return pLoadPool[DataType::ErrorEnum];
 		}
 
 		retCode = rsslSetDecodeIteratorBuffer(&decodeIter, pRsslBuffer);

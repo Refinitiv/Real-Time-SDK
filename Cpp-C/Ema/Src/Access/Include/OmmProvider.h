@@ -175,8 +175,9 @@ public :
 	*/
 	enum DispatchReturn
 	{
-		TimeoutEnum = -1,		/*!< no message was dispatch on this dispatch call */
-		DispatchedEnum = 0		/*!< a message was dispatched on this dispatch call */
+		DispatchFailureEnum = -2,	/*!< dispatch failure or network error */
+		TimeoutEnum = -1,			/*!< no message was dispatch on this dispatch call */
+		DispatchedEnum = 0			/*!< a message was dispatched on this dispatch call */
 	};
 
 	///@name Constructor

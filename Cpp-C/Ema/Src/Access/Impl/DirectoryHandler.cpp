@@ -110,8 +110,16 @@ RsslReactorCallbackRet DirectoryHandler::directoryCallback(RsslReactor* pReactor
 				ommServerBaseImpl->ommProviderEvent._provider = ommServerBaseImpl->getProvider();
 				ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
-				ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
-				ommServerBaseImpl->_pOmmProviderClient->onGenericMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+				try
+				{
+					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+					ommServerBaseImpl->_pOmmProviderClient->onGenericMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+				}
+				catch (...)
+				{
+					ommServerBaseImpl->handleCallbackException("DirectoryHandler::directoryCallback(RSSL_MC_GENERIC)");
+					return RSSL_RC_CRET_FAILURE;
+				}
 			}
 
 			return RSSL_RC_CRET_SUCCESS;
@@ -204,8 +212,17 @@ RsslReactorCallbackRet DirectoryHandler::directoryCallback(RsslReactor* pReactor
 						}
 
 						ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
-						ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
-						ommServerBaseImpl->_pOmmProviderClient->onReqMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+
+						try
+						{
+							ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+							ommServerBaseImpl->_pOmmProviderClient->onReqMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+						}
+						catch (...)
+						{
+							ommServerBaseImpl->handleCallbackException("DirectoryHandler::directoryCallback(RDM_DR_MT_REQUEST)");
+							return RSSL_RC_CRET_FAILURE;
+						}
 					}
 					else
 					{
@@ -222,8 +239,17 @@ RsslReactorCallbackRet DirectoryHandler::directoryCallback(RsslReactor* pReactor
 					if (ommServerBaseImpl->getDirectoryHandler()._apiAdminControl == false)
 					{
 						ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
-						ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
-						ommServerBaseImpl->_pOmmProviderClient->onReissue(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+
+						try
+						{
+							ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+							ommServerBaseImpl->_pOmmProviderClient->onReissue(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+						}
+						catch (...)
+						{
+							ommServerBaseImpl->handleCallbackException("DirectoryHandler::directoryCallback(RDM_DR_MT_REQUEST)");
+							return RSSL_RC_CRET_FAILURE;
+						}
 					}
 					else
 					{
@@ -250,7 +276,10 @@ RsslReactorCallbackRet DirectoryHandler::directoryCallback(RsslReactor* pReactor
 				{
 					if (ommServerBaseImpl->getDirectoryHandler()._apiAdminControl == false)
 					{
-						ommServerBaseImpl->getDirectoryHandler().notifyOnClose(pRDMDirectoryMsgEvent->baseMsgEvent.pRsslMsg, itemInfo);
+						if (ommServerBaseImpl->getDirectoryHandler().notifyOnClose(pRDMDirectoryMsgEvent->baseMsgEvent.pRsslMsg, itemInfo) != RSSL_RC_CRET_SUCCESS)
+						{
+							return RSSL_RC_CRET_FAILURE;
+						}
 					}
 
 					ommServerBaseImpl->getDirectoryHandler().removeItemInfo(itemInfo);
@@ -286,8 +315,16 @@ RsslReactorCallbackRet DirectoryHandler::directoryCallback(RsslReactor* pReactor
 				ommServerBaseImpl->ommProviderEvent._provider = ommServerBaseImpl->getProvider();
 				ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
-				ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
-				ommServerBaseImpl->_pOmmProviderClient->onGenericMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+				try
+				{
+					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+					ommServerBaseImpl->_pOmmProviderClient->onGenericMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+				}
+				catch (...)
+				{
+					ommServerBaseImpl->handleCallbackException("DirectoryHandler::directoryCallback(RDM_DR_MT_CONSUMER_STATUS)");
+					return RSSL_RC_CRET_FAILURE;
+				}
 			}
 
 			return RSSL_RC_CRET_SUCCESS;
@@ -310,7 +347,10 @@ RsslReactorCallbackRet DirectoryHandler::directoryCallback(RsslReactor* pReactor
 			{
 				if (ommServerBaseImpl->getDirectoryHandler()._apiAdminControl == false)
 				{
-					ommServerBaseImpl->getDirectoryHandler().notifyOnClose(pRDMDirectoryMsgEvent->baseMsgEvent.pRsslMsg, itemInfo);
+					if (ommServerBaseImpl->getDirectoryHandler().notifyOnClose(pRDMDirectoryMsgEvent->baseMsgEvent.pRsslMsg, itemInfo) != RSSL_RC_CRET_SUCCESS)
+					{
+						return RSSL_RC_CRET_FAILURE;
+					}
 				}
 
 				ommServerBaseImpl->getDirectoryHandler().removeItemInfo(itemInfo);
@@ -345,7 +385,7 @@ RsslReactorCallbackRet DirectoryHandler::directoryCallback(RsslReactor* pReactor
 	return RSSL_RC_CRET_SUCCESS;
 }
 
-void DirectoryHandler::notifyOnClose(RsslMsg* pRsslMsg, ItemInfo* itemInfo)
+RsslReactorCallbackRet DirectoryHandler::notifyOnClose(RsslMsg* pRsslMsg, ItemInfo* itemInfo)
 {
 	_pOmmServerBaseImpl->_reqMsg.clear();
 	_pOmmServerBaseImpl->_reqMsg.initialImage(false);
@@ -375,8 +415,18 @@ void DirectoryHandler::notifyOnClose(RsslMsg* pRsslMsg, ItemInfo* itemInfo)
 	_pOmmServerBaseImpl->ommProviderEvent._provider = _pOmmServerBaseImpl->getProvider();
 	_pOmmServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
-	_pOmmServerBaseImpl->_pOmmProviderClient->onAllMsg(_pOmmServerBaseImpl->_reqMsg, _pOmmServerBaseImpl->ommProviderEvent);
-	_pOmmServerBaseImpl->_pOmmProviderClient->onClose(_pOmmServerBaseImpl->_reqMsg, _pOmmServerBaseImpl->ommProviderEvent);
+	try
+	{
+		_pOmmServerBaseImpl->_pOmmProviderClient->onAllMsg(_pOmmServerBaseImpl->_reqMsg, _pOmmServerBaseImpl->ommProviderEvent);
+		_pOmmServerBaseImpl->_pOmmProviderClient->onClose(_pOmmServerBaseImpl->_reqMsg, _pOmmServerBaseImpl->ommProviderEvent);
+	}
+	catch (...)
+	{
+		_pOmmServerBaseImpl->handleCallbackException("DirectoryHandler::notifyOnClose()");
+		return RSSL_RC_CRET_FAILURE;
+	}
+
+	return RSSL_RC_CRET_SUCCESS;
 }
 
 DirectoryHandler* DirectoryHandler::create(OmmServerBaseImpl* ommServerBaseImpl)

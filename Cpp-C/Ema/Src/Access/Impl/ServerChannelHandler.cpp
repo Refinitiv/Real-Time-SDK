@@ -2,7 +2,7 @@
  *|            This source code is provided under the Apache 2.0 license
  *|  and is provided AS IS with no warranty or guarantee of fit for purpose.
  *|                See the project's LICENSE.md for details.
- *|           Copyright (C) 2016-2022,2024 LSEG. All rights reserved.
+ *|           Copyright (C) 2016-2022,2024,2026 LSEG. All rights reserved.
  *|-----------------------------------------------------------------------------
  */
 
@@ -452,7 +452,7 @@ void ServerChannelHandler::closeChannel(RsslReactorChannel* pRsslReactorChannel)
 
 			_pOmmServerBaseImpl->getUserMutex().lock();
 
-			if (&_pOmmServerBaseImpl->getOmmLoggerClient()) 
+			if (_pOmmServerBaseImpl->hasLoggerClient())
 				_pOmmServerBaseImpl->getOmmLoggerClient().log(_clientName, OmmLoggerClient::ErrorEnum, temp);
 
 			_pOmmServerBaseImpl->getUserMutex().unlock();

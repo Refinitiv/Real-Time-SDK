@@ -45,13 +45,15 @@ class ErrorClientHandler;
 class OmmCommonImpl
 {
 public:
-		OmmCommonImpl() {
+		OmmCommonImpl()
+		{
 #ifdef USING_POLL
 			_eventFds = NULL;
 			_eventFdsCount = 0;
 			_eventFdsCapacity = 0;
 			_pipeReadEventFdsIdx = -1;
 #endif
+			_callbackExceptionOccurred = false;
 		}
 
 		virtual ~OmmCommonImpl() {}
@@ -79,6 +81,8 @@ public:
 
 		virtual OmmLoggerClient& getOmmLoggerClient() = 0;
 
+		virtual bool hasLoggerClient() const = 0;
+
 		virtual ErrorClientHandler& getErrorClientHandler() = 0;
 
 		virtual bool hasErrorClientHandler() const = 0;
@@ -89,7 +93,11 @@ public:
 
 		virtual Mutex& getUserMutex() = 0;
 
-		virtual bool isAtExit() = 0;
+		virtual bool isAtExit() const = 0;
+		virtual void setAtExit() = 0;
+		virtual bool isApiDispatching() const = 0;
+
+		void handleCallbackException(const char* callbackName);
 
 #ifdef USING_POLL
   void removeFd( int );
@@ -104,6 +112,8 @@ protected:
   nfds_t			_eventFdsCapacity;
   int				_pipeReadEventFdsIdx;
 #endif
+  // Whether a callback exception has occurred
+  bool _callbackExceptionOccurred;
 
   template <typename ConfigImplT, typename OmmConfigT>
   void handlePoolConfig(ConfigImplT& pConfigImpl, OmmConfigT& activeConfig)

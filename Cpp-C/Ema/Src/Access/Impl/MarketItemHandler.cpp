@@ -86,42 +86,45 @@ RsslReactorCallbackRet MarketItemHandler::itemCallback(RsslReactor* pReactor, Rs
 
 	RsslMsg *pRsslMsg = pMsgEvent->pRsslMsg;
 
-	if (!pRsslMsg)
+	try
 	{
-		if (OmmLoggerClient::ErrorEnum >= ommServerBaseImpl->getActiveConfig().loggerConfig.minLoggerSeverity)
+
+		if (!pRsslMsg)
 		{
-			RsslErrorInfo *pError = pMsgEvent->pErrorInfo;
-			EmaString temp("Received error message.");
-			temp.append(CR).append("Error Text ").append(pError->rsslError.text)
-				.append(CR).append("Client handle ").append(clientSession->getClientHandle())
-				.append(CR).append("Instance Name ").append(ommServerBaseImpl->getInstanceName());
-				
-			ommServerBaseImpl->getOmmLoggerClient().log(_clientName, OmmLoggerClient::ErrorEnum, temp);
+			if (OmmLoggerClient::ErrorEnum >= ommServerBaseImpl->getActiveConfig().loggerConfig.minLoggerSeverity)
+			{
+				RsslErrorInfo *pError = pMsgEvent->pErrorInfo;
+				EmaString temp("Received error message.");
+				temp.append(CR).append("Error Text ").append(pError->rsslError.text)
+					.append(CR).append("Client handle ").append(clientSession->getClientHandle())
+					.append(CR).append("Instance Name ").append(ommServerBaseImpl->getInstanceName());
+					
+				ommServerBaseImpl->getOmmLoggerClient().log(_clientName, OmmLoggerClient::ErrorEnum, temp);
+			}
+
+			return RSSL_RC_CRET_SUCCESS;
 		}
 
-		return RSSL_RC_CRET_SUCCESS;
-	}
-
-	if (!ommServerBaseImpl->getActiveConfig().acceptMessageWithoutBeingLogin && !clientSession->isLogin())
-	{
-		EmaString temp("Message rejected - there is no logged in user for this session.");
-
-		ommServerBaseImpl->getMarketItemHandler().sendRejectMessage(pReactorChannel, pRsslMsg, RSSL_SC_USAGE_ERROR, temp);
-
-		if (OmmLoggerClient::VerboseEnum >= ommServerBaseImpl->getActiveConfig().loggerConfig.minLoggerSeverity)
+		if (!ommServerBaseImpl->getActiveConfig().acceptMessageWithoutBeingLogin && !clientSession->isLogin())
 		{
-			temp.append(CR).append("Stream Id ").append(pRsslMsg->msgBase.streamId)
-				.append(CR).append("Client handle ").append(clientSession->getClientHandle())
-				.append(CR).append("Instance Name ").append(ommServerBaseImpl->getInstanceName());
+			EmaString temp("Message rejected - there is no logged in user for this session.");
 
-			ommServerBaseImpl->getOmmLoggerClient().log(_clientName, OmmLoggerClient::VerboseEnum, temp);
+			ommServerBaseImpl->getMarketItemHandler().sendRejectMessage(pReactorChannel, pRsslMsg, RSSL_SC_USAGE_ERROR, temp);
+
+			if (OmmLoggerClient::VerboseEnum >= ommServerBaseImpl->getActiveConfig().loggerConfig.minLoggerSeverity)
+			{
+				temp.append(CR).append("Stream Id ").append(pRsslMsg->msgBase.streamId)
+					.append(CR).append("Client handle ").append(clientSession->getClientHandle())
+					.append(CR).append("Instance Name ").append(ommServerBaseImpl->getInstanceName());
+
+				ommServerBaseImpl->getOmmLoggerClient().log(_clientName, OmmLoggerClient::VerboseEnum, temp);
+			}
+
+			return RSSL_RC_CRET_SUCCESS;
 		}
 
-		return RSSL_RC_CRET_SUCCESS;
-	}
-
-	switch (pRsslMsg->msgBase.msgClass)
-	{
+		switch (pRsslMsg->msgBase.msgClass)
+		{
 		case RSSL_MC_REQUEST:
 		{
 			if (OmmLoggerClient::VerboseEnum >= ommServerBaseImpl->getActiveConfig().loggerConfig.minLoggerSeverity)
@@ -160,7 +163,10 @@ RsslReactorCallbackRet MarketItemHandler::itemCallback(RsslReactor* pReactor, Rs
 
 					if (itemInfo)
 					{
-						ommServerBaseImpl->getMarketItemHandler().notifyOnClose(pRsslMsg, itemInfo);
+						if (ommServerBaseImpl->getMarketItemHandler().notifyOnClose(pRsslMsg, itemInfo) != RSSL_RC_CRET_SUCCESS)
+						{
+							return RSSL_RC_CRET_FAILURE;
+						}
 					}
 
 					break;
@@ -201,7 +207,10 @@ RsslReactorCallbackRet MarketItemHandler::itemCallback(RsslReactor* pReactor, Rs
 
 					if (itemInfo)
 					{
-						ommServerBaseImpl->getMarketItemHandler().notifyOnClose(pRsslMsg, itemInfo);
+						if (ommServerBaseImpl->getMarketItemHandler().notifyOnClose(pRsslMsg, itemInfo) != RSSL_RC_CRET_SUCCESS)
+						{
+							return RSSL_RC_CRET_FAILURE;
+						}
 					}
 
 					break;
@@ -251,7 +260,10 @@ RsslReactorCallbackRet MarketItemHandler::itemCallback(RsslReactor* pReactor, Rs
 
 					if (itemInfo)
 					{
-						ommServerBaseImpl->getMarketItemHandler().notifyOnClose(pRsslMsg, itemInfo);
+						if (ommServerBaseImpl->getMarketItemHandler().notifyOnClose(pRsslMsg, itemInfo) != RSSL_RC_CRET_SUCCESS)
+						{
+							return RSSL_RC_CRET_FAILURE;
+						}
 					}
 
 					break;
@@ -336,7 +348,10 @@ RsslReactorCallbackRet MarketItemHandler::itemCallback(RsslReactor* pReactor, Rs
 
 								if (itemInfo)
 								{
-									ommServerBaseImpl->getMarketItemHandler().notifyOnClose(pRsslMsg, itemInfo);
+									if (ommServerBaseImpl->getMarketItemHandler().notifyOnClose(pRsslMsg, itemInfo) != RSSL_RC_CRET_SUCCESS)
+									{
+										return RSSL_RC_CRET_FAILURE;
+									}
 								}
 
 								break;
@@ -385,7 +400,10 @@ RsslReactorCallbackRet MarketItemHandler::itemCallback(RsslReactor* pReactor, Rs
 
 			if (itemInfo)
 			{
-				ommServerBaseImpl->getMarketItemHandler().notifyOnClose(pRsslMsg, itemInfo);
+				if (ommServerBaseImpl->getMarketItemHandler().notifyOnClose(pRsslMsg, itemInfo) != RSSL_RC_CRET_SUCCESS)
+				{
+					return RSSL_RC_CRET_FAILURE;
+				}
 			}
 
 			break;
@@ -550,12 +568,18 @@ RsslReactorCallbackRet MarketItemHandler::itemCallback(RsslReactor* pReactor, Rs
 				ommServerBaseImpl->getOmmLoggerClient().log(_clientName, OmmLoggerClient::ErrorEnum, temp);
 			}
 		}
-	}
+		} // switch
 
-	return RSSL_RC_CRET_SUCCESS;
+		return RSSL_RC_CRET_SUCCESS;
+	}
+	catch (...)
+	{
+		ommServerBaseImpl->handleCallbackException("MarketItemHandler::itemCallback");
+		return RSSL_RC_CRET_FAILURE;
+	}
 }
 
-void MarketItemHandler::notifyOnClose(RsslMsg* pRsslMsg, ItemInfo* itemInfo)
+RsslReactorCallbackRet MarketItemHandler::notifyOnClose(RsslMsg* pRsslMsg, ItemInfo* itemInfo)
 {
 	_pOmmServerBaseImpl->_reqMsg.clear();
 	_pOmmServerBaseImpl->_reqMsg.initialImage(false);
@@ -596,10 +620,20 @@ void MarketItemHandler::notifyOnClose(RsslMsg* pRsslMsg, ItemInfo* itemInfo)
 	_pOmmServerBaseImpl->ommProviderEvent._provider = _pOmmServerBaseImpl->getProvider();
 	_pOmmServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
-	_pOmmServerBaseImpl->_pOmmProviderClient->onAllMsg(_pOmmServerBaseImpl->_reqMsg, _pOmmServerBaseImpl->ommProviderEvent);
-	_pOmmServerBaseImpl->_pOmmProviderClient->onClose(_pOmmServerBaseImpl->_reqMsg, _pOmmServerBaseImpl->ommProviderEvent);
+	try
+	{
+		_pOmmServerBaseImpl->_pOmmProviderClient->onAllMsg(_pOmmServerBaseImpl->_reqMsg, _pOmmServerBaseImpl->ommProviderEvent);
+		_pOmmServerBaseImpl->_pOmmProviderClient->onClose(_pOmmServerBaseImpl->_reqMsg, _pOmmServerBaseImpl->ommProviderEvent);
+	}
+	catch (...)
+	{
+		_pOmmServerBaseImpl->handleCallbackException("MarketItemHandler::notifyOnClose");
+		return RSSL_RC_CRET_FAILURE;
+	}
 
 	_pOmmServerBaseImpl->removeItemInfo(itemInfo, true);
+
+	return RSSL_RC_CRET_SUCCESS;
 }
 
 void MarketItemHandler::sendRejectMessage(RsslReactorChannel* reactorChannel, RsslMsg* pRsslMsg, RsslStateCodes stateCode, EmaString& stateText)

@@ -6,45 +6,67 @@
  *|-----------------------------------------------------------------------------
  */
 
-#include "rtr/rsslReactor.h"
-#include "testFramework.h"
-#include "gtest/gtest.h"
-#include "rtr/rsslVAUtils.h"
-#include "rtr/rsslNotifier.h"
+ #include "reactorUnitTests.h"
 
-#include "rtr/rsslQueue.h"
-#include "rtr/rsslEventSignal.h"
+namespace rsslReactorTests
+{
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <errno.h>
-#include <ctype.h>
-#include "rtr/rsslThread.h"
-#include "rtr/rsslGetTime.h"
-#ifndef NO_ETA_CPU_BIND
-#include "rtr/rsslBindThread.h"
-#include "rtr/bindthread.h"
-#endif
+// vars {
+RsslErrorInfo rsslErrorInfo;
+RsslCreateReactorOptions mOpts;
+RsslBindOptions bindOpts[2];
+RsslReactorConnectOptions connectOpts[2];
+RsslReactorAcceptOptions acceptOpts;
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <time.h>
-#define strtok_r strtok_s
-#undef FD_SETSIZE
-#define FD_SETSIZE 6400
-#else
-//#define FD_SETSIZE 6400
-#include <sys/time.h>
-#include <sys/types.h>
-#include <sys/timeb.h>
-#include <sys/resource.h>
-#include <unistd.h>
-#endif
+RsslReactorOMMConsumerRole ommConsumerRole;
+RsslReactorOMMProviderRole ommProviderRole;
+RsslReactorOMMNIProviderRole ommNIProviderRole;
 
-#ifndef INSTANTIATE_TEST_SUITE_P
-#define INSTANTIATE_TEST_SUITE_P INSTANTIATE_TEST_CASE_P
-#endif
+RsslEncodeIterator eIter;
+
+RsslRDMLoginRequest loginRequest;
+RsslRDMLoginRefresh loginRefresh;
+RsslRDMLoginStatus loginSuspectStatus;
+
+RsslRDMDirectoryRequest directoryRequest;
+RsslRDMDirectoryRefresh directoryRefresh;
+RsslBuffer fieldDictionaryName = { 6, const_cast<char*>("RWFFld") };
+RsslBuffer enumDictionaryName = { 7, const_cast<char*>("RWFEnum") };
+RsslBuffer dictionariesProvidedList[] = {{ 6, const_cast<char*>("RWFFld") }, { 7, const_cast<char*>("RWFEnum") }}; 
+RsslUInt32 dictionariesProvidedCount = 2;
+RsslBuffer itemName = { 5, const_cast<char*>("IBM.N") };
+RsslRDMService directoryService;
+
+char enumDictionaryText[] =
+	"!tag Filename    ENUMTYPE.001\n"
+	"!tag Desc        Marketstream enumerated tables\n"
+	"!tag RT_Version  4.00\n"
+	"!tag DT_Version  12.11\n"
+	"!tag Date        13-Aug-2010\n"
+	"PRCTCK_1      14\n"
+	"      0          \" \"   no tick\n"
+	"      1         #DE#   up tick or zero uptick\n"
+	"      2         #FE#   down tick or zero downtick\n"
+	"      3          \" \"   unchanged tick\n";
+
+char fieldDictionaryText[] =
+	"!tag Filename  RWF.DAT\n"
+	"!tag Desc      RDFD RWF field set\n"
+	"!tag Type      1\n"
+	"!tag Version   4.00.11\n"
+	"!tag Build     002\n"
+	"!tag Date      17-Sep-2010\n"
+	"PROD_PERM  \"PERMISSION\"             1  NULL        INTEGER             5  UINT64           2\n"
+	"RDNDISPLAY \"DISPLAYTEMPLATE\"        2  NULL        INTEGER             3  UINT64           1\n";
+
+RsslDataDictionary dataDictionary;
+RsslRDMDictionaryRefresh fieldDictionaryRefresh, enumDictionaryRefresh;
+
+MyReactor myReactors[2];
+RsslServer* pServer[2];
+MyReactor *pConsMon = &myReactors[0], *pProvMon = &myReactors[1];
+RsslReactorChannel *pConsCh[1], *pProvCh[1];
+// } vars
 
 void time_sleep(int millisec)
 {
@@ -61,216 +83,15 @@ void time_sleep(int millisec)
 #endif
 }
 
-#define MAX_REACTOR_CONS (FD_SETSIZE/3)
-
-/* When we dispatch, we will copy whatever message we got from the callback
- * so we can verify it's what we expected. */
-
-typedef enum
-{
-	MUT_MSG_NONE,
-	MUT_MSG_CONN,
-	MUT_MSG_RDM,
-	MUT_MSG_RSSL
-} MutMsgType;
-
-/* Note: Keeping things simple for now -- using a struct and not a union for this */
-typedef struct
-{
-	MutMsgType mutMsgType;
-	RsslReactorChannelEvent channelEvent;
-	RsslRDMMsg  rdmMsg;
-
-	char memoryBlock[4000];
-	RsslBuffer memoryBuffer;
-
-	char rsslMsgBlock[4000];
-	RsslBuffer rsslMsgBuffer;
-	RsslMsg *pRsslMsg;
-
-	RsslReactorChannel *pReactorChannel;
-
-	/* Count for number of times the callback has been invoked */
-	int msgCount;
-
-} MutMsg;
-
 void clearMutMsg(MutMsg *pMutMsg)
 {
 	pMutMsg->mutMsgType = MUT_MSG_NONE;
 }
 
-
-typedef struct
-{
-	RsslReactor *pReactor;
-	MutMsg mutMsg;
-	fd_set readFds, writeFds, exceptFds;
-	RsslBool closeConnections; /* Automatically close connections when they go down(return RSSL_RC_CRET_CLOSE instead of RSSL_RC_CRET_SUCCESS) */
-	RsslInt32 reconnectAttempts; /* For some callbacks, means an additional connection will be added in the callback */
-	RsslRet previousDispatchRet;
-	RsslNotifier *pNotifier; /* Notifier the test will use for this reactor's descriptors. If not set, it will use select() for notification. */
-	RsslNotifierEvent *pReactorNotifierEvent; /* Notification for the Reactor's event queue. */
-
-	RsslInt32 channelDownEventCount; /* Number of channel-down events received. */
-	RsslInt32 channelDownReconnectingEventCount; /* Number of channel-down-reconnecting events received. */
-
-	RsslInt32 numOfAuthTokenInfoCount; /* Number of authentication token received. */
-	RsslInt32 numOfAuthTokenInfoErrorCount; /* Number of authentication token error received. */
-	RsslInt32 authTokenInfoErrorTextLength; /* The length of the error message if any. */
-	RsslUInt32 authEventStatusCode; /* The HTTP status code */
-
-} MyReactor;
-
-typedef struct
-{
-	MyReactor *pMyReactor;
-	RsslReactorChannel *pReactorChannel;
-	RsslBool isServer;
-
-	/* Used by Multithreaded dispatch test */
-	RsslInt32 msgsToSend;
-	RsslInt32 msgsToRecv;
-
-	RsslNotifierEvent *pNotifierEvent; /* Notification for the reactorChannel. */
-} MyReactorChannel;
-
-/*These copy of structures from Reactor structures need to be used for casting in reactorUnitTests_EventPoolSize
-@ATTENTION! 
-@These structures would be modified if the original (from Reactor) structures were modified!
-*/
-typedef struct 
-{
-	RsslQueue eventPool;
-	RsslQueue eventQueue;
-	RsslMutex eventPoolLock;
-	RsslMutex eventQueueLock;
-	void *pLastEvent;
-	void *pParentGroup;
-	RsslQueueLink readyEventQueueLink;
-	RsslBool isInActiveEventQueueGroup;
-}MyReactorEventQueue;
-
-typedef struct 
-{
-	RsslQueue readyEventQueueGroup;
-	RsslMutex lock;
-	RsslEventSignal eventSignal;
-}MyReactorEventQueueGroup;
-
-typedef struct 
-{
-	RsslQueue initializingChannels;	
-	RsslQueue activeChannels;			
-	RsslQueue inactiveChannels;			
-	RsslQueue reconnectingChannels;
-	RsslQueue disposableRestHandles; 
-	RsslNotifier *pNotifier; 
-	RsslNotifierEvent *pQueueNotifierEvent;	
-	RsslInt64 lastRecordedTimeMs;
-	RsslThreadId thread;
-	MyReactorEventQueue workerQueue;
-}MyRsslReactorWorker;
-
-typedef struct 
-{
-	RsslReactor reactor;							
-	void *channelPoolArray;
-	RsslQueue channelPool;				
-	RsslQueue initializingChannels;	
-	RsslQueue activeChannels;			
-	RsslQueue inactiveChannels;			
-	RsslQueue closingChannels;			
-	RsslQueue reconnectingChannels;		
-	RsslThreadId thread;
-	MyReactorEventQueue reactorEventQueue; 
-	RsslNotifier *pNotifier; 
-	RsslNotifierEvent *pQueueNotifierEvent; 
-	RsslBuffer memoryBuffer;
-	RsslInt64 lastRecordedTimeMs;
-	RsslInt32 channelCount;			
-	RsslInt32 maxEventsInPool;
-	RsslBool sendJsonConvError;
-	RsslMutex interfaceLock; 
-	RsslBool inReactorFunction;
-	MyReactorEventQueueGroup activeEventQueueGroup;
-	MyRsslReactorWorker reactorWorker;			
-}MyReactorImpl;
-
-
-static RsslReactorCallbackRet channelEventCallback(RsslReactor *pReactor, RsslReactorChannel *pReactorChannel, RsslReactorChannelEvent *pEvent);
-static RsslReactorCallbackRet defaultMsgCallback(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslMsgEvent* pInfo);
-static RsslReactorCallbackRet loginMsgCallback(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslRDMLoginMsgEvent *pInfo);
-static RsslReactorCallbackRet authTokenEventCallback(RsslReactor *pReactor, RsslReactorChannel *pReactorChannel, RsslReactorAuthTokenEvent *pAuthTokenEvent);
-static RsslReactorCallbackRet serviceEndpointEventCallback(RsslReactor *pReactor, RsslReactorServiceEndpointEvent *pServiceEndpointEvent);
-static RsslReactorCallbackRet serviceEndpointEventCallbackForError(RsslReactor *pReactor, RsslReactorServiceEndpointEvent *pServiceEndpointEvent);
-static RsslReactorCallbackRet serviceEndpointEventCallbackMultiUserSpec(RsslReactor* pReactor, RsslReactorServiceEndpointEvent* pServiceEndpointEvent);
-static RsslReactorCallbackRet serviceEndpointEventCallbackForErrorMultiUserSpec(RsslReactor* pReactor, RsslReactorServiceEndpointEvent* pServiceEndpointEvent);
-static RsslRet dispatchEvent(MyReactor *pMyReactor, RsslUInt32 timeoutMsec);
-
 void clearMyReactor(MyReactor *pMyReactor)
 {
 	memset(pMyReactor, 0, sizeof(MyReactor));
 }
-
-static MyReactor myReactors[2];
-static RsslServer* pServer[2];
-static MyReactor *pConsMon = &myReactors[0], *pProvMon = &myReactors[1];
-static RsslReactorChannel *pConsCh[1], *pProvCh[1];
-
-static void cleanupReactors(RsslBool sameReactor);
-
-static void initReactors(RsslCreateReactorOptions *pOpts, RsslBool sameReactor);
-
-static RsslErrorInfo rsslErrorInfo;
-static RsslCreateReactorOptions mOpts;
-static RsslBindOptions bindOpts[2];
-static RsslReactorConnectOptions connectOpts[2];
-static RsslReactorAcceptOptions acceptOpts;
-
-static RsslReactorOMMConsumerRole ommConsumerRole;
-static RsslReactorOMMProviderRole ommProviderRole;
-static RsslReactorOMMNIProviderRole ommNIProviderRole;
-
-static RsslEncodeIterator eIter;
-
-static RsslRDMLoginRequest loginRequest;
-static RsslRDMLoginRefresh loginRefresh;
-static RsslRDMLoginStatus loginSuspectStatus;
-
-static RsslRDMDirectoryRequest directoryRequest;
-static RsslRDMDirectoryRefresh directoryRefresh;
-static RsslBuffer fieldDictionaryName = { 6, const_cast<char*>("RWFFld") };
-static RsslBuffer enumDictionaryName = { 7, const_cast<char*>("RWFEnum") };
-static RsslBuffer dictionariesProvidedList[] = {{ 6, const_cast<char*>("RWFFld") }, { 7, const_cast<char*>("RWFEnum") }}; 
-RsslUInt32 dictionariesProvidedCount = 2;
-static RsslBuffer itemName = { 5, const_cast<char*>("IBM.N") };
-static RsslRDMService directoryService;
-
-static char enumDictionaryText[] =
-	"!tag Filename    ENUMTYPE.001\n"
-	"!tag Desc        Marketstream enumerated tables\n"
-	"!tag RT_Version  4.00\n"
-	"!tag DT_Version  12.11\n"
-	"!tag Date        13-Aug-2010\n"
-	"PRCTCK_1      14\n"
-	"      0          \" \"   no tick\n"
-	"      1         #DE#   up tick or zero uptick\n"
-	"      2         #FE#   down tick or zero downtick\n"
-	"      3          \" \"   unchanged tick\n";
-
-static char fieldDictionaryText[] =
-	"!tag Filename  RWF.DAT\n"
-	"!tag Desc      RDFD RWF field set\n"
-	"!tag Type      1\n"
-	"!tag Version   4.00.11\n"
-	"!tag Build     002\n"
-	"!tag Date      17-Sep-2010\n"
-	"PROD_PERM  \"PERMISSION\"             1  NULL        INTEGER             5  UINT64           2\n"
-	"RDNDISPLAY \"DISPLAYTEMPLATE\"        2  NULL        INTEGER             3  UINT64           1\n";
-
-static RsslDataDictionary dataDictionary;
-static RsslRDMDictionaryRefresh fieldDictionaryRefresh, enumDictionaryRefresh;
 
 static void reactorUnitTests_AutoMsgs(RsslConnectionTypes connectionType);
 static void reactorUnitTests_Raise(RsslConnectionTypes connectionType);
@@ -3914,7 +3735,7 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_InvalidServiceD
 	DispatchServiceDiscoveryEvent(parameters, NULL, &expectedError);
 }
 
-static void copyMutRDMMsg(MutMsg *pMutMsg, RsslRDMMsg *pRDMMsg, RsslReactorChannel *pReactorChannel)
+void copyMutRDMMsg(MutMsg *pMutMsg, RsslRDMMsg *pRDMMsg, RsslReactorChannel *pReactorChannel)
 {
 	pMutMsg->memoryBuffer.data = pMutMsg->memoryBlock;
 	pMutMsg->memoryBuffer.length = sizeof(pMutMsg->memoryBlock);
@@ -3922,7 +3743,7 @@ static void copyMutRDMMsg(MutMsg *pMutMsg, RsslRDMMsg *pRDMMsg, RsslReactorChann
 	ASSERT_TRUE(rsslCopyRDMMsg(&pMutMsg->rdmMsg, (RsslRDMMsg*)pRDMMsg, &pMutMsg->memoryBuffer) == RSSL_RET_SUCCESS);
 }
 
-static void copyMutRsslMsg(MutMsg *pMutMsg, RsslMsg *pRsslMsg, RsslReactorChannel *pReactorChannel)
+void copyMutRsslMsg(MutMsg *pMutMsg, RsslMsg *pRsslMsg, RsslReactorChannel *pReactorChannel)
 {
 	pMutMsg->mutMsgType = MUT_MSG_RSSL;
 	pMutMsg->rsslMsgBuffer.data = pMutMsg->rsslMsgBlock;
@@ -3937,7 +3758,7 @@ static void copyMutConnectionEvent(MutMsg *pMutMsg, RsslReactorChannelEvent *pCo
 	pMutMsg->pReactorChannel = pReactorChannel;
 }
 
-static RsslBool waitForConnection(RsslServer *pRsslServer, RsslUInt32 msec)
+RsslBool waitForConnection(RsslServer *pRsslServer, RsslUInt32 msec)
 {
 	fd_set readFds, exceptFds;
 	struct timeval selectTime;
@@ -3961,7 +3782,7 @@ static RsslBool waitForConnection(RsslServer *pRsslServer, RsslUInt32 msec)
  * NOTE: This test framework only stores the last received event into MyReactor::mutMsg.
  * If multiple events are received from the call to rsslReactorDispatch, all events
  * before for the last one will be overwritten. */
-static RsslRet dispatchEvents(MyReactor *pMyReactor, RsslUInt32 timeoutMsec, RsslUInt32 maxMessages)
+RsslRet dispatchEvents(MyReactor *pMyReactor, RsslUInt32 timeoutMsec, RsslUInt32 maxMessages)
 {
 	RsslErrorInfo rsslErrorInfo;
 	RsslReactorDispatchOptions dispatchOpts;
@@ -4004,7 +3825,7 @@ static RsslRet dispatchEvents(MyReactor *pMyReactor, RsslUInt32 timeoutMsec, Rss
 * The channel must be from the given MyReactor's RsslReactor.
 * If multiple events are received from the call to rsslReactorDispatch, all events
 * before for the last one will be overwritten. */
-static RsslRet dispatchChannelEvents(MyReactor *pMyReactor, RsslReactorChannel *pChannel, RsslUInt32 timeoutMsec, RsslUInt32 maxMessages)
+RsslRet dispatchChannelEvents(MyReactor *pMyReactor, RsslReactorChannel *pChannel, RsslUInt32 timeoutMsec, RsslUInt32 maxMessages)
 {
 	RsslErrorInfo rsslErrorInfo;
 	RsslReactorDispatchOptions dispatchOpts;
@@ -4043,20 +3864,20 @@ static RsslRet dispatchChannelEvents(MyReactor *pMyReactor, RsslReactorChannel *
 
 /* Wait for notification, then call rsslReactorDispatch to get an event.
  * Returns RSSL_RET_READ_WOULD_BLOCK if rsslReactorDispatch was never called. */
-static RsslRet dispatchEvent(MyReactor *pMyReactor, RsslUInt32 timeoutMsec)
+RsslRet dispatchEvent(MyReactor *pMyReactor, RsslUInt32 timeoutMsec)
 {
 	return dispatchEvents(pMyReactor, timeoutMsec, 1);
 }
 
 /* Wait for notification, then call rsslReactorDispatch to get an event.
 * Returns RSSL_RET_READ_WOULD_BLOCK if rsslReactorDispatch was never called. */
-static RsslRet dispatchChannelEvent(MyReactor *pMyReactor, RsslReactorChannel *pChannel, RsslUInt32 timeoutMsec)
+RsslRet dispatchChannelEvent(MyReactor *pMyReactor, RsslReactorChannel *pChannel, RsslUInt32 timeoutMsec)
 {
 	return dispatchChannelEvents(pMyReactor, pChannel, timeoutMsec, 100);
 
 }
 
-static void removeConnection(MyReactor *pMyReactor, RsslReactorChannel *pReactorChannel)
+void removeConnection(MyReactor *pMyReactor, RsslReactorChannel *pReactorChannel)
 {
 	if (pMyReactor->pNotifier != NULL)
 	{
@@ -4093,7 +3914,7 @@ static void removeConnection(MyReactor *pMyReactor, RsslReactorChannel *pReactor
 	ASSERT_TRUE(rsslReactorCloseChannel(pMyReactor->pReactor, pReactorChannel, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 }
 
-static RsslReactorCallbackRet defaultMsgCallback(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslMsgEvent* pInfo)
+RsslReactorCallbackRet defaultMsgCallback(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslMsgEvent* pInfo)
 {
 	MyReactor *pMyReactor = (MyReactor*)pReactor->userSpecPtr;
 	MutMsg *pMutMsg = &pMyReactor->mutMsg;
@@ -4108,7 +3929,7 @@ static RsslReactorCallbackRet defaultMsgCallback(RsslReactor* pReactor, RsslReac
 	return RSSL_RC_CRET_SUCCESS;
 }
 
-static RsslReactorCallbackRet channelEventCallback(RsslReactor *pReactor, RsslReactorChannel *pReactorChannel, RsslReactorChannelEvent *pEvent)
+RsslReactorCallbackRet channelEventCallback(RsslReactor *pReactor, RsslReactorChannel *pReactorChannel, RsslReactorChannelEvent *pEvent)
 {
 	MyReactor *pMyReactor = (MyReactor*)pReactor->userSpecPtr;
 	MutMsg *pMutMsg = &pMyReactor->mutMsg;
@@ -4289,16 +4110,15 @@ RsslReactorCallbackRet serviceEndpointEventCallbackForErrorMultiUserSpec(RsslRea
 	return RSSL_RC_CRET_SUCCESS;
 }
 
-
-static RsslReactorCallbackRet loginMsgCallbackRaise(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslRDMLoginMsgEvent *pInfo)
+RsslReactorCallbackRet loginMsgCallbackRaise(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslRDMLoginMsgEvent *pInfo)
 {
 	return RSSL_RC_CRET_RAISE;
 }
-static RsslReactorCallbackRet directoryMsgCallbackRaise(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslRDMDirectoryMsgEvent *pInfo)
+RsslReactorCallbackRet directoryMsgCallbackRaise(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslRDMDirectoryMsgEvent *pInfo)
 {
 	return RSSL_RC_CRET_RAISE;
 }
-static RsslReactorCallbackRet dictionaryMsgCallbackRaise(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslRDMDictionaryMsgEvent *pInfo)
+RsslReactorCallbackRet dictionaryMsgCallbackRaise(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslRDMDictionaryMsgEvent *pInfo)
 {
 	return RSSL_RC_CRET_RAISE;
 }
@@ -4386,7 +4206,7 @@ static RsslReactorCallbackRet channelEventCallbackAddConnection(RsslReactor *pRe
 	return RSSL_RC_CRET_SUCCESS;
 }
 
-static RsslReactorCallbackRet loginMsgCallback(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslRDMLoginMsgEvent *pInfo)
+RsslReactorCallbackRet loginMsgCallback(RsslReactor* pReactor, RsslReactorChannel* pReactorChannel, RsslRDMLoginMsgEvent *pInfo)
 {
 	MyReactor *pMyReactor = (MyReactor*)pReactor->userSpecPtr;
 	MutMsg *pMutMsg = &pMyReactor->mutMsg;
@@ -4438,7 +4258,7 @@ static RsslReactorCallbackRet dictionaryMsgCallback(RsslReactor* pReactor, RsslR
 } 
 
 
-static void clearObjects()
+void clearObjects()
 {
 	pConsMon->pNotifier = NULL;
 	pProvMon->pNotifier = NULL;
@@ -4515,7 +4335,7 @@ static void clearObjects()
 
 }
 
-static void initReactors(RsslCreateReactorOptions *pOpts, RsslBool sameReactor)
+void initReactors(RsslCreateReactorOptions *pOpts, RsslBool sameReactor)
 {
 	RsslErrorInfo rsslErrorInfo;
 	RsslReactorJsonConverterOptions jsonConverterOptions;
@@ -4557,9 +4377,7 @@ static void initReactors(RsslCreateReactorOptions *pOpts, RsslBool sameReactor)
 	FD_SET(pProvMon->pReactor->eventFd, &pProvMon->exceptFds);
 }
 
-
-
-static void cleanupReactors(RsslBool sameReactor)
+void cleanupReactors(RsslBool sameReactor)
 {
 	ASSERT_TRUE(rsslDestroyReactor(pConsMon->pReactor, &rsslErrorInfo) == RSSL_RET_SUCCESS);
 	if (!sameReactor)
@@ -4568,9 +4386,7 @@ static void cleanupReactors(RsslBool sameReactor)
 	}
 }
 
-
-
-static void sendRDMMsg(RsslReactor *pReactor, RsslReactorChannel *pReactorChannel, RsslRDMMsg *pRDMMsg, RsslUInt32 bufferSize)
+void sendRDMMsg(RsslReactor *pReactor, RsslReactorChannel *pReactorChannel, RsslRDMMsg *pRDMMsg, RsslUInt32 bufferSize)
 {
 	RsslBuffer *pBuffer;
 	RsslReactorSubmitOptions submitOpts;
@@ -7004,7 +6820,6 @@ void reactorUnitTests_InvalidNetworkInterface(RsslConnectionTypes connectionType
 	ASSERT_TRUE(rsslErrorInfo.rsslError.rsslErrorId == RSSL_RET_FAILURE);
 }
 
-
 const unsigned MAXLEN = 32;
 const unsigned MAXERRLEN = 256;
 
@@ -7362,3 +7177,4 @@ TEST_F(ReactorThreadBindProcessorCoreTest, BindCpuCorePCTForReactorWorkerTest)
 
 #endif // NO_ETA_CPU_BIND
 
+} // namespace rsslReactorTests

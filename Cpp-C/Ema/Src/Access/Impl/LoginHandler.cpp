@@ -2,7 +2,7 @@
  *|            This source code is provided under the Apache 2.0 license
  *|  and is provided AS IS with no warranty or guarantee of fit for purpose.
  *|                See the project's LICENSE.md for details.
- *|           Copyright (C) 2016-2021,2024-2025 LSEG. All rights reserved.
+ *|           Copyright (C) 2016-2021,2024-2026 LSEG. All rights reserved.
  *|-----------------------------------------------------------------------------
  */
 
@@ -140,8 +140,16 @@ RsslReactorCallbackRet LoginHandler::loginCallback(RsslReactor* pReactor, RsslRe
 				ommServerBaseImpl->ommProviderEvent._provider = ommServerBaseImpl->getProvider();
 				ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
-				ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
-				ommServerBaseImpl->_pOmmProviderClient->onGenericMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+				try
+				{
+					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+					ommServerBaseImpl->_pOmmProviderClient->onGenericMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+				}
+				catch (...)
+				{
+					ommServerBaseImpl->handleCallbackException("loginCallback RSSL_MC_GENERIC");
+					return RSSL_RC_CRET_FAILURE;
+				}
 			}
 
 			return RSSL_RC_CRET_SUCCESS;
@@ -204,8 +212,16 @@ RsslReactorCallbackRet LoginHandler::loginCallback(RsslReactor* pReactor, RsslRe
 
 				ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
-				ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
-				ommServerBaseImpl->_pOmmProviderClient->onReqMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+				try
+				{
+					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+					ommServerBaseImpl->_pOmmProviderClient->onReqMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+				}
+				catch (...)
+				{
+					ommServerBaseImpl->handleCallbackException("loginCallback RDM_LG_MT_REQUEST no itemInfo");
+					return RSSL_RC_CRET_FAILURE;
+				}
 			}
 			else
 			{
@@ -213,8 +229,16 @@ RsslReactorCallbackRet LoginHandler::loginCallback(RsslReactor* pReactor, RsslRe
 					return RSSL_RC_CRET_SUCCESS;
 
 				ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
-				ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
-				ommServerBaseImpl->_pOmmProviderClient->onReissue(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+				try
+				{
+					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+					ommServerBaseImpl->_pOmmProviderClient->onReissue(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+				}
+				catch (...)
+				{
+					ommServerBaseImpl->handleCallbackException("loginCallback RDM_LG_MT_REQUEST itemInfo");
+					return RSSL_RC_CRET_FAILURE;
+				}
 			}
 
 			return RSSL_RC_CRET_SUCCESS;
@@ -245,8 +269,16 @@ RsslReactorCallbackRet LoginHandler::loginCallback(RsslReactor* pReactor, RsslRe
 				ommServerBaseImpl->ommProviderEvent._provider = ommServerBaseImpl->getProvider();
 				ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
-				ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
-				ommServerBaseImpl->_pOmmProviderClient->onGenericMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+				try
+				{
+					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+					ommServerBaseImpl->_pOmmProviderClient->onGenericMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+				}
+				catch (...)
+				{
+					ommServerBaseImpl->handleCallbackException("loginCallback RDM_LG_MT_CONSUMER_CONNECTION_STATUS");
+					return RSSL_RC_CRET_FAILURE;
+				}
 			}
 
 			return RSSL_RC_CRET_SUCCESS;
@@ -331,14 +363,23 @@ RsslReactorCallbackRet LoginHandler::loginCallback(RsslReactor* pReactor, RsslRe
 					}
 				}
 
-				ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_postMsg, ommServerBaseImpl->ommProviderEvent);
-				ommServerBaseImpl->_pOmmProviderClient->onPostMsg(ommServerBaseImpl->_postMsg, ommServerBaseImpl->ommProviderEvent);
+				try
+				{
+					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_postMsg, ommServerBaseImpl->ommProviderEvent);
+					ommServerBaseImpl->_pOmmProviderClient->onPostMsg(ommServerBaseImpl->_postMsg, ommServerBaseImpl->ommProviderEvent);
+				}
+				catch (...)
+				{
+					ommServerBaseImpl->handleCallbackException("loginCallback RDM_LG_MT_POST");
+					return RSSL_RC_CRET_FAILURE;
+				}
 			}
 
 			break;
 		}
 		case RDM_LG_MT_CLOSE:
 		{
+			RsslReactorCallbackRet ret = RSSL_RC_CRET_SUCCESS;
 			if (OmmLoggerClient::VerboseEnum >= ommServerBaseImpl->getActiveConfig().loggerConfig.minLoggerSeverity)
 			{
 				EmaString temp("Received login close message.");
@@ -378,14 +419,22 @@ RsslReactorCallbackRet LoginHandler::loginCallback(RsslReactor* pReactor, RsslRe
 				ommServerBaseImpl->ommProviderEvent._provider = ommServerBaseImpl->getProvider();
 				ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
-				ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
-				ommServerBaseImpl->_pOmmProviderClient->onClose(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+				try
+				{
+					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+					ommServerBaseImpl->_pOmmProviderClient->onClose(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+				}
+				catch (...)
+				{
+					ommServerBaseImpl->handleCallbackException("loginCallback RDM_LG_MT_CLOSE");
+					ret = RSSL_RC_CRET_FAILURE;
+				}
 				clientSession->setLoginHandle(0); /* Unset login handle when EMA receives login close message. */
 
 				ommServerBaseImpl->getServerChannelHandler().closeChannel(pReactorChannel);
 			}
 
-			return RSSL_RC_CRET_SUCCESS;
+			return ret;
 		}
 		case RDM_LG_MT_RTT:
 		{
@@ -426,8 +475,16 @@ RsslReactorCallbackRet LoginHandler::loginCallback(RsslReactor* pReactor, RsslRe
 				ommServerBaseImpl->ommProviderEvent._provider = ommServerBaseImpl->getProvider();
 				ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
+				try
+				{
 				ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
 				ommServerBaseImpl->_pOmmProviderClient->onGenericMsg(ommServerBaseImpl->_genericMsg, ommServerBaseImpl->ommProviderEvent);
+				}
+				catch (...)
+				{
+					ommServerBaseImpl->handleCallbackException("loginCallback RDM_LG_MT_RTT");
+					return RSSL_RC_CRET_FAILURE;
+				}
 			}
 
 			break;
@@ -653,56 +710,55 @@ void LoginHandler::destroy(LoginHandler*& loginHandler)
 
 void LoginHandler::notifyChannelDown(ClientSession* clientSession)
 {
-	try
+	_pOmmServerBaseImpl->_userLock.lock();
+
+	ItemInfo* itemInfo;
+
+	for (UInt32 index = 0; index < _itemInfoList.size(); index++)
 	{
-		_pOmmServerBaseImpl->_userLock.lock();
+		itemInfo = _itemInfoList[index];
 
-		ItemInfo* itemInfo;
-
-		for (UInt32 index = 0; index < _itemInfoList.size(); index++)
+		if (clientSession == itemInfo->getClientSession())
 		{
-			itemInfo = _itemInfoList[index];
+			_pOmmServerBaseImpl->_reqMsg.clear();
+			_pOmmServerBaseImpl->_reqMsg.initialImage(false);
+			_pOmmServerBaseImpl->_reqMsg.interestAfterRefresh(false);
+			_pOmmServerBaseImpl->_reqMsg.streamId(itemInfo->getStreamId());
 
-			if (clientSession == itemInfo->getClientSession())
+			if (itemInfo->hasNameType())
 			{
-				_pOmmServerBaseImpl->_reqMsg.clear();
-				_pOmmServerBaseImpl->_reqMsg.initialImage(false);
-				_pOmmServerBaseImpl->_reqMsg.interestAfterRefresh(false);
-				_pOmmServerBaseImpl->_reqMsg.streamId(itemInfo->getStreamId());
+				_pOmmServerBaseImpl->_reqMsg.nameType(itemInfo->getNameType());
+			}
 
-				if (itemInfo->hasNameType())
-				{
-					_pOmmServerBaseImpl->_reqMsg.nameType(itemInfo->getNameType());
-				}
+			if (itemInfo->hasName())
+			{
+				_pOmmServerBaseImpl->_reqMsg.name(itemInfo->getName());
+			}
 
-				if (itemInfo->hasName())
-				{
-					_pOmmServerBaseImpl->_reqMsg.name(itemInfo->getName());
-				}
+			_pOmmServerBaseImpl->_reqMsg.domainType(MMT_LOGIN);
 
-				_pOmmServerBaseImpl->_reqMsg.domainType(MMT_LOGIN);
+			StaticDecoder::setData(&_pOmmServerBaseImpl->_reqMsg, 0);
 
-				StaticDecoder::setData(&_pOmmServerBaseImpl->_reqMsg, 0);
+			_pOmmServerBaseImpl->ommProviderEvent._clientHandle = itemInfo->getClientSession()->getClientHandle();
+			_pOmmServerBaseImpl->ommProviderEvent._closure = _pOmmServerBaseImpl->_pClosure;
+			_pOmmServerBaseImpl->ommProviderEvent._provider = _pOmmServerBaseImpl->getProvider();
+			_pOmmServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
-				_pOmmServerBaseImpl->ommProviderEvent._clientHandle = itemInfo->getClientSession()->getClientHandle();
-				_pOmmServerBaseImpl->ommProviderEvent._closure = _pOmmServerBaseImpl->_pClosure;
-				_pOmmServerBaseImpl->ommProviderEvent._provider = _pOmmServerBaseImpl->getProvider();
-				_pOmmServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
-
+			try
+			{
 				_pOmmServerBaseImpl->_pOmmProviderClient->onAllMsg(_pOmmServerBaseImpl->_reqMsg, _pOmmServerBaseImpl->ommProviderEvent);
 				_pOmmServerBaseImpl->_pOmmProviderClient->onClose(_pOmmServerBaseImpl->_reqMsg, _pOmmServerBaseImpl->ommProviderEvent);
-
-				clientSession->setLoginHandle(0); /* Unset login handle when EMA receives login close message. */
-
-				break;
 			}
-		}
+			catch (...)
+			{
+				_pOmmServerBaseImpl->handleCallbackException("notifyChannelDown");
+			}
 
-		_pOmmServerBaseImpl->_userLock.unlock();
+			clientSession->setLoginHandle(0); /* Unset login handle when EMA receives login close message. */
+
+			break;
+		}
 	}
-	catch (...)
-	{
-		_pOmmServerBaseImpl->_userLock.unlock();
-		throw;
-	}
+
+	_pOmmServerBaseImpl->_userLock.unlock();
 }

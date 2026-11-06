@@ -268,9 +268,7 @@ RsslRet wlServiceCacheProcessDirectoryMsg(WlServiceCache *pServiceCache,
 		}
 	}
 
-	wlscSendUpdatedServiceList(pServiceCache, &updateEvent, pErrorInfo);
-
-	return RSSL_RET_SUCCESS;
+	return wlscSendUpdatedServiceList(pServiceCache, &updateEvent, pErrorInfo);
 }
 
 RDMCachedService *rscCreateService(RsslErrorInfo *pErrorInfo)

@@ -2757,7 +2757,16 @@ bool TunnelItem::submit( const TunnelStreamRequest& tunnelStreamRequest )
 		const char* temp = "Failed to allocate memory in TunnelItem::submit( const TunnelStreamRequest& ).";
 
 		if ( _ommBaseImpl.hasErrorClientHandler() )
-			_ommBaseImpl.getErrorClientHandler().onMemoryExhaustion( temp );
+		{
+			try
+			{
+				_ommBaseImpl.getErrorClientHandler().onMemoryExhaustion( temp );
+			}
+			catch (...)
+			{
+				_ommBaseImpl.handleCallbackException( "TunnelItem::submit onMemoryExhaustion" );
+			}
+		}
 		else
 			throwMeeException( temp );
 
@@ -3094,8 +3103,15 @@ bool SubItem::open( const ReqMsg& reqMsg )
 
 			if ( _ommBaseImpl.hasErrorClientHandler() )
 			{
-				_ommBaseImpl.getErrorClientHandler().onInvalidUsage( temp );
-				_ommBaseImpl.getErrorClientHandler().onInvalidUsage( temp, OmmInvalidUsageException::InvalidArgumentEnum );
+				try
+				{
+					_ommBaseImpl.getErrorClientHandler().onInvalidUsage( temp );
+					_ommBaseImpl.getErrorClientHandler().onInvalidUsage( temp, OmmInvalidUsageException::InvalidArgumentEnum );
+				}
+				catch (...)
+				{
+					_ommBaseImpl.handleCallbackException( "SubItem::open onInvalidUsage" );
+				}
 				return false;
 			}
 			else
@@ -4819,7 +4835,7 @@ UInt64 ItemCallbackClient::registerClient( const ReqMsg& reqMsg, OmmConsumerClie
 // This is NiProvider only
 UInt64 ItemCallbackClient::registerClient( const ReqMsg& reqMsg, OmmProviderClient& ommProvClient, void* closure, UInt64 parentHandle )
 {
-	if (static_cast<OmmBaseImpl&>(_ommCommonImpl).isAtExit())
+	if (_ommCommonImpl.isAtExit())
 	{
 		throwIueException("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
 	}
@@ -4910,7 +4926,7 @@ UInt64 ItemCallbackClient::registerClient( const ReqMsg& reqMsg, OmmProviderClie
 
 UInt64 ItemCallbackClient::registerClient( const TunnelStreamRequest& tunnelStreamRequest, OmmConsumerClient& ommConsClient, void* closure )
 {
-	if (static_cast<OmmBaseImpl&>(_ommCommonImpl).isAtExit())
+	if (_ommCommonImpl.isAtExit())
 	{
 		throwIueException("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
 	}
@@ -4940,6 +4956,11 @@ UInt64 ItemCallbackClient::registerClient( const TunnelStreamRequest& tunnelStre
 
 void ItemCallbackClient::reissue( const ReqMsg& reqMsg, UInt64 handle )
 {
+	if (_ommCommonImpl.isAtExit())
+	{
+		throwIueException("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+	}
+
 	if ( !_itemMap.find( handle ) || ((Item*)handle)->getClosedStatusInfo())
 	{
 		EmaString temp( "Attempt to use invalid Handle on reissue(). " );
@@ -4953,6 +4974,11 @@ void ItemCallbackClient::reissue( const ReqMsg& reqMsg, UInt64 handle )
 
 void ItemCallbackClient::unregister( UInt64 handle )
 {
+	if (_ommCommonImpl.isAtExit())
+	{
+		throwIueException("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+	}
+
 	if ( !_itemMap.find( handle ) ) return;
 
 	((Item*)handle)->close();
@@ -4960,6 +4986,11 @@ void ItemCallbackClient::unregister( UInt64 handle )
 
 void ItemCallbackClient::submit( const PostMsg& postMsg, UInt64 handle )
 {
+	if (_ommCommonImpl.isAtExit())
+	{
+		_ommCommonImpl.handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+	}
+
 	if ( !_itemMap.find( handle ) )
 	{
 		EmaString temp( "Attempt to use invalid Handle on submit( const PostMsg& ). " );
@@ -4973,6 +5004,11 @@ void ItemCallbackClient::submit( const PostMsg& postMsg, UInt64 handle )
 
 void ItemCallbackClient::submit( const GenericMsg& genericMsg, UInt64 handle )
 {
+	if (_ommCommonImpl.isAtExit())
+	{
+		_ommCommonImpl.handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+	}
+
 	if ( !_itemMap.find( handle ) )
 	{
 		EmaString temp( "Attempt to use invalid Handle on submit( const GenericMsg& ). " );
@@ -5167,8 +5203,15 @@ Int32 ItemCallbackClient::getNextStreamId(UInt32 numberOfBatchItems)
 
 			if (_ommCommonImpl.hasErrorClientHandler())
 			{
-				_ommCommonImpl.getErrorClientHandler().onInvalidUsage(temp);
-				_ommCommonImpl.getErrorClientHandler().onInvalidUsage(temp, OmmInvalidUsageException::InternalErrorEnum);
+				try
+				{
+					_ommCommonImpl.getErrorClientHandler().onInvalidUsage(temp);
+					_ommCommonImpl.getErrorClientHandler().onInvalidUsage(temp, OmmInvalidUsageException::InternalErrorEnum);
+				}
+				catch (...)
+				{
+					_ommCommonImpl.handleCallbackException("ItemCallbackClient::getNextStreamId onInvalidUsage");
+				}
 			}
 			else
 				throwIueException( temp, OmmInvalidUsageException::InternalErrorEnum );

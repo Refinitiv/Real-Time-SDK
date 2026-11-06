@@ -261,8 +261,17 @@ RsslReactorCallbackRet DictionaryHandler::dictionaryCallback(RsslReactor* pReact
 				if (ommServerBaseImpl->getDictionaryHandler()._apiAdminControl == false)
 				{
 					ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
-					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
-					ommServerBaseImpl->_pOmmProviderClient->onReqMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+
+					try
+					{
+						ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+						ommServerBaseImpl->_pOmmProviderClient->onReqMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+					}
+					catch (...)
+					{
+						ommServerBaseImpl->handleCallbackException("DictionaryHandler::dictionaryCallback(RDM_DC_MT_REQUEST)");
+						return RSSL_RC_CRET_FAILURE;
+					}
 				}
 				else
 				{
@@ -283,8 +292,17 @@ RsslReactorCallbackRet DictionaryHandler::dictionaryCallback(RsslReactor* pReact
 				if (ommServerBaseImpl->getDictionaryHandler()._apiAdminControl == false)
 				{
 					ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
-					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
-					ommServerBaseImpl->_pOmmProviderClient->onReissue(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+
+					try
+					{
+						ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+						ommServerBaseImpl->_pOmmProviderClient->onReissue(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+					}
+					catch (...)
+					{
+						ommServerBaseImpl->handleCallbackException("DictionaryHandler::dictionaryCallback(RDM_DC_MT_REQUEST)");
+						return RSSL_RC_CRET_FAILURE;
+					}
 				}
 				else
 				{
@@ -355,8 +373,16 @@ RsslReactorCallbackRet DictionaryHandler::dictionaryCallback(RsslReactor* pReact
 					ommServerBaseImpl->ommProviderEvent._provider = ommServerBaseImpl->getProvider();
 					ommServerBaseImpl->ommProviderEvent._handle = (UInt64)itemInfo;
 
-					ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
-					ommServerBaseImpl->_pOmmProviderClient->onClose(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+					try
+					{
+						ommServerBaseImpl->_pOmmProviderClient->onAllMsg(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+						ommServerBaseImpl->_pOmmProviderClient->onClose(ommServerBaseImpl->_reqMsg, ommServerBaseImpl->ommProviderEvent);
+					}
+					catch (...)
+					{
+						ommServerBaseImpl->handleCallbackException("DictionaryHandler::dictionaryCallback(RDM_DC_MT_CLOSE)");
+						return RSSL_RC_CRET_FAILURE;
+					}
 				}
 
 				ommServerBaseImpl->getDictionaryHandler().removeItemInfo(itemInfo);
@@ -391,8 +417,16 @@ RsslReactorCallbackRet DictionaryHandler::dictionaryCallback(RsslReactor* pReact
 				}
 			}
 
-			ommServerBaseImpl->getItemCallbackClient().processIProviderMsgCallback( pReactor, pReactorChannel, &pRDMDictionaryMsgEvent->baseMsgEvent, 
-				rsslDataDictionary );
+			try
+			{
+				ommServerBaseImpl->getItemCallbackClient().processIProviderMsgCallback(pReactor, pReactorChannel, &pRDMDictionaryMsgEvent->baseMsgEvent,
+					rsslDataDictionary);
+			}
+			catch (...)
+			{
+				ommServerBaseImpl->handleCallbackException("DictionaryHandler::dictionaryCallback(RDM_DC_MT_REFRESH)");
+				return RSSL_RC_CRET_FAILURE;
+			}
 
 			return RSSL_RC_CRET_SUCCESS;
 		}
@@ -422,8 +456,16 @@ RsslReactorCallbackRet DictionaryHandler::dictionaryCallback(RsslReactor* pReact
 				}
 			}
 
-			ommServerBaseImpl->getItemCallbackClient().processIProviderMsgCallback( pReactor, pReactorChannel, &pRDMDictionaryMsgEvent->baseMsgEvent,
-				rsslDataDictionary );
+			try
+			{
+				ommServerBaseImpl->getItemCallbackClient().processIProviderMsgCallback(pReactor, pReactorChannel, &pRDMDictionaryMsgEvent->baseMsgEvent,
+					rsslDataDictionary);
+			}
+			catch (...)
+			{
+				ommServerBaseImpl->handleCallbackException("DictionaryHandler::dictionaryCallback(RDM_DC_MT_REFRESH)");
+				return RSSL_RC_CRET_FAILURE;
+			}
 
 			return RSSL_RC_CRET_SUCCESS;
 		}

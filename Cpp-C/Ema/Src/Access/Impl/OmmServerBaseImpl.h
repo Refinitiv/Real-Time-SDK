@@ -20,6 +20,7 @@
 #include <poll.h>
 #endif
 #include <iostream>
+#include <atomic>
 
 #include "rtr/rsslReactor.h"
 #include "EmaList.h"
@@ -109,6 +110,8 @@ public:
 
 	OmmLoggerClient& getOmmLoggerClient();
 
+	bool hasLoggerClient() const override;
+
 	ActiveServerConfig& getActiveConfig();
 
 	LoggerConfig& getActiveLoggerConfig();
@@ -127,6 +130,8 @@ public:
 
 	void installTimeOut();
 
+	void handleTimeOutException(const char* callbackName) override;
+
 	void handleIue(const EmaString&, Int32 errorCode);
 
 	void handleIue(const char*, Int32 errorCode);
@@ -141,7 +146,7 @@ public:
 
 	virtual void processChannelEvent(RsslReactorChannelEvent*) = 0;
 
-	bool isAtExit();
+	bool isAtExit() const override;
 
     void addConnectedChannel(RsslReactorChannel*);
     void removeConnectedChannel(RsslReactorChannel*);
@@ -205,8 +210,6 @@ protected:
 
 	static void notifErrorClientHandler(const OmmException&, ErrorClientHandler&);
 
-	virtual bool isApiDispatching() const = 0;
-
 	ItemInfoPtr getItemInfo(UInt64);
 
 	void addItemInfo(ItemInfo *);
@@ -248,7 +251,7 @@ protected:
 	OmmLoggerClient*			_pLoggerClient;
 	Pipe						_pipe;
 	UInt32						_pipeWriteCount;
-	bool						_atExit;
+	std::atomic<bool>			_atExit;
 	bool						_eventTimedOut;
 	bool						_bMsgDispatched;
 	bool						_bEventReceived;

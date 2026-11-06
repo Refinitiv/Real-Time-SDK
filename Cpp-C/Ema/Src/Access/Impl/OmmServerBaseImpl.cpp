@@ -989,6 +989,7 @@ void OmmServerBaseImpl::initialize(EmaConfigServerImpl* serverConfigImpl)
 		if (hasErrorClientHandler())
 		{
 			OmmBaseImplMap<OmmServerBaseImpl>::releaseCleanupLock();
+
 			notifErrorClientHandler(ommException, getErrorClientHandler());
 		}
 		else
@@ -1124,6 +1125,34 @@ Mutex& OmmServerBaseImpl::getUserMutex()
 void OmmServerBaseImpl::installTimeOut()
 {
 	pipeWrite();
+}
+
+void OmmServerBaseImpl::handleTimeOutException(const char* callbackName)
+{
+	// Trigger channel-down notification
+	if (!_atExit && _pRsslReactor)
+	{
+		RsslErrorInfo rsslErrorInfo;
+		clearRsslErrorInfo( &rsslErrorInfo );
+
+		if ( RSSL_RET_SUCCESS != rsslDestroyReactor( _pRsslReactor, &rsslErrorInfo ) )
+		{
+			if ( OmmLoggerClient::ErrorEnum >= _activeServerConfig.loggerConfig.minLoggerSeverity )
+			{
+				EmaString temp( "OmmServerBaseImpl::handleTimeOutException: rsslDestroyReactor failed!" );
+				temp.append( "' Error Id='" ).append( rsslErrorInfo.rsslError.rsslErrorId )
+				.append( "' Internal sysError='" ).append( rsslErrorInfo.rsslError.sysError )
+				.append( "' Error Location='" ).append( rsslErrorInfo.errorLocation )
+				.append( "' Error Text='" ).append( rsslErrorInfo.rsslError.text ).append( "'. " );
+
+				_pLoggerClient->log( _activeServerConfig.instanceName, OmmLoggerClient::ErrorEnum, temp );
+			}
+		}
+
+		_pRsslReactor = nullptr;
+	}
+
+	OmmCommonImpl::handleCallbackException(callbackName);
 }
 
 RsslReactor* OmmServerBaseImpl::getRsslReactor()
@@ -1372,7 +1401,7 @@ void OmmServerBaseImpl::setAtExit()
 	pipeWrite();
 }
 
-bool OmmServerBaseImpl::isAtExit()
+bool OmmServerBaseImpl::isAtExit() const
 {
 	return _atExit;
 }
@@ -1593,7 +1622,14 @@ Int64 OmmServerBaseImpl::rsslReactorDispatchLoop(Int64 timeOut, UInt32 count, bo
 
 					if (hasErrorClientHandler())
 					{
-						getErrorClientHandler().onDispatchError(temp, _reactorDispatchErrorInfo.rsslErrorInfoCode);
+						try
+						{
+							getErrorClientHandler().onDispatchError(temp, _reactorDispatchErrorInfo.rsslErrorInfoCode);
+						}
+						catch (...)
+						{
+							handleCallbackException("rsslReactorDispatchLoop(sel>0) onDispatchError");
+						}
 					}
 
 					if (OmmLoggerClient::ErrorEnum >= _activeServerConfig.loggerConfig.minLoggerSeverity)
@@ -1643,7 +1679,14 @@ Int64 OmmServerBaseImpl::rsslReactorDispatchLoop(Int64 timeOut, UInt32 count, bo
 
 					if (hasErrorClientHandler())
 					{
-						getErrorClientHandler().onDispatchError(temp, _reactorDispatchErrorInfo.rsslErrorInfoCode);
+						try
+						{
+							getErrorClientHandler().onDispatchError(temp, _reactorDispatchErrorInfo.rsslErrorInfoCode);
+						}
+						catch (...)
+						{
+							handleCallbackException("rsslReactorDispatchLoop(sel=0) onDispatchError");
+						}
 					}
 
 					if (OmmLoggerClient::ErrorEnum >= _activeServerConfig.loggerConfig.minLoggerSeverity)
@@ -1757,8 +1800,15 @@ void OmmServerBaseImpl::handleIue(const EmaString& text, Int32 errorCode)
 
 	if (hasErrorClientHandler())
 	{
-		getErrorClientHandler().onInvalidUsage( text );
-		getErrorClientHandler().onInvalidUsage( text, errorCode );
+		try
+		{
+			getErrorClientHandler().onInvalidUsage( text );
+			getErrorClientHandler().onInvalidUsage( text, errorCode );
+		}
+		catch (...)
+		{
+			handleCallbackException("handleIue(EmaString, Int32) onInvalidUsage");
+		}
 	}
 	else
 		throwIueException( text, errorCode );
@@ -1776,8 +1826,15 @@ void OmmServerBaseImpl::handleIue(const char* text, Int32 errorCode)
 
 	if (hasErrorClientHandler())
 	{
-		getErrorClientHandler().onInvalidUsage( text );
-		getErrorClientHandler().onInvalidUsage( text, errorCode );
+		try
+		{
+			getErrorClientHandler().onInvalidUsage( text );
+			getErrorClientHandler().onInvalidUsage( text, errorCode );
+		}
+		catch (...)
+		{
+			handleCallbackException("handleIue(cstr, Int32) onInvalidUsage");
+		}
 	}
 	else
 		throwIueException( text, errorCode );
@@ -1794,7 +1851,16 @@ void OmmServerBaseImpl::handleIhe(UInt64 handle, const EmaString& text)
 	}
 
 	if (hasErrorClientHandler())
-		getErrorClientHandler().onInvalidHandle(handle, text);
+	{
+		try
+		{
+			getErrorClientHandler().onInvalidHandle(handle, text);
+		}
+		catch (...)
+		{
+			handleCallbackException("handleIhe(UInt64, EmaString) onInvalidHandle");
+		}
+	}
 	else
 		throwIheException(handle, text);
 }
@@ -1810,7 +1876,16 @@ void OmmServerBaseImpl::handleIhe(UInt64 handle, const char* text)
 	}
 
 	if (hasErrorClientHandler())
-		getErrorClientHandler().onInvalidHandle(handle, text);
+	{
+		try
+		{
+			getErrorClientHandler().onInvalidHandle(handle, text);
+		}
+		catch (...)
+		{
+			handleCallbackException("handleIhe(UInt64, cstr) onInvalidHandle");
+		}
+	}
 	else
 		throwIheException(handle, text);
 }
@@ -1826,7 +1901,16 @@ void OmmServerBaseImpl::handleMee(const char* text)
 	}
 
 	if (hasErrorClientHandler())
-		getErrorClientHandler().onMemoryExhaustion(text);
+	{
+		try
+		{
+			getErrorClientHandler().onMemoryExhaustion(text);
+		}
+		catch (...)
+		{
+			handleCallbackException("handleMee onMemoryExhaustion");
+		}
+	}
 	else
 		throwMeeException(text);
 }
@@ -1843,7 +1927,14 @@ void OmmServerBaseImpl::handleJce(const char* text, Int32 errorCode, RsslReactor
 
 	if (hasErrorClientHandler())
 	{
-		getErrorClientHandler().onJsonConverter(text, errorCode, reactorChannel, clientSession, provider);
+		try
+		{
+			getErrorClientHandler().onJsonConverter(text, errorCode, reactorChannel, clientSession, provider);
+		}
+		catch (...)
+		{
+			handleCallbackException("handleJce onJsonConverter(server)");
+		}
 	}
 	else if (!isApiDispatching())
 		throwJConverterException(text, errorCode, reactorChannel, clientSession, provider);
@@ -1882,6 +1973,11 @@ ServerChannelHandler& OmmServerBaseImpl::getServerChannelHandler()
 OmmLoggerClient& OmmServerBaseImpl::getOmmLoggerClient()
 {
 	return *_pLoggerClient;
+}
+
+bool OmmServerBaseImpl::hasLoggerClient() const
+{
+	return _pLoggerClient != 0;
 }
 
 const EmaString& OmmServerBaseImpl::getInstanceName() const

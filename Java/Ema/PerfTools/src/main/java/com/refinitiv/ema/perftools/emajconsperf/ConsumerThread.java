@@ -15,6 +15,7 @@ import java.io.PrintWriter;
 import com.refinitiv.ema.access.*;
 import com.refinitiv.ema.access.OmmConsumerConfig.OperationModel;
 import com.refinitiv.ema.perftools.common.*;
+import com.refinitiv.ema.perftools.common.ItemInfo;
 import com.refinitiv.eta.rdm.DomainTypes;
 
 /** Provides the logic that consumer connections use in emajConsPerf for
@@ -27,6 +28,8 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
     private static final String DEFAULT_PERF_CONSUMER_CONFIG_NAME = "Perf_Consumer_1";
     private static final String DEFAULT_PERF_CONSUMER_NAME_WSJSON = "Perf_Consumer_WSJSON_1";
     private static final String DEFAULT_PERF_CONSUMER_NAME_WSRWF = "Perf_Consumer_WSRWF_1";
+    private static final int PRIMING_GENERATION = 1;
+    private static final int STREAMING_GENERATION = 2;
 
     protected ConsumerThreadInfo _consThreadInfo; /* thread information */
     protected ConsPerfConfig _consPerfConfig; /* configuration information */
@@ -63,6 +66,19 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
 	private boolean _haveMarketPricePostItems; /* indicates there are post items in the item list */
 	private boolean _haveMarketPriceGenMsgItems; /* indicates there are generic msg items in the item list */
 	private int _postMsgItemIndex;
+    private final Object _primingLock = new Object();
+	// Only priming registrations need an immutable captured generation.
+	private static final class ItemRequestContext
+    {
+        private final ItemRequest _itemRequest;
+        private final int _generation;
+
+        ItemRequestContext(ItemRequest itemRequest, int generation)
+        {
+            _itemRequest = itemRequest;
+            _generation = generation;
+        }
+    }
 
 	{
     	_srcDirHandler = new DirectoryHandler();
@@ -97,6 +113,18 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
 		_marketPriceDecoder = new MarketPriceDecoder(_postUserInfo);
 		_itemEncoder = new ItemEncoder(_xmlMsgData);
 	}
+
+    ConsumerThread(ConsumerThreadInfo consInfo,
+                   ConsPerfConfig consConfig,
+                   XmlItemInfoList itemList,
+                   XmlMsgData xmlMsgData,
+                   PostUserInfo postUserInfo,
+                   ShutdownCallback shutdownCallback,
+                   OmmConsumer consumer)
+    {
+        this(consInfo, consConfig, itemList, xmlMsgData, postUserInfo, shutdownCallback);
+        _consumer = consumer;
+    }
 
 	/* Initializes consumer thread. */
 	protected void initialize()
@@ -343,43 +371,111 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
 
     	for(int i = 0; i < itemBurstCount; ++i)
     	{
-	    		if (_requestListIndex == _requestListSize)
-	    			return true;
-	
-	    		itemRequest = _itemRequestList[_requestListIndex];
-	
-	    		_requestMsg.clear();
-	    		
-	    		//don't apply streaming for JVM priming and snapshot
-	    		if (_consPerfConfig.requestSnapshots() || (itemRequest.itemInfo().itemFlags() & ItemFlags.IS_STREAMING_REQ) == 0 || 
-	    			 (_consPerfConfig.primeJVM() && _JVMPrimingRefreshCount < _requestListSize))
-	    			_requestMsg.interestAfterRefresh(false);
-	    		else
-	    			_requestMsg.interestAfterRefresh(true);
-	
+			if (_consPerfConfig.primeJVM())
+			{
+				synchronized (_primingLock)
+				{
+					itemRequest = prepareItemRequest();
+				}
+			}
+			else
+				itemRequest = prepareItemRequest();
+
+			if (itemRequest == null)
+				return true;
+
+			int generation = itemRequest.requestGeneration();
+			boolean isPrimingRequest = generation == PRIMING_GENERATION;
+
+            _requestMsg.clear();
+
+                //don't apply streaming for JVM priming and snapshot
+                if (_consPerfConfig.requestSnapshots() || (itemRequest.itemInfo().itemFlags() & ItemFlags.IS_STREAMING_REQ) == 0 ||
+                        isPrimingRequest)
+                    _requestMsg.interestAfterRefresh(false);
+                else
+                    _requestMsg.interestAfterRefresh(true);
+
 	    		_requestMsg.domainType(itemRequest.itemInfo().attributes().domainType());
 	    		_requestMsg.name(itemRequest.itemName());
 	    		if (_consPerfConfig.useServiceId())
 	    			_requestMsg.serviceId(_srcDirHandler.serviceId());
 	    		else
 	    			_requestMsg.serviceName(_consPerfConfig.serviceName());
-	    		
-	    		_itemHandle = _consumer.registerClient(_requestMsg, this,  itemRequest.itemInfo());
-	            if (_itemHandle == 0)
-	            {
-	                System.out.printf("Sending item request failed: %d.\n");
-	                return false;
-	            }
-	
-	    		//request has been made.
-	    		itemRequest.requestState(ItemRequestState.WAITING_FOR_REFRESH);
-	
-	    		_requestListIndex++;
-	    		_consThreadInfo.stats().requestCount().increment();
-	    	}
+				// EMA calls must not run while holding _primingLock. EMA invokes
+				// callbacks while holding its own registration lock.
+				// Reuse ItemInfo for the performance phase, including snapshot tests.
+				Object closure = isPrimingRequest
+						? new ItemRequestContext(itemRequest, generation) : itemRequest.itemInfo();
+				_itemHandle = _consumer.registerClient(_requestMsg, this, closure);
+
+			if (_itemHandle == 0)
+			{
+				if (_consPerfConfig.primeJVM())
+				{
+					synchronized (_primingLock)
+					{
+						rollbackItemRequest(itemRequest, generation);
+					}
+				}
+				else
+					rollbackItemRequest(itemRequest, generation);
+				System.out.printf("Sending item request failed: %d.\n", _itemHandle);
+				return false;
+			}
+
+			if (_consPerfConfig.primeJVM())
+			{
+				synchronized (_primingLock)
+				{
+					recordItemRequest(itemRequest, generation);
+				}
+			}
+			else
+				recordItemRequest(itemRequest, generation);
+        }
 
     	return true;
     }
+
+	// Called under _primingLock only when JVM priming is enabled.
+	private ItemRequest prepareItemRequest()
+	{
+		if (_requestListIndex == _requestListSize)
+			return null;
+
+		ItemRequest itemRequest = _itemRequestList[_requestListIndex++];
+		boolean isPrimingRequest = _consPerfConfig.primeJVM()
+				&& _JVMPrimingRefreshCount < _requestListSize;
+		itemRequest.requestGeneration(isPrimingRequest ? PRIMING_GENERATION : STREAMING_GENERATION);
+		itemRequest.requestState(ItemRequestState.WAITING_FOR_REFRESH);
+		// A burst may cross phases; record the start before any performance callback.
+		if (!isPrimingRequest && _consThreadInfo.stats().imageRetrievalStartTime() == 0)
+			_consThreadInfo.stats().imageRetrievalStartTime(System.nanoTime());
+		return itemRequest;
+	}
+
+	// A single sender reserves requests sequentially. Do not undo callback progress.
+	// Called under _primingLock only when JVM priming is enabled.
+	private void rollbackItemRequest(ItemRequest itemRequest, int generation)
+	{
+		int itemIndex = itemRequest.itemInfo().itemId();
+		if (itemRequest.requestGeneration() == generation
+				&& itemRequest.requestState() == ItemRequestState.WAITING_FOR_REFRESH
+				&& _requestListIndex == itemIndex + 1)
+		{
+			itemRequest.requestState(ItemRequestState.NOT_REQUESTED);
+			_requestListIndex = itemIndex;
+		}
+	}
+
+	private void recordItemRequest(ItemRequest itemRequest, int generation)
+	{
+		if (itemRequest.requestGeneration() == generation)
+		{
+			_consThreadInfo.stats().requestCount().increment();
+		}
+	}
     
     //sends a burst of post messages. 
 	protected boolean sendPostBurst(int itemBurstCount)
@@ -510,7 +606,7 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
 	}
     
     // populates item information from the XML list.
-    private void populateItemInfo()
+    protected void populateItemInfo()
     {
 		int itemListIndex = 0;
 		_postItemCount = 0;
@@ -616,34 +712,21 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
 	}
 
 	// send item requests, post bursts and or generic msg bursts.
-	protected boolean sendBursts(int currentTicks) 
-	{
-    	//send item requests until all sent
-    	if (_consThreadInfo.stats().requestCount().getTotal() < _requestListSize)
-        {
-			int requestBurstCount;
-
-			requestBurstCount = _consPerfConfig.requestsPerTick();
-			if (currentTicks > _consPerfConfig.requestsPerTickRemainder())
-				++requestBurstCount;
-
-			if (_consThreadInfo.stats().imageRetrievalStartTime() == 0)
+	protected boolean sendBursts(int currentTicks)
+    {
+		int requestBurstCount;
+		if (_consPerfConfig.primeJVM())
+		{
+			synchronized (_primingLock)
 			{
-				if (!_consPerfConfig.primeJVM())
-				{
-					_consThreadInfo.stats().imageRetrievalStartTime(System.nanoTime());
-				}
-                else
-                {
-                    if (_JVMPrimingRefreshCount == _requestListSize)
-                    {
-                        _consThreadInfo.stats().imageRetrievalStartTime(System.nanoTime());
-                    }
-                }
+				requestBurstCount = prepareRequestBurst(currentTicks);
 			}
-
-			return sendItemRequestBurst(requestBurstCount); 
 		}
+		else
+			requestBurstCount = prepareRequestBurst(currentTicks);
+
+		if (requestBurstCount > 0)
+			return sendItemRequestBurst(requestBurstCount);
 
 		// send bursts of posts and or generic msgs
 		if (_consThreadInfo._stats.imageRetrievalEndTime() > 0)
@@ -653,15 +736,28 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
 					return false;
 			}
 
-			if (_consPerfConfig.genMsgsPerSec() > 0 && _genMsgItemCount > 0)  {
+			if (_consPerfConfig.genMsgsPerSec() > 0 && _genMsgItemCount > 0) {
 				if (!sendGenMsgBurst((int) (_genMsgsPerTick + ((currentTicks < _genMsgsPerTickRemainder) ? 1 : 0))))
 					return false;
 			}
-
 		}
 
 		return true;
 	}
+
+	private int prepareRequestBurst(int currentTicks)
+	{
+		int requestBurstCount = 0;
+			//send item requests until all sent
+			if (_consThreadInfo.stats().requestCount().getTotal() < _requestListSize)
+			{
+			  requestBurstCount = _consPerfConfig.requestsPerTick();
+			  if (currentTicks > _consPerfConfig.requestsPerTickRemainder())
+				++requestBurstCount;
+			}
+
+		return requestBurstCount;
+    }
 
     protected void shutdownConsumer(String text)
     {
@@ -672,56 +768,107 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
     	return;    	
     }
 
-	@Override
-	public void onRefreshMsg(com.refinitiv.ema.access.RefreshMsg refreshMsg, OmmConsumerEvent consumerEvent)
+    @Override
+    public void onRefreshMsg(com.refinitiv.ema.access.RefreshMsg refreshMsg, OmmConsumerEvent consumerEvent)
 	{
-    		_consThreadInfo._stats.refreshCount().increment();
-    		
-    		//If we are still retrieving images, check if this item still needs one.
-			if(!_marketPriceDecoder.decodeResponse(refreshMsg, refreshMsg.payload().fieldList(), _consThreadInfo, _consPerfConfig.downcastDecoding()))
+		String shutdownText;
+		if (_consPerfConfig.primeJVM())
+		{
+			synchronized (_primingLock)
 			{
-				shutdownConsumer("Decoding failure");
-        		return;
+				shutdownText = processRefreshMsg(refreshMsg, consumerEvent);
 			}
-    		if (_consThreadInfo._stats.imageRetrievalEndTime() == 0)
-    		{
-    			if (refreshMsg.state().streamState() == OmmState.StreamState.CLOSED 
-    					|| refreshMsg.state().streamState() == OmmState.StreamState.CLOSED_RECOVER
-    					|| refreshMsg.state().streamState() == OmmState.StreamState.CLOSED_REDIRECTED)
-				{
-    				shutdownConsumer("Received unexpected final state in refresh for item: " + refreshMsg.state().toString() +
-							refreshMsg.name().toString());
-	        		return;
-				}
+		}
+		else
+			shutdownText = processRefreshMsg(refreshMsg, consumerEvent);
 
-				if (refreshMsg.complete())
-				{
-    				if (!_consPerfConfig.primeJVM())
-    				{
-						((ItemInfo)consumerEvent.closure()).clientHandle(consumerEvent.handle());
-    	                if (refreshMsg.state().dataState() == OmmState.DataState.OK)
-    	                {
-                            _itemRequestList[((ItemInfo)consumerEvent.closure()).itemId()].requestState(ItemRequestState.HAS_REFRESH);
+		// EMA calls must remain outside _primingLock.
+		if (shutdownText != null)
+			shutdownConsumer(shutdownText);
+	}
+
+	// Closure type preserves phase identity without wrapping performance requests.
+	private ItemRequest itemRequestForCallback(Object closure)
+	{
+		ItemRequest itemRequest;
+		int generation;
+		if (closure instanceof ItemRequestContext)
+		{
+			ItemRequestContext context = (ItemRequestContext)closure;
+			itemRequest = context._itemRequest;
+			generation = context._generation;
+		}
+		else
+		{
+			itemRequest = _itemRequestList[((ItemInfo)closure).itemId()];
+			generation = STREAMING_GENERATION;
+		}
+		return generation == itemRequest.requestGeneration() ? itemRequest : null;
+	}
+
+	private String processRefreshMsg(com.refinitiv.ema.access.RefreshMsg refreshMsg,
+											 OmmConsumerEvent consumerEvent)
+    {
+		Object closure = consumerEvent.closure();
+		ItemRequest itemRequest = itemRequestForCallback(closure);
+		String shutdownText = null;
+
+        {
+			if (itemRequest == null)
+				return null;
+
+            _consThreadInfo._stats.refreshCount().increment();
+
+            //If we are still retrieving images, check if this item still needs one.
+            if(!_marketPriceDecoder.decodeResponse(refreshMsg, refreshMsg.payload().fieldList(), _consThreadInfo, _consPerfConfig.downcastDecoding()))
+            {
+				shutdownText = "Decoding failure";
+            }
+			if (shutdownText == null && _consThreadInfo._stats.imageRetrievalEndTime() == 0)
+            {
+                if (refreshMsg.state().streamState() == OmmState.StreamState.CLOSED
+                        || refreshMsg.state().streamState() == OmmState.StreamState.CLOSED_RECOVER
+                        || refreshMsg.state().streamState() == OmmState.StreamState.CLOSED_REDIRECTED)
+                {
+					shutdownText = "Received unexpected final state in refresh for item: " + refreshMsg.state().toString() +
+							refreshMsg.name().toString();
+                }
+
+				if (shutdownText == null && refreshMsg.complete())
+                {
+                    if (!_consPerfConfig.primeJVM())
+                    {
+                        itemRequest.itemInfo().clientHandle(consumerEvent.handle());
+                        if (refreshMsg.state().dataState() == OmmState.DataState.OK)
+                        {
+                            itemRequest.requestState(ItemRequestState.HAS_REFRESH);
                             _consThreadInfo.stats().refreshCompleteCount().increment();
                             if (_consThreadInfo._stats.refreshCompleteCount().getTotal() == _requestListSize)
                             {
                                 _consThreadInfo._stats.imageRetrievalEndTime(System.nanoTime());
                                 _consThreadInfo._stats.steadyStateLatencyTime(_consThreadInfo._stats.imageRetrievalEndTime() + _consPerfConfig.delaySteadyStateCalc() * 1000000L);
                             }
-    	                }
-    				}
-    				else // JVM priming enabled
-    				{
-    				    // Count snapshot images used for priming, ignoring state
-                        if (_JVMPrimingRefreshCount < _requestListSize)
+                        }
+                    }
+                    else // JVM priming enabled
+                    {
+                        // Count only first complete refresh from each priming registration.
+						if (closure instanceof ItemRequestContext)
                         {
+                            if (itemRequest.requestState() != ItemRequestState.WAITING_FOR_REFRESH)
+								return null;
                             _JVMPrimingRefreshCount++;
                             // reset request state so items can be re-requested
-                            _itemRequestList[((ItemInfo)consumerEvent.closure()).itemId()].requestState(ItemRequestState.NOT_REQUESTED);
+                            itemRequest.requestState(ItemRequestState.NOT_REQUESTED);
+							// EMA automatically closes the completed snapshot.
                             if (_JVMPrimingRefreshCount == _requestListSize)
                             {
+                                for (ItemRequest request : _itemRequestList)
+                                {
+                                    request.requestGeneration(STREAMING_GENERATION);
+                                }
                                 // reset request count and _requestListIndex so items can be re-requested
-                            	//set the image retrieval start time
+                                //set the image retrieval start time
                                 _consThreadInfo._stats.requestCount().init();
                                 _consThreadInfo._stats.refreshCompleteCount().init();
                                 _consThreadInfo._stats.refreshCount().init();
@@ -730,10 +877,12 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
                         }
                         else // the streaming image responses after priming
                         {
-							((ItemInfo)consumerEvent.closure()).clientHandle(consumerEvent.handle());
+                            itemRequest.itemInfo().clientHandle(consumerEvent.handle());
                             if (refreshMsg.state().dataState() == OmmState.DataState.OK)
                             {
-                                _itemRequestList[((ItemInfo)consumerEvent.closure()).itemId()].requestState(ItemRequestState.HAS_REFRESH);
+                                if (itemRequest.requestState() == ItemRequestState.HAS_REFRESH)
+									return null;
+                                itemRequest.requestState(ItemRequestState.HAS_REFRESH);
                                 _consThreadInfo._stats.refreshCompleteCount().increment();
                                 if (_consThreadInfo._stats.refreshCompleteCount().getTotal() == _requestListSize)
                                 {
@@ -742,15 +891,21 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
                                 }
                             }
                         }
-    				}
-				}
-    		}
-	}
+                    }
+                }
+            }
+        }
+
+		return shutdownText;
+    }
 
 	@Override
 	public void onUpdateMsg(UpdateMsg updateMsg, OmmConsumerEvent consumerEvent)
 	{
-		if (_consThreadInfo._stats.imageRetrievalEndTime() > 0)
+				if (itemRequestForCallback(consumerEvent.closure()) == null)
+            return;
+
+        if (_consThreadInfo._stats.imageRetrievalEndTime() > 0)
 		{
 			_consThreadInfo._stats.steadyStateUpdateCount().increment();
 		}
@@ -766,24 +921,31 @@ public class ConsumerThread implements Runnable, OmmConsumerClient
     		return;
 		}
 	}
-	
-	@Override
-	public void onStatusMsg(StatusMsg statusMsg, OmmConsumerEvent consumerEvent)
-	{
-		_consThreadInfo._stats.statusCount().increment();
 
-		if (statusMsg.state().dataState() == OmmState.DataState.SUSPECT) {
-			((ItemInfo)consumerEvent.closure()).clientHandle(-1);
-		}
-		if (statusMsg.hasState() && (statusMsg.state().streamState() == OmmState.StreamState.CLOSED 
-				|| statusMsg.state().streamState() == OmmState.StreamState.CLOSED_RECOVER
-				|| statusMsg.state().streamState() == OmmState.StreamState.CLOSED_REDIRECTED))
-		{
-			shutdownConsumer("Received unexpected final state for item: " + statusMsg.state().toString()+
-        			_itemRequestList[((ItemInfo)consumerEvent.closure()).itemId()].itemName());
-    		return;
-		}
-	}
+    @Override
+    public void onStatusMsg(StatusMsg statusMsg, OmmConsumerEvent consumerEvent)
+    {
+		ItemRequest itemRequest = itemRequestForCallback(consumerEvent.closure());
+		if (itemRequest == null)
+            return;
+
+        _consThreadInfo._stats.statusCount().increment();
+
+		if (!statusMsg.hasState())
+			return;
+
+        if (statusMsg.state().dataState() == OmmState.DataState.SUSPECT) {
+			itemRequest.itemInfo().clientHandle(-1);
+        }
+		if (statusMsg.state().streamState() == OmmState.StreamState.CLOSED
+                || statusMsg.state().streamState() == OmmState.StreamState.CLOSED_RECOVER
+				|| statusMsg.state().streamState() == OmmState.StreamState.CLOSED_REDIRECTED)
+        {
+            shutdownConsumer("Received unexpected final state for item: " + statusMsg.state().toString()+
+					itemRequest.itemName());
+            return;
+        }
+    }
 
 	@Override
 	public void onGenericMsg(GenericMsg genericMsg, OmmConsumerEvent consumerEvent) {

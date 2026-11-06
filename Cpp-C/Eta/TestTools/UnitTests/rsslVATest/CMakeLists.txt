@@ -1,5 +1,6 @@
 set(rsslVATestSrcFiles
 	reactorUnitTests.cpp
+	reactorCallbackTests.cpp
 	rdmDictionaryMsgTests.cpp
 	rdmDirectoryMsgTests.cpp
 	rdmLoginMsgTests.cpp
@@ -18,6 +19,7 @@ set(rsslVATestSrcFiles
 	watchlistTestFramework.cpp
 	
 	#headers
+	reactorUnitTests.h
 	rsslTestFramework.h
 	rsslVATestUtil.h
 	testFramework.h

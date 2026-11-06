@@ -2,11 +2,14 @@
  *|            This source code is provided under the Apache 2.0 license
  *|  and is provided AS IS with no warranty or guarantee of fit for purpose.
  *|                See the project's LICENSE.md for details.
- *|           Copyright (C) 2018-2021,2024-2025 LSEG. All rights reserved.
+ *|           Copyright (C) 2018-2021,2024-2025,2026 LSEG. All rights reserved.
  *|-----------------------------------------------------------------------------
  */
 
+#include "ErrorClientHandler.h"
 #include "OmmBaseImplMap.h"
+#include "OmmException.h"
+#include "OmmInvalidUsageException.h"
 
 using namespace refinitiv::ema::access;
 
@@ -55,3 +58,33 @@ void OmmCommonImpl::removeAllFd()
 }
 #endif
 
+void OmmCommonImpl::handleCallbackException(const char* callbackName)
+{
+	EmaString exceptionText = s_handleCallbackException(callbackName);
+
+	// Log the exception text to the OmmLoggerClient
+	if (hasLoggerClient())
+		getOmmLoggerClient().log(getInstanceName(), OmmLoggerClient::ErrorEnum, exceptionText);
+
+	// Notify the error client handler if it exists
+	if (hasErrorClientHandler())
+	{
+		try
+		{
+			getErrorClientHandler().onInvalidUsage(exceptionText, OmmInvalidUsageException::FailureEnum);
+		}
+		catch (...)
+		{
+			// If the error client handler throws an exception, log it to the OmmLoggerClient
+			exceptionText = s_handleCallbackException(EmaString("handleCallbackException.ErrorClientHandler::onInvalidUsage").c_str());
+			if (hasLoggerClient())
+				getOmmLoggerClient().log(getInstanceName(), OmmLoggerClient::ErrorEnum, exceptionText);
+		}
+	}
+
+	// Remember that a callback exception has occurred
+	_callbackExceptionOccurred = true;
+	
+	// Exit dispatch loop
+	setAtExit();
+}

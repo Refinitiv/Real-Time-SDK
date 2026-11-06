@@ -2,7 +2,7 @@
  *|            This source code is provided under the Apache 2.0 license
  *|  and is provided AS IS with no warranty or guarantee of fit for purpose.
  *|                See the project's LICENSE.md for details.
- *|           Copyright (C) 2019-2020,2022-2024 LSEG. All rights reserved.
+ *|           Copyright (C) 2019-2020,2022-2024,2026 LSEG. All rights reserved.
  *|-----------------------------------------------------------------------------
  */
 
@@ -11,6 +11,8 @@
 #include "Utilities.h"
 #include "OmmInvalidUsageException.h"
 #include "ServiceEndpointDiscoveryConfig.h"
+
+#include <iostream>
 
 using namespace refinitiv::ema::access;
 
@@ -266,40 +268,49 @@ RsslReactorCallbackRet ServiceEndpointDiscoveryImpl::serviceEndpointEventCallbac
 	pImpl->_serviceDiscoveryEvent._pClosure = pEvent->userSpecPtr;
 	pImpl->_serviceDiscoveryEvent._pServiceEndpointDiscovery = pImpl->_pServiceEndpointDiscovery;
 
-	if (pEvent->pErrorInfo == 0)
+	try
 	{
-		pImpl->_serviceDiscoveryResp._pServiceEndpointDiscoveryInfoList->clear();
-		for (index = 0; index < pEvent->serviceEndpointInfoCount; index++)
+		if (pEvent->pErrorInfo == 0)
 		{
-			reactorServiceEndpointInfo = &pEvent->serviceEndpointInfoList[index];
-
-			serviceEndpointInfo._pDataFormatList->clear();
-			serviceEndpointInfo._pLocationList->clear();
-			for (valueIndex = 0; valueIndex < reactorServiceEndpointInfo->dataFormatCount; valueIndex++)
+			pImpl->_serviceDiscoveryResp._pServiceEndpointDiscoveryInfoList->clear();
+			for (index = 0; index < pEvent->serviceEndpointInfoCount; index++)
 			{
-				value.set(reactorServiceEndpointInfo->dataFormatList[valueIndex].data, reactorServiceEndpointInfo->dataFormatList[valueIndex].length);
-				serviceEndpointInfo._pDataFormatList->push_back(value);
+				reactorServiceEndpointInfo = &pEvent->serviceEndpointInfoList[index];
+
+				serviceEndpointInfo._pDataFormatList->clear();
+				serviceEndpointInfo._pLocationList->clear();
+				for (valueIndex = 0; valueIndex < reactorServiceEndpointInfo->dataFormatCount; valueIndex++)
+				{
+					value.set(reactorServiceEndpointInfo->dataFormatList[valueIndex].data, reactorServiceEndpointInfo->dataFormatList[valueIndex].length);
+					serviceEndpointInfo._pDataFormatList->push_back(value);
+				}
+
+				for (valueIndex = 0; valueIndex < reactorServiceEndpointInfo->locationCount; valueIndex++)
+				{
+					value.set(reactorServiceEndpointInfo->locationList[valueIndex].data, reactorServiceEndpointInfo->locationList[valueIndex].length);
+					serviceEndpointInfo._pLocationList->push_back(value);
+				}
+
+				serviceEndpointInfo._endPoint.set(reactorServiceEndpointInfo->endPoint.data, reactorServiceEndpointInfo->endPoint.length);
+				serviceEndpointInfo._port.set(reactorServiceEndpointInfo->port.data, reactorServiceEndpointInfo->port.length);
+				serviceEndpointInfo._provider.set(reactorServiceEndpointInfo->provider.data, reactorServiceEndpointInfo->provider.length);
+				serviceEndpointInfo._transport.set(reactorServiceEndpointInfo->transport.data, reactorServiceEndpointInfo->provider.length);
+				pImpl->_serviceDiscoveryResp._pServiceEndpointDiscoveryInfoList->push_back(serviceEndpointInfo);
 			}
 
-			for (valueIndex = 0; valueIndex < reactorServiceEndpointInfo->locationCount; valueIndex++)
-			{
-				value.set(reactorServiceEndpointInfo->locationList[valueIndex].data, reactorServiceEndpointInfo->locationList[valueIndex].length);
-				serviceEndpointInfo._pLocationList->push_back(value);
-			}
-
-			serviceEndpointInfo._endPoint.set(reactorServiceEndpointInfo->endPoint.data, reactorServiceEndpointInfo->endPoint.length);
-			serviceEndpointInfo._port.set(reactorServiceEndpointInfo->port.data, reactorServiceEndpointInfo->port.length);
-			serviceEndpointInfo._provider.set(reactorServiceEndpointInfo->provider.data, reactorServiceEndpointInfo->provider.length);
-			serviceEndpointInfo._transport.set(reactorServiceEndpointInfo->transport.data, reactorServiceEndpointInfo->provider.length);
-			pImpl->_serviceDiscoveryResp._pServiceEndpointDiscoveryInfoList->push_back(serviceEndpointInfo);
+			static_cast<ServiceEndpointDiscoveryImpl*>(pReactor->userSpecPtr)->_pClient->onSuccess(pImpl->_serviceDiscoveryResp, pImpl->_serviceDiscoveryEvent);
 		}
-
-		static_cast<ServiceEndpointDiscoveryImpl*>(pReactor->userSpecPtr)->_pClient->onSuccess(pImpl->_serviceDiscoveryResp, pImpl->_serviceDiscoveryEvent);
+		else
+		{
+			static_cast<ServiceEndpointDiscoveryImpl*>(pReactor->userSpecPtr)->_pClient->onError(value.set(pEvent->pErrorInfo->rsslError.text), pImpl->_serviceDiscoveryEvent);
+		}
 	}
-	else
+	catch (...)
 	{
-		static_cast<ServiceEndpointDiscoveryImpl*>(pReactor->userSpecPtr)->_pClient->onError(value.set(pEvent->pErrorInfo->rsslError.text), pImpl->_serviceDiscoveryEvent);
+		EmaString exceptionText = s_handleCallbackException("ServiceEndpointDiscoveryImpl::serviceEndpointEventCallback");
+		std::cerr << "ServiceEndpointEventCallback: " << exceptionText << std::endl;
+		return RSSL_RC_CRET_FAILURE;
 	}
-
+	
 	return RSSL_RC_CRET_SUCCESS;
 }

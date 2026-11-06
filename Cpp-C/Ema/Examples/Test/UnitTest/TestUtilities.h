@@ -54,6 +54,8 @@ extern refinitiv::ema::access::EmaString g_password;
 extern refinitiv::ema::access::EmaString g_proxyHost;
 extern refinitiv::ema::access::EmaString g_proxyPort;
 
+extern bool g_debugMode;
+
 void encodeFieldList( RsslBuffer& rsslBuf, refinitiv::ema::access::EmaString& inText );
 void encodeNonRWFData( RsslBuffer* rsslBuf, RsslBuffer* value );
 bool loadDictionaryFromFile( RsslDataDictionary* pDictionary );
@@ -118,7 +120,7 @@ using DictionaryPtr = std::unique_ptr<RsslDataDictionary, decltype(&DictionaryDe
 
 DictionaryPtr makeDictionaryFromFile();
 
-static void testSleep(int millisecs)
+inline void testSleep(int millisecs)
 {
 #if defined WIN32
 	::Sleep((DWORD)(millisecs));

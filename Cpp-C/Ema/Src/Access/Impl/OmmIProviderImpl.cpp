@@ -298,6 +298,13 @@ void OmmIProviderImpl::submit(const GenericMsg& genericMsg, UInt64 handle)
 
 	_userLock.lock();
 
+	if (_atExit)
+	{
+		_userLock.unlock();
+		handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
+
 	ItemInfoPtr itemInfo = getItemInfo(handle);
 
 	if ( itemInfo == 0 )
@@ -353,6 +360,13 @@ void OmmIProviderImpl::submit(const RefreshMsg& refreshMsg, UInt64 handle)
 	submitMsgOpts.pRsslMsg = (RsslMsg*)refreshMsgEncoder.getRsslRefreshMsg();
 
 	_userLock.lock();
+
+	if (_atExit)
+	{
+		_userLock.unlock();
+		handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
 
 	ItemInfoPtr itemInfo = getItemInfo(handle);
 
@@ -611,6 +625,13 @@ void OmmIProviderImpl::submit(const UpdateMsg& updateMsg, UInt64 handle)
 
 	_userLock.lock();
 
+	if (_atExit)
+	{
+		_userLock.unlock();
+		handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
+
 	ItemInfoPtr itemInfo = getItemInfo(handle);
 
 	if ( (itemInfo == 0) && (handle != 0))
@@ -789,6 +810,13 @@ void OmmIProviderImpl::submit(const StatusMsg& statusMsg, UInt64 handle)
 	submitMsgOpts.pRsslMsg = (RsslMsg*)pStatusImpl->getRsslMsg();
 
 	_userLock.lock();
+
+	if (_atExit)
+	{
+		_userLock.unlock();
+		handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
 
 	ItemInfoPtr itemInfo = getItemInfo(handle);
 
@@ -1001,6 +1029,13 @@ void OmmIProviderImpl::submit(const StatusMsg& statusMsg, UInt64 handle)
 void OmmIProviderImpl::submit(const PackedMsg& packedMsg)
 {
 	_userLock.lock();
+
+	if (_atExit)
+	{
+		_userLock.unlock();
+		handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
 
 	PackedMsgImpl* packedMsgImpl = packedMsg._pImpl;
 
@@ -1268,8 +1303,23 @@ void OmmIProviderImpl::handleItemGroup(ItemInfo* itemInfo, RsslBuffer& groupId, 
 
 Int64 OmmIProviderImpl::dispatch(Int64 timeOut)
 {
-	if (_ommIProviderActiveConfig.operationModel == OmmIProviderConfig::UserDispatchEnum && !_atExit)
-		return rsslReactorDispatchLoop(timeOut, _ommIProviderActiveConfig.maxDispatchCountUserThread, _bEventReceived);
+	if (_ommIProviderActiveConfig.operationModel == OmmIProviderConfig::UserDispatchEnum)
+	{
+		if (!_atExit)
+		{
+			Int64 ret = rsslReactorDispatchLoop(timeOut, _ommIProviderActiveConfig.maxDispatchCountUserThread, _bEventReceived);
+			if (_callbackExceptionOccurred && _atExit)
+			{
+				throwIueException("User callback initiated exit while dispatching.",
+					OmmInvalidUsageException::InvalidOperationEnum);
+			}
+			return ret;
+		}
+		else
+		{
+			throwIueException("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		}
+	}
 
 	return OmmProvider::TimeoutEnum;
 }
@@ -1300,6 +1350,13 @@ void OmmIProviderImpl::submit(const AckMsg& ackMsg, UInt64 handle)
 	submitMsgOpts.pRsslMsg = (RsslMsg*)ackMsgEncoder.getRsslAckMsg();
 
 	_userLock.lock();
+
+	if (_atExit)
+	{
+		_userLock.unlock();
+		handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
 
 	ItemInfoPtr itemInfo = getItemInfo(handle);
 
@@ -1652,6 +1709,13 @@ void OmmIProviderImpl::modifyIOCtl(Int32 code, void* value, UInt64 handle)
 {
 	_userLock.lock();
 
+	if (_atExit)
+	{
+		_userLock.unlock();
+		handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
+
 	RsslError rsslError;
 	RsslRet ret = RSSL_RET_SUCCESS;
 	RsslIoctlCodes ioCtlCode = (RsslIoctlCodes)code;
@@ -1727,6 +1791,13 @@ void OmmIProviderImpl::modifyIOCtl(Int32 code, Int32 value, UInt64 handle)
 void OmmIProviderImpl::closeChannel(UInt64 clientHandle)
 {
 	_userLock.lock();
+
+	if (_atExit)
+	{
+		_userLock.unlock();
+		handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
 
 	ClientSessionPtr pClientSession = _pServerChannelHandler->getClientSession(clientHandle);
 

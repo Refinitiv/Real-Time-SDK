@@ -2,7 +2,7 @@
  *|            This source code is provided under the Apache 2.0 license
  *|  and is provided AS IS with no warranty or guarantee of fit for purpose.
  *|                See the project's LICENSE.md for details.
- *|           Copyright (C) 2015,2019-2020,2024 LSEG. All rights reserved.
+ *|           Copyright (C) 2015,2019-2020,2024,2026 LSEG. All rights reserved.
  *|-----------------------------------------------------------------------------
  */
 
@@ -47,5 +47,10 @@ void throwDtuException( refinitiv::ema::access::UInt16 , const refinitiv::ema::a
 
 void throwJConverterException(const char* text, refinitiv::ema::access::Int32 errorCode,
 	RsslReactorChannel* reactorChannel, refinitiv::ema::access::ClientSession* clientSession, refinitiv::ema::access::OmmProvider* provider);
+
+// Must be called only from within a catch block while an exception is actively being handled.
+// This helper uses "throw;" internally to recover the original exception type for logging.
+// Calling it without an active exception will invoke std::terminate().
+refinitiv::ema::access::EmaString s_handleCallbackException(const char* callbackName);
 
 #endif // __refinitiv_ema_access_ExceptionTranlsator_h

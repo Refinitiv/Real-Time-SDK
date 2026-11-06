@@ -1285,6 +1285,8 @@ EmaString g_password;
 EmaString g_proxyHost;
 EmaString g_proxyPort;
 
+bool g_debugMode = false;
+
 int main(int argc, char** argv) {
   int i = 1;
   int retVal = 0;
@@ -1315,6 +1317,10 @@ int main(int argc, char** argv) {
 			  if (++i == argc)
 				  break;
 			  g_proxyPort.set(argv[i]);
+		  }
+		  else if (0 == strcmp("-d", argv[i]))
+		  {
+			  g_debugMode = true;
 		  }
 	  }
   } catch (const OmmException& excp) {

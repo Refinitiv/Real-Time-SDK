@@ -52,7 +52,7 @@ private:
 
 	void sendRejectMessage(RsslReactorChannel*, RsslMsg*, RsslStateCodes, EmaString&);
 
-	void notifyOnClose(RsslMsg*, ItemInfo*);
+	RsslReactorCallbackRet notifyOnClose(RsslMsg*, ItemInfo*);
 
 	MarketItemHandler();
 	MarketItemHandler(const MarketItemHandler&);

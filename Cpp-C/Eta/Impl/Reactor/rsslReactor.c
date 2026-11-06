@@ -3400,7 +3400,7 @@ RSSL_VA_API RsslRet rsslReactorDispatch(RsslReactor *pReactor, RsslReactorDispat
 
 			channelsWithData = channelsToCheck = rsslQueueGetElementCount(&pReactorImpl->activeChannels);
 
-			while(maxMsgs > 0 && channelsWithData > 0)
+			while (maxMsgs > 0 && channelsWithData > 0)
 			{
 				RsslQueueLink *pLink;
 				RsslBool isFdReadable;
@@ -7972,6 +7972,8 @@ static RsslRet _reactorProcessMsg(RsslReactorImpl *pReactorImpl, RsslReactorChan
 	RsslDecodeIterator		dIter;
 	RsslReactorChannel*		pCallbackChannel = (RsslReactorChannel*)pReactorChannel;
 
+	*pCret = RSSL_RC_CRET_SUCCESS;
+
 	/* check for RsslTunnelStream message */
 	if (pReactorChannel->pTunnelManager && pMsg)
 	{
@@ -8006,8 +8008,8 @@ static RsslRet _reactorProcessMsg(RsslReactorImpl *pReactorImpl, RsslReactorChan
 						RsslRDMLoginMsg loginResponse, *pLoginResponse;
 						RsslRDMLoginMsgEvent loginEvent;
 
-							rsslClearRDMLoginMsg(&loginResponse);
-							rsslClearRDMLoginMsgEvent(&loginEvent);
+						rsslClearRDMLoginMsg(&loginResponse);
+						rsslClearRDMLoginMsgEvent(&loginEvent);
 
 						if (!pRdmMsg)
 						{
@@ -8028,7 +8030,6 @@ static RsslRet _reactorProcessMsg(RsslReactorImpl *pReactorImpl, RsslReactorChan
 						loginEvent.baseMsgEvent.pStreamInfo = (RsslStreamInfo*)pStreamInfo;
 						loginEvent.baseMsgEvent.pFTGroupId = pOpts->pFTGroupId;
 						loginEvent.baseMsgEvent.pSeqNum = pOpts->pSeqNum;
-
 
 						if (ret == RSSL_RET_SUCCESS)
 						{
@@ -9541,8 +9542,10 @@ static RsslRet _reactorProcessMsg(RsslReactorImpl *pReactorImpl, RsslReactorChan
 
 						loginEvent.baseMsgEvent.pRsslMsgBuffer = pMsgBuf;
 						loginEvent.baseMsgEvent.pRsslMsg = pMsg;
-						if (ret == RSSL_RET_SUCCESS) loginEvent.pRDMLoginMsg = &loginResponse;
-						else loginEvent.baseMsgEvent.pErrorInfo = pError;
+						if (ret == RSSL_RET_SUCCESS)
+							loginEvent.pRDMLoginMsg = &loginResponse;
+						else
+							loginEvent.baseMsgEvent.pErrorInfo = pError;
 
 						_reactorSetInCallback(pReactorImpl, RSSL_TRUE);
 						*pCret = (*pNIProviderRole->loginMsgCallback)((RsslReactor*)pReactorImpl, (RsslReactorChannel*)pReactorChannel, &loginEvent);
@@ -9662,8 +9665,10 @@ static RsslRet _reactorProcessMsg(RsslReactorImpl *pReactorImpl, RsslReactorChan
 
 						loginEvent.baseMsgEvent.pRsslMsgBuffer = pMsgBuf;
 						loginEvent.baseMsgEvent.pRsslMsg = pMsg;
-						if (ret == RSSL_RET_SUCCESS) loginEvent.pRDMLoginMsg = &loginResponse;
-						else loginEvent.baseMsgEvent.pErrorInfo = pError;
+						if (ret == RSSL_RET_SUCCESS)
+							loginEvent.pRDMLoginMsg = &loginResponse;
+						else
+							loginEvent.baseMsgEvent.pErrorInfo = pError;
 
 						_reactorSetInCallback(pReactorImpl, RSSL_TRUE);
 						*pCret = (*pProviderRole->loginMsgCallback)((RsslReactor*)pReactorImpl, (RsslReactorChannel*)pReactorChannel, &loginEvent);
@@ -9699,12 +9704,14 @@ static RsslRet _reactorProcessMsg(RsslReactorImpl *pReactorImpl, RsslReactorChan
 
 						directoryEvent.baseMsgEvent.pRsslMsgBuffer = pMsgBuf;
 						directoryEvent.baseMsgEvent.pRsslMsg = pMsg;
-						if (ret == RSSL_RET_SUCCESS) directoryEvent.pRDMDirectoryMsg = &directoryResponse;
-						else directoryEvent.baseMsgEvent.pErrorInfo = pError;
+						if (ret == RSSL_RET_SUCCESS)
+							directoryEvent.pRDMDirectoryMsg = &directoryResponse;
+						else
+							directoryEvent.baseMsgEvent.pErrorInfo = pError;
 
-							_reactorSetInCallback(pReactorImpl, RSSL_TRUE);
-							*pCret = (*pProviderRole->directoryMsgCallback)((RsslReactor*)pReactorImpl, (RsslReactorChannel*)pReactorChannel, &directoryEvent);
-							_reactorSetInCallback(pReactorImpl, RSSL_FALSE);
+						_reactorSetInCallback(pReactorImpl, RSSL_TRUE);
+						*pCret = (*pProviderRole->directoryMsgCallback)((RsslReactor*)pReactorImpl, (RsslReactorChannel*)pReactorChannel, &directoryEvent);
+						_reactorSetInCallback(pReactorImpl, RSSL_FALSE);
 					}
 					else
 					{
@@ -9736,8 +9743,10 @@ static RsslRet _reactorProcessMsg(RsslReactorImpl *pReactorImpl, RsslReactorChan
 
 						dictionaryEvent.baseMsgEvent.pRsslMsgBuffer = pMsgBuf;
 						dictionaryEvent.baseMsgEvent.pRsslMsg = pMsg;
-						if (ret == RSSL_RET_SUCCESS) dictionaryEvent.pRDMDictionaryMsg = &dictionaryResponse;
-						else dictionaryEvent.baseMsgEvent.pErrorInfo = pError;
+						if (ret == RSSL_RET_SUCCESS)
+							dictionaryEvent.pRDMDictionaryMsg = &dictionaryResponse;
+						else
+							dictionaryEvent.baseMsgEvent.pErrorInfo = pError;
 
 						_reactorSetInCallback(pReactorImpl, RSSL_TRUE);
 						*pCret = (*pProviderRole->dictionaryMsgCallback)((RsslReactor*)pReactorImpl, (RsslReactorChannel*)pReactorChannel, &dictionaryEvent);
@@ -9766,6 +9775,12 @@ static RsslRet _reactorProcessMsg(RsslReactorImpl *pReactorImpl, RsslReactorChan
 		default:
 			rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__, "Unknown roleType:%d", pReactorChannel->channelRole.base.roleType);
 			return RSSL_RET_FAILURE;
+	}
+
+	if (*pCret == RSSL_RC_CRET_FAILURE)
+	{
+		rsslSetErrorInfo(pError, RSSL_EIC_FAILURE, RSSL_RET_FAILURE, __FILE__, __LINE__, "Error return code %d from callback.", *pCret);
+		return RSSL_RET_FAILURE;
 	}
 
 	return RSSL_RET_SUCCESS;

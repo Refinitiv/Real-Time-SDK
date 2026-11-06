@@ -74,6 +74,8 @@ public:
 	virtual EmaList< TimeOut* >& getTimeOutList() = 0;
 	virtual void installTimeOut() = 0;
 	virtual Mutex& getTimeOutMutex() = 0;
+	// Called when an exception occurs from TimeOut functor
+	virtual void handleTimeOutException(const char* callbackName) = 0;
 
 
 private:

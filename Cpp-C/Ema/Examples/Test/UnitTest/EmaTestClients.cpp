@@ -398,7 +398,7 @@ void ConsumerTestClientBase::onAckMsg(const AckMsg& ackMsg, const OmmConsumerEve
 
 void ConsumerTestClientBase::onAllMsg(const Msg& msg, const OmmConsumerEvent& consumerEvent)
 {
-	return;
+	//std::cout << "ConsumerTestClientBase::onAllMsg event called!" << std::endl << msg << std::endl;
 }
 
 void ConsumerTestClientBase::setConsumer(OmmConsumer* consumer)
@@ -877,8 +877,7 @@ void NiProviderTestClientBase::onGenericMsg(const GenericMsg& genericMsg, const 
 
 void NiProviderTestClientBase::onAllMsg(const Msg& msg, const OmmProviderEvent& event)
 {
-	//std::cout << "NiProviderTestClientBase::onAllMsg event called!" << std::endl;
-	return;
+	//std::cout << "NiProviderTestClientBase::onAllMsg event called!" << std::endl << msg << std::endl;
 }
 
 void NiProviderTestClientBase::onClose(const ReqMsg& reqMsg, const OmmProviderEvent& event)

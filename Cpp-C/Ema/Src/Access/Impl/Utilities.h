@@ -35,8 +35,7 @@ namespace access
 class EmaString;
 class EmaBuffer;
 
-// todo: make it constexpr once C++14 is the minimum supported standard
-static DataType::DataTypeEnum rsslMsgClassToDataType(const RsslUInt8 rsslMsgClass)
+inline DataType::DataTypeEnum rsslMsgClassToDataType(const RsslUInt8 rsslMsgClass)
 {
 	switch (rsslMsgClass)
 	{

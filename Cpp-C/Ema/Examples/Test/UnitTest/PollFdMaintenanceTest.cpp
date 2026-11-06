@@ -104,12 +104,15 @@ private:
   // all dummy ipplementation need to fix warning: [-Wreturn-type] 
   LoggerConfig& getActiveLoggerConfig() {static LoggerConfig dummyConfig; return dummyConfig;}
   OmmLoggerClient& getOmmLoggerClient() {static int dummyLoger[10]; return reinterpret_cast<OmmLoggerClient&>(dummyLoger);}
+  bool hasLoggerClient() const override {return false;}
   ErrorClientHandler& getErrorClientHandler() {static int dummyHeader[10]; return reinterpret_cast<ErrorClientHandler&>(dummyHeader);}
   bool hasErrorClientHandler() const {return true;}
   EmaString& getInstanceName() const {static EmaString str; return str;}
   void msgDispatched(bool value = true) {}
   Mutex& getUserMutex() {static Mutex mtx; return mtx;}
-  bool isAtExit() {return true;}
+  bool isAtExit() const override {return true;}
+  void setAtExit() override {}
+  bool isApiDispatching() const override {return false;}
 };
 
 TEST(PollFdMaintenanceTest, eventFds)

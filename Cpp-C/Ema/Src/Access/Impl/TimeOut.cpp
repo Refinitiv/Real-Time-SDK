@@ -154,12 +154,29 @@ void TimeOut::execute( TimeOutClient& timeOutClient )
 		if ( current >= p->_timeoutTime )
 #endif
 		{
+			bool exceptionOccured = false;
 			if ( !p->_canceled )
-				( *p )( );
+			{
+				try
+				{
+					( *p )( );
+				}
+				catch (...)
+				{
+					exceptionOccured = true;
+					timeOutClient.handleTimeOutException("TimeOut::execute");
+				}
+			}
 			if ( p->_allocatedOnHeap )
 				delete timeOutClient.getTimeOutList().pop_front();
 			else
 				timeOutClient.getTimeOutList().pop_front();
+			
+			if (exceptionOccured)
+			{
+				return;
+			}
+			
 			p = timeOutClient.getTimeOutList().front();
 		}
 		else

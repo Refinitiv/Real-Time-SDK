@@ -30,6 +30,7 @@
 #include "NiProviderRoutingChannel.h"
 
 #include "PreferredHostOptions.h"
+#include "rtr/rsslReactorCallbackReturnCodes.h"
 #ifndef NO_ETA_CPU_BIND
 #include "rtr/rsslBindThread.h"
 #endif
@@ -642,7 +643,7 @@ OmmBaseImpl::OmmBaseImpl( ActiveConfig& activeConfig, OmmProviderErrorClient& cl
 	}
 	catch ( std::bad_alloc& )
 	{
-		client.onMemoryExhaustion( "Failed to allocate memory in OmmBaseImpl( ActiveConfig& , OmmNiProviderErrorClient& )" );
+		client.onMemoryExhaustion( "Failed to allocate memory in OmmBaseImpl( ActiveConfig& , OmmProviderErrorClient& )" );
 	}
 
 	clearRsslErrorInfo( &_reactorDispatchErrorInfo );
@@ -705,7 +706,7 @@ OmmBaseImpl::OmmBaseImpl(ActiveConfig& activeConfig, OmmProviderClient& adminCli
 	}
 	catch (std::bad_alloc&)
 	{
-		errorClient.onMemoryExhaustion("Failed to allocate memory in OmmBaseImpl( ActiveConfig& , OmmConsumerErrorClient& )");
+		errorClient.onMemoryExhaustion("Failed to allocate memory in OmmBaseImpl( ActiveConfig& , OmmProviderErrorClient& )");
 	}
 
 	clearRsslErrorInfo(&_reactorDispatchErrorInfo);
@@ -3297,6 +3298,7 @@ void OmmBaseImpl::initialize( EmaConfigImpl* configImpl )
 		if (hasErrorClientHandler())
 		{
 			OmmBaseImplMap<OmmBaseImpl>::releaseCleanupLock();
+
 			notifErrorClientHandler(ommException, getErrorClientHandler());
 		}
 		else
@@ -3564,7 +3566,7 @@ void OmmBaseImpl::setAtExit()
 	pipeWrite();
 }
 
-bool OmmBaseImpl::isAtExit()
+bool OmmBaseImpl::isAtExit() const
 {
 	return _atExit;
 }
@@ -3714,6 +3716,7 @@ Int64 OmmBaseImpl::rsslReactorDispatchLoop( Int64 timeOut, UInt32 count, bool& b
 			do
 			{
 				_userLock.lock();
+				
 				reactorRetCode = _pRsslReactor ? rsslReactorDispatch( _pRsslReactor, &dispatchOpts, &_reactorDispatchErrorInfo ) : RSSL_RET_SUCCESS;
 				
 				_userLock.unlock();
@@ -3735,7 +3738,14 @@ Int64 OmmBaseImpl::rsslReactorDispatchLoop( Int64 timeOut, UInt32 count, bool& b
 
 					if (hasErrorClientHandler())
 					{
-						getErrorClientHandler().onDispatchError(temp, _reactorDispatchErrorInfo.rsslErrorInfoCode);
+						try
+						{
+							getErrorClientHandler().onDispatchError(temp, _reactorDispatchErrorInfo.rsslErrorInfoCode);
+						}
+						catch (...)
+						{
+							handleCallbackException("rsslReactorDispatchLoop(ret<0) onDispatchError");
+						}
 					}
 
 					if (OmmLoggerClient::ErrorEnum >= _activeConfig.loggerConfig.minLoggerSeverity)
@@ -3785,7 +3795,14 @@ Int64 OmmBaseImpl::rsslReactorDispatchLoop( Int64 timeOut, UInt32 count, bool& b
 
 					if (hasErrorClientHandler())
 					{
-						getErrorClientHandler().onDispatchError(temp, _reactorDispatchErrorInfo.rsslErrorInfoCode);
+						try
+						{
+							getErrorClientHandler().onDispatchError(temp, _reactorDispatchErrorInfo.rsslErrorInfoCode);
+						}
+						catch (...)
+						{
+							handleCallbackException("rsslReactorDispatchLoop(ret=0) onDispatchError");
+						}
 					}
 
 					if (OmmLoggerClient::ErrorEnum >= _activeConfig.loggerConfig.minLoggerSeverity)
@@ -3927,8 +3944,15 @@ void OmmBaseImpl::handleIue( const EmaString& text, Int32 errorCode )
 
 	if ( hasErrorClientHandler() )
 	{
-		getErrorClientHandler().onInvalidUsage( text );
-		getErrorClientHandler().onInvalidUsage( text, errorCode );
+		try
+		{
+			getErrorClientHandler().onInvalidUsage( text );
+			getErrorClientHandler().onInvalidUsage( text, errorCode );
+		}
+		catch (...)
+		{
+			handleCallbackException("handleIue(EmaString, Int32) onInvalidUsage");
+		}
 	}
 	else
 		throwIueException( text, errorCode );
@@ -3941,8 +3965,15 @@ void OmmBaseImpl::handleIue( const char* text, Int32 errorCode )
 
 	if (hasErrorClientHandler())
 	{
-		getErrorClientHandler().onInvalidUsage( text );
-		getErrorClientHandler().onInvalidUsage( text, errorCode );
+		try
+		{
+			getErrorClientHandler().onInvalidUsage( text );
+			getErrorClientHandler().onInvalidUsage( text, errorCode );
+		}
+		catch (...)
+		{
+			handleCallbackException("handleIue(cstr, Int32) onInvalidUsage");
+		}
 	}
 	else
 		throwIueException( text, errorCode );
@@ -3954,7 +3985,16 @@ void OmmBaseImpl::handleIhe( UInt64 handle, const EmaString& text )
 		getOmmLoggerClient().log( _activeConfig.instanceName, OmmLoggerClient::ErrorEnum, text );
 
 	if ( hasErrorClientHandler() )
-		getErrorClientHandler().onInvalidHandle( handle, text );
+	{
+		try
+		{
+			getErrorClientHandler().onInvalidHandle( handle, text );
+		}
+		catch (...)
+		{
+			handleCallbackException("handleIhe(UInt64, EmaString) onInvalidHandle");
+		}
+	}
 	else
 		throwIheException( handle, text );
 }
@@ -3965,7 +4005,16 @@ void OmmBaseImpl::handleIhe( UInt64 handle, const char* text )
 		getOmmLoggerClient().log( _activeConfig.instanceName, OmmLoggerClient::ErrorEnum, text );
 
 	if ( hasErrorClientHandler() )
-		getErrorClientHandler().onInvalidHandle( handle, text );
+	{
+		try
+		{
+			getErrorClientHandler().onInvalidHandle( handle, text );
+		}
+		catch (...)
+		{
+			handleCallbackException("handleIhe(UInt64, cstr) onInvalidHandle");
+		}
+	}
 	else
 		throwIheException( handle, text );
 }
@@ -3976,7 +4025,16 @@ void OmmBaseImpl::handleMee( const char* text )
 		getOmmLoggerClient().log( _activeConfig.instanceName, OmmLoggerClient::ErrorEnum, text );
 
 	if ( hasErrorClientHandler() )
-		getErrorClientHandler().onMemoryExhaustion( text );
+	{
+		try
+		{
+			getErrorClientHandler().onMemoryExhaustion( text );
+		}
+		catch (...)
+		{
+			handleCallbackException("handleMee onMemoryExhaustion");
+		}
+	}
 	else
 		throwMeeException( text );
 }
@@ -3988,7 +4046,14 @@ void OmmBaseImpl::handleJce(const char* text, Int32 errorCode, RsslReactorChanne
 
 	if (hasErrorClientHandler())
 	{
-		getErrorClientHandler().onJsonConverter(text, errorCode, reactorChannel, NULL, provider);
+		try
+		{
+			getErrorClientHandler().onJsonConverter(text, errorCode, reactorChannel, NULL, provider);
+		}
+		catch (...)
+		{
+			handleCallbackException("handleJce onJsonConverter");
+		}
 	}
 	else if (!isApiDispatching())
 		throwJConverterException(text, errorCode, reactorChannel, NULL, provider);
@@ -4032,6 +4097,11 @@ RestLoggingCallbackClient& OmmBaseImpl::getRestLoggingCallbackClient()
 OmmLoggerClient& OmmBaseImpl::getOmmLoggerClient()
 {
 	return *_pLoggerClient;
+}
+
+bool OmmBaseImpl::hasLoggerClient() const
+{
+	return _pLoggerClient != 0;
 }
 
 BaseRoutingSession* OmmBaseImpl::getRoutingSession()
@@ -4226,39 +4296,93 @@ int OmmBaseImpl::runLog( void* pExceptionStructure, const char* file, unsigned i
 
 RsslReactorCallbackRet OmmBaseImpl::channelCallback( RsslReactor* pRsslReactor, RsslReactorChannel* pRsslReactorChannel, RsslReactorChannelEvent* pEvent )
 {
-	static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->eventReceived();
-	return static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->getChannelCallbackClient().processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	OmmBaseImpl* pImpl = static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr );
+	pImpl->eventReceived();
+	try
+	{
+		return pImpl->getChannelCallbackClient().processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	}
+	catch (...)
+	{
+		pImpl->handleCallbackException("channelCallback processCallback");
+		return RSSL_RC_CRET_FAILURE;
+	}
 }
 
 RsslReactorCallbackRet OmmBaseImpl::loginCallback( RsslReactor* pRsslReactor, RsslReactorChannel* pRsslReactorChannel, RsslRDMLoginMsgEvent* pEvent )
 {
-	static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->eventReceived();
-	return static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->getLoginCallbackClient().processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	OmmBaseImpl* pImpl = static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr );
+	pImpl->eventReceived();
+	try
+	{
+		return pImpl->getLoginCallbackClient().processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	}
+	catch (...)
+	{
+		pImpl->handleCallbackException("loginCallback processCallback");
+		return RSSL_RC_CRET_FAILURE;
+	}
 }
 
 // This is only used for Consumers
 RsslReactorCallbackRet OmmBaseImpl::directoryCallback( RsslReactor* pRsslReactor, RsslReactorChannel* pRsslReactorChannel, RsslRDMDirectoryMsgEvent* pEvent )
 {
-	static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->eventReceived();
-	return static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->getDirectoryCallbackClient().processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	OmmBaseImpl* pImpl = static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr );
+	pImpl->eventReceived();
+	try
+	{
+		return pImpl->getDirectoryCallbackClient().processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	}
+	catch (...)
+	{
+		pImpl->handleCallbackException("directoryCallback processCallback");
+		return RSSL_RC_CRET_FAILURE;
+	}
 }
 
 RsslReactorCallbackRet OmmBaseImpl::dictionaryCallback( RsslReactor* pRsslReactor, RsslReactorChannel* pRsslReactorChannel, RsslRDMDictionaryMsgEvent* pEvent )
 {
-	static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->eventReceived();
-	return static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->getDictionaryCallbackClient().processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	OmmBaseImpl* pImpl = static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr );
+	pImpl->eventReceived();
+	try
+	{
+		return pImpl->getDictionaryCallbackClient().processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	}
+	catch (...)
+	{
+		pImpl->handleCallbackException("dictionaryCallback");
+		return RSSL_RC_CRET_FAILURE;
+	}
 }
 
 RsslReactorCallbackRet OmmBaseImpl::itemCallback( RsslReactor* pRsslReactor, RsslReactorChannel* pRsslReactorChannel, RsslMsgEvent* pEvent )
 {
-	static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->eventReceived();
-	return static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->_pItemCallbackClient->processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	OmmBaseImpl* pImpl = static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr );
+	pImpl->eventReceived();
+	try
+	{
+		return pImpl->_pItemCallbackClient->processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	}
+	catch (...)
+	{
+		pImpl->handleCallbackException("itemCallback processCallback");
+		return RSSL_RC_CRET_FAILURE;
+	}
 }
 
 RsslReactorCallbackRet OmmBaseImpl::channelOpenCallback( RsslReactor* pRsslReactor, RsslReactorChannel* pRsslReactorChannel, RsslReactorChannelEvent* pEvent )
 {
-	static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->eventReceived();
-	return static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr )->getChannelCallbackClient().processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	OmmBaseImpl* pImpl = static_cast<OmmBaseImpl*>( pRsslReactor->userSpecPtr );
+	pImpl->eventReceived();
+	try
+	{
+		return pImpl->getChannelCallbackClient().processCallback( pRsslReactor, pRsslReactorChannel, pEvent );
+	}
+	catch (...)
+	{
+		pImpl->handleCallbackException("channelOpenCallback processCallback");
+		return RSSL_RC_CRET_FAILURE;
+	}
 }
 
 RsslReactorCallbackRet OmmBaseImpl::oAuthCredentialCallback(RsslReactor* pRsslReactor, RsslReactorOAuthCredentialEvent* oAuthEvent)
@@ -4266,6 +4390,7 @@ RsslReactorCallbackRet OmmBaseImpl::oAuthCredentialCallback(RsslReactor* pRsslRe
 	OmmBaseImpl* pBaseImpl = static_cast<OmmBaseImpl*>(pRsslReactor->userSpecPtr);
 	OmmConsumerEvent event(*pBaseImpl);
 	OmmOAuth2CredentialImpl* oAuthCredentialImpl = (OmmOAuth2CredentialImpl*)oAuthEvent->userSpecPtr;
+	RsslReactorCallbackRet ret = RSSL_RC_CRET_SUCCESS;
 
 	pBaseImpl->setInOAuthCallback(true);
 
@@ -4274,64 +4399,72 @@ RsslReactorCallbackRet OmmBaseImpl::oAuthCredentialCallback(RsslReactor* pRsslRe
 	event._closure = oAuthCredentialImpl->getClosure();
 
 	/* Call back the user with the event */
-	if(pBaseImpl->isInitialized())
-		oAuthCredentialImpl->getClient().onCredentialRenewal(event);
-	else
+	try
 	{
-		RsslErrorInfo rsslErrorInfo;
-		RsslReactorOAuthCredentialRenewal credentialRenewal;
-		RsslReactorOAuthCredentialRenewalOptions renewalOpts;
-		
-		rsslClearReactorOAuthCredentialRenewal(&credentialRenewal);
-		rsslClearReactorOAuthCredentialRenewalOptions(&renewalOpts);
-
-		renewalOpts.renewalMode = RSSL_ROC_RT_RENEW_TOKEN_WITH_PASSWORD;
-
-		if (!oAuthCredentialImpl->getUserName().empty())
+		if(pBaseImpl->isInitialized())
+			oAuthCredentialImpl->getClient().onCredentialRenewal(event);
+		else
 		{
-			credentialRenewal.userName.data = (char*)oAuthCredentialImpl->getUserName().c_str();
-			credentialRenewal.userName.length = oAuthCredentialImpl->getUserName().length();
+			RsslErrorInfo rsslErrorInfo;
+			RsslReactorOAuthCredentialRenewal credentialRenewal;
+			RsslReactorOAuthCredentialRenewalOptions renewalOpts;
+			
+			rsslClearReactorOAuthCredentialRenewal(&credentialRenewal);
+			rsslClearReactorOAuthCredentialRenewalOptions(&renewalOpts);
+
+			renewalOpts.renewalMode = RSSL_ROC_RT_RENEW_TOKEN_WITH_PASSWORD;
+
+			if (!oAuthCredentialImpl->getUserName().empty())
+			{
+				credentialRenewal.userName.data = (char*)oAuthCredentialImpl->getUserName().c_str();
+				credentialRenewal.userName.length = oAuthCredentialImpl->getUserName().length();
+			}
+
+			if (!oAuthCredentialImpl->getPassword().empty())
+			{
+				credentialRenewal.password.data = (char*)oAuthCredentialImpl->getPassword().c_str();
+				credentialRenewal.password.length = oAuthCredentialImpl->getPassword().length();
+			}
+
+			if (!oAuthCredentialImpl->getClientId().empty())
+			{
+				credentialRenewal.clientId.data = (char*)oAuthCredentialImpl->getClientId().c_str();
+				credentialRenewal.clientId.length = oAuthCredentialImpl->getClientId().length();
+			}
+
+			if (!oAuthCredentialImpl->getClientSecret().empty())
+			{
+				credentialRenewal.clientSecret.data = (char*)oAuthCredentialImpl->getClientSecret().c_str();
+				credentialRenewal.clientSecret.length = oAuthCredentialImpl->getClientSecret().length();
+			}
+
+			if (!oAuthCredentialImpl->getClientJWK().empty())
+			{
+				credentialRenewal.clientJWK.data = (char*)oAuthCredentialImpl->getClientJWK().c_str();
+				credentialRenewal.clientJWK.length = oAuthCredentialImpl->getClientJWK().length();
+			}
+
+			if (!oAuthCredentialImpl->getTokenScope().empty())
+			{
+				credentialRenewal.tokenScope.data = (char*)oAuthCredentialImpl->getTokenScope().c_str();
+				credentialRenewal.tokenScope.length = oAuthCredentialImpl->getTokenScope().length();
+			}
+
+			credentialRenewal.takeExclusiveSignOnControl = oAuthCredentialImpl->getTakeExclusiveSignOnControl();
+
+
+			rsslReactorSubmitOAuthCredentialRenewal(pRsslReactor, &renewalOpts, &credentialRenewal, &rsslErrorInfo);
 		}
-
-		if (!oAuthCredentialImpl->getPassword().empty())
-		{
-			credentialRenewal.password.data = (char*)oAuthCredentialImpl->getPassword().c_str();
-			credentialRenewal.password.length = oAuthCredentialImpl->getPassword().length();
-		}
-
-		if (!oAuthCredentialImpl->getClientId().empty())
-		{
-			credentialRenewal.clientId.data = (char*)oAuthCredentialImpl->getClientId().c_str();
-			credentialRenewal.clientId.length = oAuthCredentialImpl->getClientId().length();
-		}
-
-		if (!oAuthCredentialImpl->getClientSecret().empty())
-		{
-			credentialRenewal.clientSecret.data = (char*)oAuthCredentialImpl->getClientSecret().c_str();
-			credentialRenewal.clientSecret.length = oAuthCredentialImpl->getClientSecret().length();
-		}
-
-		if (!oAuthCredentialImpl->getClientJWK().empty())
-		{
-			credentialRenewal.clientJWK.data = (char*)oAuthCredentialImpl->getClientJWK().c_str();
-			credentialRenewal.clientJWK.length = oAuthCredentialImpl->getClientJWK().length();
-		}
-
-		if (!oAuthCredentialImpl->getTokenScope().empty())
-		{
-			credentialRenewal.tokenScope.data = (char*)oAuthCredentialImpl->getTokenScope().c_str();
-			credentialRenewal.tokenScope.length = oAuthCredentialImpl->getTokenScope().length();
-		}
-
-		credentialRenewal.takeExclusiveSignOnControl = oAuthCredentialImpl->getTakeExclusiveSignOnControl();
-
-
-		rsslReactorSubmitOAuthCredentialRenewal(pRsslReactor, &renewalOpts, &credentialRenewal, &rsslErrorInfo);
+	}
+	catch (...)
+	{
+		pBaseImpl->handleCallbackException("oAuthCredentialCallback onCredentialRenewal");
+		ret = RSSL_RC_CRET_FAILURE;
 	}
 
 	pBaseImpl->setInOAuthCallback(false);
 
-	return RSSL_RC_CRET_SUCCESS;
+	return ret;
 }
 
 RsslReactorCallbackRet OmmBaseImpl::loginCredentialCallback(RsslReactor* pRsslReactor, RsslReactorChannel* pReactorChannel, RsslReactorLoginRenewalEvent* pEvent)
@@ -4349,24 +4482,33 @@ RsslReactorCallbackRet OmmBaseImpl::loginCredentialCallback(RsslReactor* pRsslRe
 	pBaseImpl->_tmpChnl = pReactorChannel;
 
 	/* Call back the user with the event */
-	if(pBaseImpl->isInitialized() && pLoginCredentialImpl->hasLoginClient())
-		pLoginCredentialImpl->getClient().onLoginCredentialRenewal(event);
-	else
+	try
 	{
-		RsslReactorLoginCredentialRenewalOptions opts;
-		RsslErrorInfo Error;
-		rsslClearReactorLoginCredentialRenewalOptions(&opts);
-		opts.userName = pEvent->pLoginMsg->userName;
-		opts.authenticationExtended = pEvent->pLoginMsg->authenticationExtended;
+		if(pBaseImpl->isInitialized() && pLoginCredentialImpl->hasLoginClient())
+			pLoginCredentialImpl->getClient().onLoginCredentialRenewal(event);
+		else
+		{
+			RsslReactorLoginCredentialRenewalOptions opts;
+			RsslErrorInfo Error;
+			rsslClearReactorLoginCredentialRenewalOptions(&opts);
+			opts.userName = pEvent->pLoginMsg->userName;
+			opts.authenticationExtended = pEvent->pLoginMsg->authenticationExtended;
 
-		rsslReactorSubmitLoginCredentialRenewal(pRsslReactor, pReactorChannel, &opts, &Error);
+			rsslReactorSubmitLoginCredentialRenewal(pRsslReactor, pReactorChannel, &opts, &Error);
+		}
+	}
+	catch (...)
+	{
+		pBaseImpl->handleCallbackException("loginCredentialCallback onLoginCredentialRenewal");
+		pBaseImpl->setInLoginCredentialCallback(false);
+		return RSSL_RC_CRET_FAILURE;
 	}
 
 	pBaseImpl->setInLoginCredentialCallback(false);
 	if (pBaseImpl->_pRoutingSession == NULL)
 	{
-	pBaseImpl->_activeConfig.pRsslRDMLoginReq = pLoginCredentialImpl;
-	pBaseImpl->getLoginCallbackClient().setLoginRequest(pLoginCredentialImpl);
+		pBaseImpl->_activeConfig.pRsslRDMLoginReq = pLoginCredentialImpl;
+		pBaseImpl->getLoginCallbackClient().setLoginRequest(pLoginCredentialImpl);
 	}
 	else
 	{
@@ -4416,12 +4558,20 @@ RsslReactorCallbackRet OmmBaseImpl::restLoggingCallback(RsslReactor* pRsslReacto
 	OmmBaseImpl* pOmmBaseImpl = static_cast<OmmBaseImpl*>(pRsslReactor->userSpecPtr);
 
 	pOmmBaseImpl->eventReceived();
-	if (pOmmBaseImpl->hasRestLoggingCallbackClient())
+	try
 	{
-		RestLoggingCallbackClient& restLoggingCallbackClient = pOmmBaseImpl->getRestLoggingCallbackClient();
-		OmmConsumerRestLoggingEvent
-			ommLogRestEvent(pLogEvent->pRestLoggingMessage->data, pLogEvent->pRestLoggingMessage->length, restLoggingCallbackClient.getRestLoggingClosure());
-		restLoggingCallbackClient.onRestLoggingEvent(ommLogRestEvent);
+		if (pOmmBaseImpl->hasRestLoggingCallbackClient())
+		{
+			RestLoggingCallbackClient& restLoggingCallbackClient = pOmmBaseImpl->getRestLoggingCallbackClient();
+			OmmConsumerRestLoggingEvent
+				ommLogRestEvent(pLogEvent->pRestLoggingMessage->data, pLogEvent->pRestLoggingMessage->length, restLoggingCallbackClient.getRestLoggingClosure());
+			restLoggingCallbackClient.onRestLoggingEvent(ommLogRestEvent);
+		}
+	}
+	catch (...)
+	{
+		pOmmBaseImpl->handleCallbackException("restLoggingCallback getRestLoggingClosure");
+		return RSSL_RC_CRET_FAILURE;
 	}
 
 	return RSSL_RC_CRET_SUCCESS;
@@ -4757,7 +4907,6 @@ void OmmBaseImpl::modifyReactorChannelIOCtl(Int32 code, void* value)
 	return;
 }
 
-
 void OmmBaseImpl::saveNegotiatedPingTimeout(UInt32 timeoutMs)
 {
 	if ( timeoutMs > 0 )
@@ -4765,4 +4914,36 @@ void OmmBaseImpl::saveNegotiatedPingTimeout(UInt32 timeoutMs)
 		if ( _negotiatedPingTimeout == 0 || timeoutMs < _negotiatedPingTimeout )
 			_negotiatedPingTimeout = timeoutMs;
 	}
+}
+
+void OmmBaseImpl::handleTimeOutException(const char* callbackName)
+{
+	_userLock.lock();
+
+	// Trigger channel-down notification
+	if (!_atExit && _pRsslReactor)
+	{
+		RsslErrorInfo rsslErrorInfo;
+		clearRsslErrorInfo(&rsslErrorInfo);
+
+		if ( RSSL_RET_SUCCESS != rsslDestroyReactor( _pRsslReactor, &rsslErrorInfo ) )
+		{
+			if ( OmmLoggerClient::ErrorEnum >= _activeConfig.loggerConfig.minLoggerSeverity )
+			{
+				EmaString temp( "OmmBaseImpl::handleTimeOutException: rsslDestroyReactor failed!" );
+				temp.append( "' Error Id='" ).append( rsslErrorInfo.rsslError.rsslErrorId )
+				.append( "' Internal sysError='" ).append( rsslErrorInfo.rsslError.sysError )
+				.append( "' Error Location='" ).append( rsslErrorInfo.errorLocation )
+				.append( "' Error Text='" ).append( rsslErrorInfo.rsslError.text ).append( "'. " );
+
+				_pLoggerClient->log( _activeConfig.instanceName, OmmLoggerClient::ErrorEnum, temp );
+			}
+		}
+
+		_pRsslReactor = nullptr;
+	}
+	
+	OmmCommonImpl::handleCallbackException(callbackName);
+
+	_userLock.unlock();
 }

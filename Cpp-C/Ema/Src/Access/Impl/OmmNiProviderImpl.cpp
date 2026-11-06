@@ -994,8 +994,23 @@ void OmmNiProviderImpl::removeAllSocket()
 
 Int64 OmmNiProviderImpl::dispatch( Int64 timeOut )
 {
-	if ( _activeConfig.operationModel == OmmNiProviderConfig::UserDispatchEnum && !_atExit )
-		return rsslReactorDispatchLoop( timeOut, _activeConfig.maxDispatchCountUserThread, _bMsgDispatched );
+	if ( _activeConfig.operationModel == OmmNiProviderConfig::UserDispatchEnum)
+	{
+		if (!_atExit)
+		{
+			Int64 ret = rsslReactorDispatchLoop(timeOut, _activeConfig.maxDispatchCountUserThread, _bMsgDispatched);
+			if (_callbackExceptionOccurred && _atExit)
+			{
+				throwIueException("User callback initiated exit while dispatching.",
+					OmmInvalidUsageException::InvalidOperationEnum);
+			}
+			return ret;
+		}
+		else
+		{
+			throwIueException("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		}
+	}
 
 	return OmmProvider::TimeoutEnum;
 }
@@ -1138,9 +1153,13 @@ void OmmNiProviderImpl::submit( const RefreshMsg& msg, UInt64 handle )
 
 	_userLock.lock();
 
-	if ( !_pChannelCallbackClient )
+	if (_atExit || !_pChannelCallbackClient)
 	{
+		const bool atExit = _atExit;
 		_userLock.unlock();
+
+		if (atExit)
+			handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
 		return;
 	}
 
@@ -1639,9 +1658,13 @@ void OmmNiProviderImpl::submit( const UpdateMsg& msg, UInt64 handle )
 
 	_userLock.lock();
 
-	if ( !_pChannelCallbackClient )
+	if (_atExit || !_pChannelCallbackClient )
 	{
+		const bool atExit = _atExit;
 		_userLock.unlock();
+
+		if (atExit)
+			handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
 		return;
 	}
 
@@ -2138,9 +2161,13 @@ void OmmNiProviderImpl::submit( const StatusMsg& msg, UInt64 handle )
 
 	_userLock.lock();
 
-	if ( !_pChannelCallbackClient )
+	if (_atExit || !_pChannelCallbackClient )
 	{
+		const bool atExit = _atExit;
 		_userLock.unlock();
+
+		if (atExit)
+			handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
 		return;
 	}
 
@@ -2621,9 +2648,13 @@ void OmmNiProviderImpl::submit(const GenericMsg& msg, UInt64 handle)
 
 	_userLock.lock();
 
-	if (!_pChannelCallbackClient)
+	if (_atExit || !_pChannelCallbackClient)
 	{
+		const bool atExit = _atExit;
 		_userLock.unlock();
+
+		if (atExit)
+			handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
 		return;
 	}
 
@@ -2888,6 +2919,16 @@ void OmmNiProviderImpl::submit(const AckMsg&, UInt64)
 void OmmNiProviderImpl::submit(const PackedMsg& packedMsg)
 {
 	_userLock.lock();
+
+	if (_atExit || !_pChannelCallbackClient)
+	{
+		const bool atExit = _atExit;
+		_userLock.unlock();
+
+		if (atExit)
+			handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
 
 	PackedMsgImpl* packedMsgImpl = packedMsg._pImpl;
 
@@ -3208,6 +3249,16 @@ void OmmNiProviderImpl::getSessionInformation(EmaVector<ChannelInformation>& inf
 void OmmNiProviderImpl::modifyIOCtl(Int32 code, void* value, UInt64 handle)
 {
 	_userLock.lock();
+
+	if (_atExit)
+	{
+		const bool atExit = _atExit;
+		_userLock.unlock();
+
+		if (atExit)
+			handleIue("Application or user initiated exit.", OmmInvalidUsageException::InvalidOperationEnum);
+		return;
+	}
 
 	if (_activeChannel == NULL || _pReactorChannel == NULL)
 	{

@@ -3,6 +3,7 @@ set(_UnitTestSrcFiles
         AckMsgTests.cpp
         ADHSimulator.cpp ADHSimulator.h
         ArrayTests.cpp
+        CallbackExceptionTests.cpp
         DataDictionaryTest.cpp
         DataUnitTest.cpp DataUnitTest.h
         DateTimeTests.cpp DomainTypeTest.cpp

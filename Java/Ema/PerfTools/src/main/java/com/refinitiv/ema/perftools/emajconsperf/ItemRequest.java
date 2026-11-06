@@ -16,6 +16,7 @@ public class ItemRequest
 	private int _requestState;	/* Item state. */
 	private String _itemName;	/* Storage for the item's name. */
 	private ItemInfo _itemInfo;	/* Structure containing item information. */
+	private volatile int _requestGeneration;	/* Generation of the active registration. */
 	
 	{
 		_itemInfo = new ItemInfo();
@@ -26,6 +27,7 @@ public class ItemRequest
 	{
 		_itemInfo.clear();
 		_requestState = ItemRequestState.NOT_REQUESTED;
+		_requestGeneration = 0;
 	}
 
 	/**
@@ -86,5 +88,25 @@ public class ItemRequest
 	public void itemInfo(ItemInfo itemInfo)
 	{
 		_itemInfo = itemInfo;
+	}
+
+	/**
+	 *  Generation of the active registration.
+	 *
+	 * @return the int
+	 */
+	public int requestGeneration()
+	{
+		return _requestGeneration;
+	}
+
+	/**
+	 *  Generation of the active registration.
+	 *
+	 * @param requestGeneration the request generation
+	 */
+	public void requestGeneration(int requestGeneration)
+	{
+		_requestGeneration = requestGeneration;
 	}
 }

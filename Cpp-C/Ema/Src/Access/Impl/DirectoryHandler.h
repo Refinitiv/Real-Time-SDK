@@ -62,7 +62,7 @@ private:
 	void handleDirectoryRequest(RsslReactorChannel*, RsslRDMDirectoryRequest&);
 	void sendDirectoryReject(RsslReactorChannel*, RsslInt32, RsslStateCodes, EmaString&);
 
-	void notifyOnClose(RsslMsg*, ItemInfo*);
+	RsslReactorCallbackRet notifyOnClose(RsslMsg*, ItemInfo*);
 
 	DirectoryHandler();
 	DirectoryHandler(const DirectoryHandler&);

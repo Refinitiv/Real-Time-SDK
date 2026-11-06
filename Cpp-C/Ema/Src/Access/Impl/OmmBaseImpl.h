@@ -35,6 +35,9 @@
 #include "LoginRdmReqMsgImpl.h"
 #include "OmmOAuth2CredentialImpl.h"
 
+#include <atomic>
+
+
 
 namespace refinitiv {
 
@@ -156,6 +159,8 @@ public :
 
 	OmmLoggerClient& getOmmLoggerClient();
 
+	bool hasLoggerClient() const override;
+
 	OmmOAuth2ConsumerClient& getOAuth2ConsumerClient();
 
 	ActiveConfig& getActiveConfig();
@@ -173,6 +178,8 @@ public :
 	Mutex& getTimeOutMutex();
 
 	void installTimeOut();
+
+	void handleTimeOutException(const char* callbackName) override;
 
 	virtual void loadDictionary() = 0;
 
@@ -206,7 +213,7 @@ public :
 
 	Mutex& getUserMutex();
 
-	bool isAtExit();
+	bool isAtExit() const override;
 
 	EmaVector < LoginRdmReqMsgImpl* >& getLoginRequestList();
 
@@ -343,7 +350,7 @@ protected:
 	OmmLoggerClient*			_pLoggerClient;
 	Pipe						_pipe;
 	UInt32						_pipeWriteCount;
-	bool						_atExit;
+	std::atomic<bool>			_atExit;
 	bool						_eventTimedOut;
 	bool						_bMsgDispatched;
 	bool						_bEventReceived;
@@ -380,7 +387,6 @@ private:
 
 	OmmBaseImpl( const OmmBaseImpl& );
 	OmmBaseImpl& operator=( const OmmBaseImpl& );
-	virtual bool isApiDispatching() const = 0;
 };
 
 }
