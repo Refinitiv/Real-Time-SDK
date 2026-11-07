@@ -125,7 +125,6 @@ namespace LSEG.Ema.Access
                 }
                 m_groupId = m_etaPool.GetByteBuffer(itemGroup.Length);
                 m_returnGroupIdBuffer = true;
-                GC.ReRegisterForFinalize(this);
             }
 
             m_groupId.Put(itemGroup.m_Buffer, 0, itemGroup.Length);

@@ -155,7 +155,6 @@ namespace LSEG.Ema.Access
                 }
                 m_permData = m_etaPool.GetByteBuffer(permissionData.Length);
                 m_returnPermData = true;
-                GC.ReRegisterForFinalize(this);
             }
 
             m_permData.Put(permissionData.m_Buffer, 0, permissionData.Length);
@@ -185,7 +184,6 @@ namespace LSEG.Ema.Access
                 }
                 m_extendedHeader = m_etaPool.GetByteBuffer(extendedHeader.Length);
                 m_returnExtendedHeader = true;
-                GC.ReRegisterForFinalize(this);
             }
 
             m_extendedHeader.Put(extendedHeader.m_Buffer, 0, extendedHeader.Length);
@@ -309,7 +307,6 @@ namespace LSEG.Ema.Access
             m_encodedBody = sourceEncoder.m_iteratorByteBuffer;
             sourceEncoder.m_releaseIteratorByteBuffer = false;
             m_returnEncodedBody = true;
-            GC.ReRegisterForFinalize(this);
         }
 
         internal void CaptureEncodedAttributesByteBuffer(Encoder sourceEncoder)
@@ -317,7 +314,6 @@ namespace LSEG.Ema.Access
             m_encodedAttrib = sourceEncoder.m_iteratorByteBuffer;
             sourceEncoder.m_releaseIteratorByteBuffer = false;
             m_returnMsgKeyAttrib = true;
-            GC.ReRegisterForFinalize(this);
         }
 
         internal void Payload(ComplexType payload)

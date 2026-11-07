@@ -19,7 +19,7 @@ namespace LSEG.Ema.Access
 {
     internal sealed class EtaObjectGlobalPool
     {
-        private static readonly EtaObjectGlobalPool m_instance = new EtaObjectGlobalPool();
+        private static EtaObjectGlobalPool m_instance = new EtaObjectGlobalPool();
 
         public const int INITIAL_POOL_SIZE = 100;
         public const int MIN_BYTEBUFFER_SIZE = 8;
@@ -42,6 +42,16 @@ namespace LSEG.Ema.Access
         }
 
         public static EtaObjectGlobalPool Instance { get => m_instance; }
+
+        /// <summary>
+        /// Resets the global pool to a new instance. This is useful for unit tests that need to ensure a clean state between tests.
+        /// This method must be used in unit tests only.
+        /// </summary>
+        internal static void Reset()
+        {
+            m_instance.Free();
+            m_instance = new EtaObjectGlobalPool();
+        }
 
         #region Methods for getting objects
 

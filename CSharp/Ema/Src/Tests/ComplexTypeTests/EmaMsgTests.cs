@@ -6,15 +6,15 @@
  *|-----------------------------------------------------------------------------
  */
 
+using LSEG.Ema.Access.Tests.Xunit;
 using LSEG.Eta.Codec;
 using LSEG.Eta.Common;
 using LSEG.Eta.Rdm;
 using LSEG.Eta.Tests;
 using System;
 using System.Collections.Generic;
-using Buffer = LSEG.Eta.Codec.Buffer;
-
 using static LSEG.Ema.Access.Tests.TestUtilities;
+using Buffer = LSEG.Eta.Codec.Buffer;
 
 namespace LSEG.Ema.Access.Tests
 {
@@ -1764,6 +1764,64 @@ namespace LSEG.Ema.Access.Tests
             Assert.Equal(EmaObjectManager.INITIAL_POOL_SIZE, objectManager.primitivePool.Count);
             Assert.Equal(EmaObjectManager.INITIAL_POOL_SIZE, objectManager.complexTypePool.Count);
             Assert.Equal(EmaObjectManager.INITIAL_POOL_SIZE, objectManager.msgTypePool.Count);
+        }
+
+        [Fact]
+        public void CreateMultipleUniqueRefreshMsgsWithItemGroup()
+        {
+            const int OfficialCodeFid = 78;
+            const int BidFid = 22;
+            byte[] ItemGroup = [0x49, 0x47];
+
+            try
+            {
+                var rdmDictionary = new Rdm.DataDictionary();
+
+                rdmDictionary.LoadFieldDictionary("RDMFieldDictionary");
+                rdmDictionary.LoadEnumTypeDictionary("enumtype.def");
+
+                var uniqueMessages = new HashSet<string>();
+                for (int i = 0; i < EtaObjectGlobalPool.INITIAL_POOL_SIZE * 2; i++)
+                {
+                    var fields = Fields(i, 0);
+                    var refresh = new RefreshMsg()
+                        .ServiceName("DIRECT_FEED")
+                        .Name("Some.Item")
+                        .State(OmmState.StreamStates.OPEN, OmmState.DataStates.OK, OmmState.StatusCodes.NONE, "Refresh Completed");
+                    refresh.ItemGroup(new EmaBuffer(ItemGroup));
+
+                    refresh.Payload(fields);
+
+                    refresh.Complete();
+                    var msgString = refresh.ToString(rdmDictionary);
+                    Console.WriteLine(msgString);
+
+                    Assert.False(uniqueMessages.Contains(msgString), $"Message with overlapping payload found at iteration {i}:\n{msgString}");
+
+                    uniqueMessages.Add(msgString);
+
+                    if (i % (EtaObjectGlobalPool.INITIAL_POOL_SIZE / 2) == 0)
+                    {
+                        Console.WriteLine($"Collecting garbage at iteration {i}");
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                    }
+                }
+            }
+            finally
+            {
+                // the test is built around garbage collection and finalization,
+                // so we don't return objects to the pool at the end of the test,
+                // therefore we need to reset the global pool to avoid affecting other tests
+                EtaObjectGlobalPool.Reset();
+                EmaComplexTypeHandler.m_objectManager = new EmaObjectManager();
+            }
+
+            static FieldList Fields(int index, int round) =>
+                new FieldList()
+                    .AddAscii(OfficialCodeFid, "AAA." + index)
+                    .AddReal(BidFid, round * 1000L + index, OmmReal.MagnitudeTypes.EXPONENT_0)
+                    .Complete();
         }
     }
 }
