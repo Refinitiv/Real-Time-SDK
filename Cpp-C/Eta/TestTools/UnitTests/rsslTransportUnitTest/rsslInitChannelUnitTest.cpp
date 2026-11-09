@@ -1637,7 +1637,8 @@ protected:
         clearTUServerConfig(&cfg);
         cfg.blocking  = RSSL_FALSE;
         cfg.connType  = RSSL_CONN_TYPE_SOCKET;
-        strncpy(cfg.portNo, port, strlen(port) + 1);
+        strncpy(cfg.portNo, port, sizeof(cfg.portNo) - 1);
+        cfg.portNo[sizeof(cfg.portNo) - 1] = '\0';
         pServer = bindRsslServer(&cfg);
         return pServer != nullptr;
     }
