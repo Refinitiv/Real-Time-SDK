@@ -1649,59 +1649,59 @@ RsslRet rwf_stodatetime( RsslDateTime *oDTime, const char *strptr )
 
 RsslRet rwf_stodatetime_size( RsslDateTime *oDTime, const char *strptr, const char *endptr )
 {
-	int			foundDigit = 0;
-	rtrInt8		nextDigit,value8=0,tValue8=0;
-	rtrInt16	value16=0,tValue16=0;
-	rtrInt32	returnVal = 0;
+	int foundDigit = 0, nextDigit;
+	RsslInt64 value = 0, tempValue = 0;
+	RsslRet returnVal = 0;
 
 	rsslClearDateTime(oDTime);
 
 	__rtr_removewhitespace_end(strptr,endptr);
-	__rwf_atonumber_end(strptr,endptr,value8,foundDigit,MAX_INT8,nextDigit,tValue8,RSSL_FALSE, returnVal);
+	__rwf_atonumber_end(strptr,endptr,value,foundDigit,MAX_INT8,nextDigit,tempValue,RSSL_FALSE, returnVal);
 	if (returnVal != RSSL_RET_SUCCESS || *strptr++ != '/')
 		return RSSL_RET_INVALID_DATA;
-	oDTime->date.month = value8;
-	value8 = 0;
+	oDTime->date.month = (RsslUInt8)value;
+	value = 0;
 
-	__rwf_atonumber_end(strptr,endptr,value8,foundDigit,MAX_INT8,nextDigit,tValue8,RSSL_FALSE, returnVal);
+	__rwf_atonumber_end(strptr,endptr,value,foundDigit,MAX_INT8,nextDigit,tempValue,RSSL_FALSE, returnVal);
 	if (returnVal != RSSL_RET_SUCCESS || *strptr++ != '/')
 		return RSSL_RET_INVALID_DATA;
-	oDTime->date.day = value8;
-	value8 = 0;
+	oDTime->date.day = (RsslUInt8)value;
+	value = 0;
 
-	__rwf_atonumber_end(strptr,endptr,value16,foundDigit,MAX_INT16,nextDigit,tValue16,RSSL_FALSE, returnVal);
+	__rwf_atonumber_end(strptr,endptr,value,foundDigit,MAX_INT16,nextDigit,tempValue,RSSL_FALSE, returnVal);
 	if (returnVal != RSSL_RET_SUCCESS || *strptr++ != ' ')
 		return RSSL_RET_INVALID_DATA;
-	oDTime->date.year = value16;
+	oDTime->date.year = (RsslUInt16)value;
+	value = 0;
 
-	__rwf_atonumber_end(strptr,endptr,value8,foundDigit,MAX_INT8,nextDigit,tValue8,RSSL_FALSE, returnVal);
+	__rwf_atonumber_end(strptr,endptr,value,foundDigit,MAX_INT8,nextDigit,tempValue,RSSL_FALSE, returnVal);
 	if (returnVal != RSSL_RET_SUCCESS || *strptr++ != ':')
 		return RSSL_RET_INVALID_DATA;
-	oDTime->time.hour = value8;
-	value8 = 0;
+	oDTime->time.hour = (RsslUInt8)value;
+	value = 0;
 
-	__rwf_atonumber_end(strptr,endptr,value8,foundDigit,MAX_INT8,nextDigit,tValue8,RSSL_FALSE, returnVal);
+	__rwf_atonumber_end(strptr,endptr,value,foundDigit,MAX_INT8,nextDigit,tempValue,RSSL_FALSE, returnVal);
 	if (returnVal != RSSL_RET_SUCCESS || *strptr++ != ':')
 		return RSSL_RET_INVALID_DATA;
-	oDTime->time.minute = value8;
-	value8 = 0;
+	oDTime->time.minute = (RsslUInt8)value;
+	value = 0;
 
-	__rwf_atonumber_end(strptr,endptr,value8,foundDigit,MAX_INT8,nextDigit,tValue8,RSSL_FALSE, returnVal);
+	__rwf_atonumber_end(strptr,endptr,value,foundDigit,MAX_INT8,nextDigit,tempValue,RSSL_FALSE, returnVal);
 
 	if (returnVal != RSSL_RET_SUCCESS)
 		return RSSL_RET_INVALID_DATA;
 
-	oDTime->time.second = value8;
-	value8 = 0;
+	oDTime->time.second = (RsslUInt8)value;
+	value = 0;
 	
 	if (*strptr++ == ':')
 	{
-		__rwf_atonumber_end(strptr,endptr,value8,foundDigit,MAX_INT16,nextDigit,tValue8,RSSL_FALSE, returnVal);
+		__rwf_atonumber_end(strptr,endptr,value,foundDigit,MAX_INT16,nextDigit,tempValue,RSSL_FALSE, returnVal);
 
 		if (returnVal != RSSL_RET_SUCCESS)
 			return RSSL_RET_INVALID_DATA;
 
-		oDTime->time.millisecond = value8;
+		oDTime->time.millisecond = (RsslUInt16)value;
 	}
 	else
 		oDTime->time.millisecond = 0;

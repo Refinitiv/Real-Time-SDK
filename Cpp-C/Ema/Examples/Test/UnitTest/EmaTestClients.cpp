@@ -811,7 +811,7 @@ void IProviderTestClientBase::onClose(const ReqMsg& reqMsg, const OmmProviderEve
 {
 	RSSL_MUTEX_LOCK(&_poolLock);
 
-	for (int i = 0; i < activeRequests.size(); ++i)
+	for (UInt32 i = 0; i < activeRequests.size(); ++i)
 	{
 		if (activeRequests[i].handle == event.getHandle())
 		{

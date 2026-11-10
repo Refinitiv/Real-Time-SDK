@@ -851,12 +851,12 @@ RTR_C_INLINE void _rsslFreeReactorWSBServiceConfigImpl(RsslReactorWarmStandbyGro
 /* Returns true if pLoginRequest aliases a login message in the credential list, rather than a private copy. */
 RTR_C_INLINE RsslBool _reactorLoginRequestIsShared(const RsslReactorOMMConsumerRole* pConsRole)
 {
-	RsslUInt32 credentialIndex;
+	RsslInt8 credentialIndex, credentialCount = pConsRole->loginRequestMsgCredentialCount;
 
 	if (pConsRole->pLoginRequestList == NULL)
 		return RSSL_FALSE;
 
-	for (credentialIndex = 0; credentialIndex < pConsRole->loginRequestMsgCredentialCount; credentialIndex++)
+	for (credentialIndex = 0; credentialIndex < credentialCount; credentialIndex++)
 	{
 		if (pConsRole->pLoginRequestList[credentialIndex] != NULL
 			&& pConsRole->pLoginRequest == pConsRole->pLoginRequestList[credentialIndex]->loginRequestMsg)

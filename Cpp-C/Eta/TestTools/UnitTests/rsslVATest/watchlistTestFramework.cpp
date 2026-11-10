@@ -1438,7 +1438,7 @@ void wtfFinishTestInt()
 	RsslReactorDispatchOptions dispatchOpts;
 	RsslErrorInfo errorInfo;
 	rsslClearReactorDispatchOptions(&dispatchOpts);
-	RsslInt64 deadline = rsslGetTimeMicro() + 10000000;
+	RsslTimeValue deadline = rsslGetTimeMicro() + 10000000;
 	while ((pConsImpl->channelCount != 0 || pProvImpl->channelCount != 0
 		|| pConsImpl->closingWarmstandbyChannel.count != 0
 		|| pProvImpl->closingWarmstandbyChannel.count != 0)

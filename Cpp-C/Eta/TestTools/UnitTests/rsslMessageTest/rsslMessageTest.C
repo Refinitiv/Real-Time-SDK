@@ -8265,6 +8265,18 @@ int main(int argc, char* argv[])
 	return ret;
 }
 
+template <typename MessageType>
+void setRsslRefreshMsg(MessageType*, char*)
+{
+}
+
+template <>
+void setRsslRefreshMsg<RsslRefreshMsg>(RsslRefreshMsg* pSourceMsg, char* payload)
+{
+	pSourceMsg->state.text.data = payload;
+	pSourceMsg->groupId.data = payload;
+}
+
 // Test selected-buffer copy semantics and the all-flags encoded-message inline path.
 template <typename MessageType>
 void callerBufferBoundsTest(RsslUInt8 msgClass)
@@ -8286,8 +8298,7 @@ void callerBufferBoundsTest(RsslUInt8 msgClass)
 	// Refresh validation in rsslValidateEncodedMsgBuf checks these pointers against encMsgBuffer even when lengths are zero.
 	if (msgClass == RSSL_MC_REFRESH)
 	{
-		((RsslRefreshMsg*)&sourceMsg)->state.text.data = payload;
-		((RsslRefreshMsg*)&sourceMsg)->groupId.data = payload;
+		setRsslRefreshMsg(&sourceMsg, payload);
 	}
 
 	const RsslUInt32 dataBodyCopyRequiredSize = sizeof(RsslMsg) + sizeof(payload);
