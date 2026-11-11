@@ -42,6 +42,7 @@ set_target_properties( rsslVATest
 target_include_directories(rsslVATest
 							PUBLIC
 								$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+								$<BUILD_INTERFACE:${Eta_SOURCE_DIR}/Include/Converter>	
 								#Needed for testing of internal functionality
 								$<BUILD_INTERFACE:${Eta_SOURCE_DIR}/Impl/Reactor>
 								$<BUILD_INTERFACE:${Eta_SOURCE_DIR}/Impl/Reactor/TunnelStream>
