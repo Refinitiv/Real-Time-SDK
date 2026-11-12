@@ -46,18 +46,16 @@ EmaTestClientBase::EmaTestClientBase() :
 	_sessionChannelInfoQueue(),
 	_handleVector()
 {
-	RSSL_MUTEX_INIT(&_poolLock);
 }
 
 EmaTestClientBase::~EmaTestClientBase()
 {
 	clear();
-	RSSL_MUTEX_DESTROY(&_poolLock);
 }
 
 void EmaTestClientBase::clear()
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	for (UInt32 i = 0; i < _messageList.size(); ++i)
 	{
 		if (_messageList[i] == NULL)
@@ -87,30 +85,23 @@ void EmaTestClientBase::clear()
 	}
 	_sessionChannelInfoList.clear();
 	_sessionChannelInfoQueue.clear();
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 UInt32 EmaTestClientBase::getMessageQueueSize()
 {
-	UInt32 tmp;
-	RSSL_MUTEX_LOCK(&_poolLock);
-	tmp = _messageQueue.size();
-	RSSL_MUTEX_UNLOCK(&_poolLock);
-
-	return tmp;
+	MutexLocker lock(_poolLock);
+	return _messageQueue.size();
 }
 
 Msg* EmaTestClientBase::popMsg()
 {
 	Msg* tmp = NULL;
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	if (_messageQueue.size() > 0)
 	{
 		tmp = _messageQueue[0];
 		_messageQueue.removePosition(0);
 	}
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 
 	return tmp;
 }
@@ -118,101 +109,85 @@ Msg* EmaTestClientBase::popMsg()
 void EmaTestClientBase::addMsg(ReqMsg& reqMsg)
 {
 	ReqMsg* tmpMsg = new ReqMsg(reqMsg);
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	_messageQueue.push_back(tmpMsg);
 	_messageList.push_back(tmpMsg);
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void EmaTestClientBase::addMsg(RefreshMsg& refreshMsg)
 {
 	RefreshMsg* tmpMsg = new RefreshMsg(refreshMsg);
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	_messageQueue.push_back(tmpMsg);
 	_messageList.push_back(tmpMsg);
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void EmaTestClientBase::addMsg(UpdateMsg& updateMsg)
 {
 	UpdateMsg* tmpMsg = new UpdateMsg(updateMsg);
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	_messageQueue.push_back(tmpMsg);
 	_messageList.push_back(tmpMsg);
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void EmaTestClientBase::addMsg(GenericMsg& genericMsg)
 {
 	GenericMsg* tmpMsg = new GenericMsg(genericMsg);
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	_messageQueue.push_back(tmpMsg);
 	_messageList.push_back(tmpMsg);
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void EmaTestClientBase::addMsg(PostMsg& postMsg)
 {
 	PostMsg* tmpMsg = new PostMsg(postMsg);
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	_messageQueue.push_back(tmpMsg);
 	_messageList.push_back(tmpMsg);
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void EmaTestClientBase::addMsg(AckMsg& ackMsg)
 {
 	AckMsg* tmpMsg = new AckMsg(ackMsg);
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	_messageQueue.push_back(tmpMsg);
 	_messageList.push_back(tmpMsg);
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 UInt32 EmaTestClientBase::getChannelInfoQueueSize()
 {
-	UInt32 tmp;
-	RSSL_MUTEX_LOCK(&_poolLock);
-	tmp = _channelInfoQueue.size();
-	RSSL_MUTEX_UNLOCK(&_poolLock);
-
-	return tmp;
+	MutexLocker lock(_poolLock);
+	return _channelInfoQueue.size();
 }
 
 ChannelInformation* EmaTestClientBase::popChannelInfo()
 {
 	ChannelInformation* tmp = NULL;
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	if (_channelInfoQueue.size() > 0)
 	{
 		tmp = _channelInfoQueue[0];
 		_channelInfoQueue.removePosition(0);
 	}
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 
 	return tmp;
 }
 
 UInt32 EmaTestClientBase::getSessionChannelInfoSize()
 {
-	UInt32 tmp;
-	RSSL_MUTEX_LOCK(&_poolLock);
-	tmp = _sessionChannelInfoQueue.size();
-	RSSL_MUTEX_UNLOCK(&_poolLock);
-
-	return tmp;
+	MutexLocker lock(_poolLock);
+	return _sessionChannelInfoQueue.size();
 }
 
 EmaVector<ChannelInformation>* EmaTestClientBase::popSessionChannelInfo()
 {
 	EmaVector<ChannelInformation>* tmp = NULL;
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	if (_sessionChannelInfoQueue.size() > 0)
 	{
 		tmp = _sessionChannelInfoQueue[0];
 		_sessionChannelInfoQueue.removePosition(0);
 	}
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 
 	return tmp;
 }
@@ -224,22 +199,20 @@ UInt32 EmaTestClientBase::getHandleSize()
 
 void EmaTestClientBase::addHandle(UInt64 handle)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	_handleVector.push_back(handle);
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 UInt64 EmaTestClientBase::popHandle()
 {
 	UInt64 tmp = 0;
 
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	if (_handleVector.size() > 0)
 	{
 		tmp = _handleVector[0];
 		_handleVector.removePosition(0);
 	}
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 
 	return tmp;
 }
@@ -259,7 +232,7 @@ ConsumerTestClientBase::~ConsumerTestClientBase()
 
 void ConsumerTestClientBase::onRefreshMsg(const RefreshMsg& refreshMsg, const OmmConsumerEvent& consumerEvent)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	
 	RefreshMsg* newRefreshMsg = new RefreshMsg(refreshMsg);
 	_messageQueue.push_back(newRefreshMsg);
@@ -282,15 +255,11 @@ void ConsumerTestClientBase::onRefreshMsg(const RefreshMsg& refreshMsg, const Om
 		_sessionChannelInfoQueue.push_back(chnlInformation);
 		_sessionChannelInfoQueue.push_back(chnlInformation);
 	}
-
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
-
 }
 
 void ConsumerTestClientBase::onUpdateMsg(const UpdateMsg& updateMsg, const OmmConsumerEvent& consumerEvent)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	UpdateMsg* newUpdateMsg = new UpdateMsg(updateMsg);
 	_messageQueue.push_back(newUpdateMsg);
 	_messageList.push_back(newUpdateMsg);
@@ -312,12 +281,11 @@ void ConsumerTestClientBase::onUpdateMsg(const UpdateMsg& updateMsg, const OmmCo
 		_sessionChannelInfoQueue.push_back(chnlInformation);
 		_sessionChannelInfoQueue.push_back(chnlInformation);
 	}
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void ConsumerTestClientBase::onStatusMsg(const StatusMsg& statusMsg, const OmmConsumerEvent& consumerEvent)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	StatusMsg* newStatusMsg = new StatusMsg(statusMsg);
 	_messageQueue.push_back(newStatusMsg);
 	_messageList.push_back(newStatusMsg);
@@ -339,12 +307,11 @@ void ConsumerTestClientBase::onStatusMsg(const StatusMsg& statusMsg, const OmmCo
 		_sessionChannelInfoQueue.push_back(chnlInformation);
 		_sessionChannelInfoQueue.push_back(chnlInformation);
 	}
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void ConsumerTestClientBase::onGenericMsg(const GenericMsg& genericMsg, const OmmConsumerEvent& consumerEvent)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	GenericMsg* newGenericMsg = new GenericMsg(genericMsg);
 	_messageQueue.push_back(newGenericMsg);
 	_messageList.push_back(newGenericMsg);
@@ -366,12 +333,11 @@ void ConsumerTestClientBase::onGenericMsg(const GenericMsg& genericMsg, const Om
 		_sessionChannelInfoQueue.push_back(chnlInformation);
 		_sessionChannelInfoQueue.push_back(chnlInformation);
 	}
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void ConsumerTestClientBase::onAckMsg(const AckMsg& ackMsg, const OmmConsumerEvent& consumerEvent)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	AckMsg* newAckMsg = new AckMsg(ackMsg);
 	_messageQueue.push_back(newAckMsg);
 	_messageList.push_back(newAckMsg);
@@ -393,7 +359,6 @@ void ConsumerTestClientBase::onAckMsg(const AckMsg& ackMsg, const OmmConsumerEve
 		_sessionChannelInfoQueue.push_back(chnlInformation);
 		_sessionChannelInfoQueue.push_back(chnlInformation);
 	}
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void ConsumerTestClientBase::onAllMsg(const Msg& msg, const OmmConsumerEvent& consumerEvent)
@@ -403,21 +368,19 @@ void ConsumerTestClientBase::onAllMsg(const Msg& msg, const OmmConsumerEvent& co
 
 void ConsumerTestClientBase::setConsumer(OmmConsumer* consumer)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	ommConsumer = consumer;
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void ConsumerTestClientBase::unregisterHandles()
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	for (UInt32 i = 0; i < _handleVector.size(); i++)
 	{
 		ommConsumer->unregister(_handleVector[i]);
 	}
 
 	_handleVector.clear();
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 IProviderTestClientBase::IProviderTestClientBase(ProviderTestOptions& provOptions) :
@@ -445,22 +408,18 @@ IProviderTestClientBase::~IProviderTestClientBase()
 
 void IProviderTestClientBase::onRefreshMsg(const RefreshMsg& refreshMsg, const OmmProviderEvent& event)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
-	
-	RSSL_MUTEX_UNLOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 }
 
 void IProviderTestClientBase::onStatusMsg(const StatusMsg& statusMsg, const OmmProviderEvent& event)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 }
 
 void IProviderTestClientBase::onGenericMsg(const GenericMsg& genericMsg, const OmmProviderEvent& event)
 {
 	RefreshMsg refreshMsg;
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	GenericMsg* newGenericMsg = new GenericMsg(genericMsg);
 	_messageQueue.push_back(newGenericMsg);
 	_messageList.push_back(newGenericMsg);
@@ -552,9 +511,6 @@ void IProviderTestClientBase::onGenericMsg(const GenericMsg& genericMsg, const O
 			}
 		}
 	}
-
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void IProviderTestClientBase::onAllMsg(const Msg& msg, const OmmProviderEvent& event)
@@ -564,7 +520,7 @@ void IProviderTestClientBase::onAllMsg(const Msg& msg, const OmmProviderEvent& e
 
 void IProviderTestClientBase::onPostMsg(const PostMsg& postMsg, const OmmProviderEvent& event)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	PostMsg* newPostMsg = new PostMsg(postMsg);
 	_messageQueue.push_back(newPostMsg);
 	_messageList.push_back(newPostMsg);
@@ -584,8 +540,6 @@ void IProviderTestClientBase::onPostMsg(const PostMsg& postMsg, const OmmProvide
 
 		ommProvider->submit(ackMsg, event.getHandle());
 	}
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void IProviderTestClientBase::onReqMsg(const ReqMsg& reqMsg, const OmmProviderEvent& event)
@@ -593,7 +547,7 @@ void IProviderTestClientBase::onReqMsg(const ReqMsg& reqMsg, const OmmProviderEv
 	FieldList fieldList;
 	RefreshMsg refreshMsg;
 
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 	switch (reqMsg.getDomainType())
 	{
 	case MMT_LOGIN:
@@ -796,20 +750,16 @@ void IProviderTestClientBase::onReqMsg(const ReqMsg& reqMsg, const OmmProviderEv
 	ReqMsg* newReqMsg = new ReqMsg(reqMsg);
 	_messageQueue.push_back(newReqMsg);
 	_messageList.push_back(newReqMsg);
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void IProviderTestClientBase::onReissue(const ReqMsg& reqMsg, const OmmProviderEvent& event)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 }
 
 void IProviderTestClientBase::onClose(const ReqMsg& reqMsg, const OmmProviderEvent& event)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 
 	for (UInt32 i = 0; i < activeRequests.size(); ++i)
 	{
@@ -823,8 +773,6 @@ void IProviderTestClientBase::onClose(const ReqMsg& reqMsg, const OmmProviderEve
 	ReqMsg* newReqMsg = new ReqMsg(reqMsg);
 	_messageQueue.push_back(newReqMsg);
 	_messageList.push_back(newReqMsg);
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 RequestAttributes::RequestAttributes() :
@@ -853,35 +801,29 @@ NiProviderTestClientBase::NiProviderTestClientBase( ProviderTestOptions& testOpt
 
 void NiProviderTestClientBase::onRefreshMsg( const RefreshMsg& refreshMsg, const OmmProviderEvent& event )
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 
 	RefreshMsg* newRefreshMsg = new RefreshMsg(refreshMsg);
 	_messageQueue.push_back(newRefreshMsg);
 	_messageList.push_back(newRefreshMsg);
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void NiProviderTestClientBase::onStatusMsg(const StatusMsg& statusMsg, const OmmProviderEvent& event)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 
 	StatusMsg* newStatusMsg = new StatusMsg(statusMsg);
 	_messageQueue.push_back(newStatusMsg);
 	_messageList.push_back(newStatusMsg);
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void NiProviderTestClientBase::onGenericMsg(const GenericMsg& genericMsg, const OmmProviderEvent& event)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 
 	GenericMsg* newGenericMsg = new GenericMsg(genericMsg);
 	_messageQueue.push_back(newGenericMsg);
 	_messageList.push_back(newGenericMsg);
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void NiProviderTestClientBase::onAllMsg(const Msg& msg, const OmmProviderEvent& event)
@@ -891,13 +833,11 @@ void NiProviderTestClientBase::onAllMsg(const Msg& msg, const OmmProviderEvent& 
 
 void NiProviderTestClientBase::onClose(const ReqMsg& reqMsg, const OmmProviderEvent& event)
 {
-	RSSL_MUTEX_LOCK(&_poolLock);
+	MutexLocker lock(_poolLock);
 
 	ReqMsg* newReqMsg = new ReqMsg(reqMsg);
 	_messageQueue.push_back(newReqMsg);
 	_messageList.push_back(newReqMsg);
-
-	RSSL_MUTEX_UNLOCK(&_poolLock);
 }
 
 void IProviderProgrammaticTestConfig::createProgrammaticConfig( Map& configMap )

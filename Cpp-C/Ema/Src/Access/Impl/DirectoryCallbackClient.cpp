@@ -2463,8 +2463,17 @@ void DirectoryCallbackClient::fanoutAllDirectoryRequests(void* info)
 		pBaseImpl->msgDispatched();
 		// Since this is generated, set the event channel to NULL.
 		pItem->setEventChannel(NULL);
-		pItem->onAllMsg(callbackClient._updateMsg);
-		pItem->onUpdateMsg(callbackClient._updateMsg);
+		try
+		{
+			pItem->onAllMsg(callbackClient._updateMsg);
+			pItem->onUpdateMsg(callbackClient._updateMsg);
+		}
+		catch (...)
+		{
+			free((void*)pService);
+			free(rsslMsgBuffer.data);
+			throw;
+		}
 
 		free((void*)pService);
 		pService = NULL;
@@ -2599,8 +2608,17 @@ void DirectoryCallbackClient::fanoutSingleDirectoryRequest(void* info)
 		(int)RSSL_RWF_MAJOR_VERSION, (int)RSSL_RWF_MINOR_VERSION, 0);
 
 	pBaseImpl->msgDispatched();
-	pItem->onAllMsg(callbackClient._refreshMsg);
-	pItem->onRefreshMsg(callbackClient._refreshMsg);
+	try
+	{
+		pItem->onAllMsg(callbackClient._refreshMsg);
+		pItem->onRefreshMsg(callbackClient._refreshMsg);
+	}
+	catch (...)
+	{
+		delete[] pService;
+		free(rsslMsgBuffer.data);
+		throw;
+	}
 
 	delete[] pService;
 	pService = NULL;
@@ -2665,6 +2683,8 @@ RsslReactorCallbackRet DirectoryCallbackClient::processCallback( RsslReactor*, R
 		return RSSL_RC_CRET_SUCCESS;
 	}
 
+	try
+	{
 	switch ( pEvent->pRDMDirectoryMsg->rdmMsgBase.rdmMsgType )
 	{
 	case RDM_DR_MT_REFRESH :
@@ -2731,6 +2751,12 @@ RsslReactorCallbackRet DirectoryCallbackClient::processCallback( RsslReactor*, R
 			                                       "Internal error. Received unexpected type of RsslRDMDirectoryMsg in DirectoryCallbackClient::processCallback()" );
 		break;
 	}
+	}
+	}
+	catch (...)
+	{
+		free( rsslMsgBuffer.data );
+		throw;
 	}
 
 	free( rsslMsgBuffer.data );

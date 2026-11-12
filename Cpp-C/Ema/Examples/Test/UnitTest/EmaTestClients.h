@@ -16,6 +16,7 @@
 #include "rtr/rsslRDMLoginMsg.h"
 #include "rtr/rsslRDMDirectoryMsg.h"
 #include "Thread.h"
+#include "Mutex.h"
 
 #ifndef __EmaTestClients_h_
 #define __EmaTestClients_h_
@@ -114,7 +115,7 @@ private:
 	EmaVector<EmaVector<ChannelInformation>*> _sessionChannelInfoQueue;
 	EmaVector<EmaVector<ChannelInformation>*> _sessionChannelInfoList;
 	EmaVector<UInt64> _handleVector;
-	RsslMutex _poolLock;
+	Mutex _poolLock;
 };
 
 // This defines the basic behavior for an interactive provider for testing

@@ -29,6 +29,9 @@ public:
 
 	void SetUp()
 	{
+		itemHandle = 0;
+		consChannelInfo.clear();
+
 		try
 		{
 			if (!dataDictionary.isFieldDictionaryLoaded())
@@ -151,7 +154,8 @@ TEST_F(PreferredHostTest, PreferredHostTest_SwitchToPreferred_ChannelInfo)
 
 		Int32 count = 0;
 
-		while (itemHandle == 0)
+		// itemHandle is set on the provider thread; also wait for the consumer to dispatch the refresh
+		while (itemHandle == 0 || consChannelInfo.empty())
 		{
 			if (count == 30)
 			{
@@ -226,7 +230,7 @@ TEST_F(PreferredHostTest, PreferredHostTest_ModifiedPHWithIOCTL)
 		Int32 count = 0;
 		itemHandle = 0;
 
-		while (itemHandle == 0)
+		while (itemHandle == 0 || consChannelInfo.empty())
 		{
 			if (count == 30)
 			{
@@ -296,7 +300,7 @@ TEST_F(PreferredHostTest, PreferredHostTest_SetPHWithIOCtlAndPerformFallback)
 		Int32 count = 0;
 		itemHandle = 0;
 
-		while (itemHandle == 0)
+		while (itemHandle == 0 || consChannelInfo.empty())
 		{
 			if (count == 30)
 			{

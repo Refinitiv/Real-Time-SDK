@@ -12,6 +12,7 @@
 #include "rtr/rsslThread.h"
 #include "EmaTestClients.h"
 #include <iostream>
+#include <memory>
 
 
 using namespace refinitiv::ema::access;
@@ -13385,7 +13386,9 @@ TEST_F(OmmConsumerTest, RequestRoutingRequestSingleItemPHRecover)
 
 		cons.fallbackPreferredHost();
 
-		testSleep(1000);
+		for (int i = 0; i < 20 && (provClient1.getMessageQueueSize() < 1 || provClient2.getMessageQueueSize() < 3 ||
+			provClient3.getMessageQueueSize() < 1 || provClient4.getMessageQueueSize() < 2 || consClient.getMessageQueueSize() < 2); ++i)
+			testSleep(500);
 
 		// Check to see that the request has been made to prov1
 		ASSERT_EQ(provClient1.getMessageQueueSize(), 1);
@@ -13817,7 +13820,7 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackToPreferredWSBWhileWhileStartingSer
 		OmmProvider provider2(provConfig2, provClient2);
 
 		/* WarmStandbyChannel_4 */
-		OmmProvider* pProvider3 = new OmmProvider(provConfig3, provClient3);
+		std::unique_ptr<OmmProvider> pProvider3(new OmmProvider(provConfig3, provClient3));
 		OmmProvider provider4(provConfig4, provClient4);
 		OmmProvider provider5(provConfig5, provClient5);
 
@@ -13879,13 +13882,15 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackToPreferredWSBWhileWhileStartingSer
 		provClient5.clear();
 
 		// Shutdown the active server of WarmStandbyChannel_4
-		delete pProvider3;
+		pProvider3.reset();
 
 		// Start the active server of WarmStandbyChannel_3
 		OmmProvider provider1(provConfig1, provClient1);
 
-		// In this time, the consumer should reconnect and re-establish the former primary active as a standby
-		testSleep(5000);
+		// Poll rather than sleep (cap at 5 seconds)
+		// These checks must run before the 15 sec PH timer triggers the fallback
+		for (int i = 0; i < 20 && (provClient4.getMessageQueueSize() < 1 || consClient.getMessageQueueSize() < 2 || consClient.getChannelInfoQueueSize() < 2); ++i)
+			testSleep(250);
 
 		/* Receives the WSB generic message to be the new active server */
 		ASSERT_EQ(provClient4.getMessageQueueSize(), 1);
@@ -13931,7 +13936,8 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackToPreferredWSBWhileWhileStartingSer
 		ASSERT_EQ(pChannelInfo->port(), 15003);
 
 		/* Waits until the fallback timer is triggered to connected to the starting server of the preferred WSB Channel(WarmStandbyChannel_3)*/
-		testSleep(10000);
+		for (int i = 0; i < 60 && (consClient.getMessageQueueSize() < 2 || consClient.getChannelInfoQueueSize() < 2); ++i)
+			testSleep(500);
 
 		ASSERT_EQ(consClient.getMessageQueueSize(), 2);
 		ASSERT_EQ(consClient.getChannelInfoQueueSize(), 2);
@@ -14038,7 +14044,7 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackWithInCurrentWSBGroupWhileWhileStar
 		OmmProvider provider2(provConfig2, provClient2);
 
 		/* WarmStandbyChannel_4 */
-		OmmProvider* pProvider3 = new OmmProvider(provConfig3, provClient3);
+		std::unique_ptr<OmmProvider> pProvider3(new OmmProvider(provConfig3, provClient3));
 		OmmProvider provider4(provConfig4, provClient4);
 		OmmProvider provider5(provConfig5, provClient5);
 
@@ -14100,7 +14106,7 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackWithInCurrentWSBGroupWhileWhileStar
 		provClient5.clear();
 
 		// Shutdown the active server of WarmStandbyChannel_4
-		delete pProvider3;
+		pProvider3.reset();
 
 		// In this time, the consumer should reconnect and re-establish the former primary active as a standby
 		testSleep(5000);
@@ -14155,10 +14161,12 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackWithInCurrentWSBGroupWhileWhileStar
 
 		// Start the active server of WarmStandbyChannel_3 and WarmStandbyChannel_4.
 		OmmProvider provider1(provConfig1, provClient1);
-		pProvider3 = new OmmProvider(provConfig3, provClient3);
+		pProvider3.reset(new OmmProvider(provConfig3, provClient3));
 
 		/* Waits until the fallback timer is triggered to connected to the starting server of the WarmStandbyChannel_4 */
-		testSleep(10000);
+		// PHDetectionTimeInterval is 15 sec, so the fallback may take up to one full interval
+		for (int i = 0; i < 60 && (consClient.getMessageQueueSize() < 2 || consClient.getChannelInfoQueueSize() < 2); ++i)
+			testSleep(500);
 
 		ASSERT_EQ(consClient.getMessageQueueSize(), 2);
 		ASSERT_EQ(consClient.getChannelInfoQueueSize(), 2);
@@ -14196,7 +14204,7 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackWithInCurrentWSBGroupWhileWhileStar
 		ASSERT_EQ(pChannelInfo->getName(), "TestChannel_15002");
 		ASSERT_EQ(pChannelInfo->port(), 15002);
 
-		delete pProvider3;
+		pProvider3.reset();
 	}
 	catch (...)
 	{
@@ -14267,7 +14275,7 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackWithInCurrentWSBGroupWhileWhileStar
 		OmmProvider provider2(provConfig2, provClient2);
 
 		/* WarmStandbyChannel_4 */
-		OmmProvider* pProvider3 = new OmmProvider(provConfig3, provClient3);
+		std::unique_ptr<OmmProvider> pProvider3(new OmmProvider(provConfig3, provClient3));
 		OmmProvider provider4(provConfig4, provClient4);
 		OmmProvider provider5(provConfig5, provClient5);
 
@@ -14329,7 +14337,7 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackWithInCurrentWSBGroupWhileWhileStar
 		provClient5.clear();
 
 		// Shutdown the active server of WarmStandbyChannel_4
-		delete pProvider3;
+		pProvider3.reset();
 
 		// In this time, the consumer should reconnect and re-establish the former primary active as a standby
 		testSleep(5000);
@@ -14384,7 +14392,7 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackWithInCurrentWSBGroupWhileWhileStar
 
 		// Start the active server of WarmStandbyChannel_3 and WarmStandbyChannel_4.
 		OmmProvider provider1(provConfig1, provClient1);
-		pProvider3 = new OmmProvider(provConfig3, provClient3);
+		pProvider3.reset(new OmmProvider(provConfig3, provClient3));
 
 		/* Calls the fallbackPreferredHost() method to fallback to the starting server of the WarmStandbyChannel_4 */
 		cons.fallbackPreferredHost();
@@ -14427,7 +14435,7 @@ TEST_F(OmmConsumerTest, PreferredHostFallBackWithInCurrentWSBGroupWhileWhileStar
 		ASSERT_EQ(pChannelInfo->getName(), "TestChannel_15002");
 		ASSERT_EQ(pChannelInfo->port(), 15002);
 
-		delete pProvider3;
+		pProvider3.reset();
 	}
 	catch (...)
 	{
@@ -14491,7 +14499,7 @@ TEST_F(OmmConsumerTest, LoginBasedPreferredHostFallBackWithInCurrentWSBGroupAndA
 		OmmProvider provider2(provConfig2, provClient2);
 
 		/* WarmStandbyChannel_4 */
-		OmmProvider* pProvider3 = new OmmProvider(provConfig3, provClient3);
+		std::unique_ptr<OmmProvider> pProvider3(new OmmProvider(provConfig3, provClient3));
 		OmmProvider provider4(provConfig4, provClient4);
 		OmmProvider provider5(provConfig5, provClient5);
 
@@ -14545,7 +14553,7 @@ TEST_F(OmmConsumerTest, LoginBasedPreferredHostFallBackWithInCurrentWSBGroupAndA
 		provClient5.clear();
 
 		// Shutdown the active server of WarmStandbyChannel_4
-		delete pProvider3;
+		pProvider3.reset();
 
 		// In this time, the consumer should reconnect and re-establish the former primary active as a standby
 		testSleep(1000);
@@ -14559,7 +14567,7 @@ TEST_F(OmmConsumerTest, LoginBasedPreferredHostFallBackWithInCurrentWSBGroupAndA
 
 		// Start S3 to fallback to when the timer is triggered later.
 		provClient3.clear();
-		pProvider3 = new OmmProvider(provConfig3, provClient3);
+		pProvider3.reset(new OmmProvider(provConfig3, provClient3));
 
 		// Waits for the timer to trigger
 		testSleep(18000);
@@ -14634,7 +14642,7 @@ TEST_F(OmmConsumerTest, LoginBasedPreferredHostFallBackWithInCurrentWSBGroupAndA
 		ASSERT_EQ(pChannelInfo->getName(), "TestChannel_15002");
 		ASSERT_EQ(pChannelInfo->port(), 15002);
 
-		delete pProvider3;
+		pProvider3.reset();
 	}
 	catch (...)
 	{
@@ -14694,8 +14702,8 @@ TEST_F(OmmConsumerTest, ServiceBasedPreferredHostFallBackWithInCurrentWSBGroupAn
 
 		/* WarmStandbyChannel_6 */
 		// All servers are up at startup.
-		OmmProvider* pProvider3 = new OmmProvider(provConfig3, provClient3);
-		OmmProvider* pProvider4 = new OmmProvider(provConfig4, provClient4);
+		std::unique_ptr<OmmProvider> pProvider3(new OmmProvider(provConfig3, provClient3));
+		std::unique_ptr<OmmProvider> pProvider4(new OmmProvider(provConfig4, provClient4));
 
 		OmmConsumer cons(consConfig, consClient); // Add a OmmConsumerClient to receive the preferred host channel events.
 
@@ -14719,9 +14727,9 @@ TEST_F(OmmConsumerTest, ServiceBasedPreferredHostFallBackWithInCurrentWSBGroupAn
 		ASSERT_EQ(pChannelInfo->port(), 15002);
 
 		// Brings down all servers in WarmStandbyChannel_6
-		delete pProvider3;
+		pProvider3.reset();
 		testSleep(1000);
-		delete pProvider4;
+		pProvider4.reset();
 
 		// Waits to switch over to WSB-G0
 		testSleep(2000);

@@ -613,11 +613,10 @@ RsslReactorCallbackRet ChannelDictionary::processCallback( RsslReactor*,
 
 void ChannelDictionary::notifyStatusToListener( const RsslRDMDictionaryStatus& status )
 {
-	_channelDictLock.lock();
+	MutexLocker lock( _channelDictLock );
 
 	if ( !_pListenerList || _pListenerList->size() == 0 )
 	{
-		_channelDictLock.unlock();
 		return;
 	}
 
@@ -657,8 +656,6 @@ void ChannelDictionary::notifyStatusToListener( const RsslRDMDictionaryStatus& s
 
 		break;
 	}
-
-	_channelDictLock.unlock();
 }
 
 void ChannelDictionary::acquireLock()
@@ -1311,7 +1308,16 @@ RsslReactorCallbackRet DictionaryCallbackClient::processCallback( RsslReactor* p
 
 		if ( retCode == RSSL_RET_SUCCESS )
 		{
-			processRefreshMsg(&rsslMsgBuffer, pRsslReactorChannel->majorVersion, pRsslReactorChannel->minorVersion, pItem, completeFlag );
+			try
+			{
+				processRefreshMsg(&rsslMsgBuffer, pRsslReactorChannel->majorVersion, pRsslReactorChannel->minorVersion, pItem, completeFlag );
+			}
+			catch (...)
+			{
+				rsslDeleteDataDictionary(&rsslDataDictionary);
+				free( rsslMsgBuffer.data );
+				throw;
+			}
 		}
 		rsslDeleteDataDictionary(&rsslDataDictionary);
 	}
@@ -1447,8 +1453,16 @@ void DictionaryCallbackClient::encodeAndNotifyStatusMsg(DictionaryItem* dictiona
 
 	msgBuf->length = rsslGetEncodedBufferLength(rsslEncodeIterator);
 
-	dictionaryItem->getImpl().getDictionaryCallbackClient().processStatusMsg(msgBuf,
-		majorVersion, minorVersion, dictionaryItem);
+	try
+	{
+		dictionaryItem->getImpl().getDictionaryCallbackClient().processStatusMsg(msgBuf,
+			majorVersion, minorVersion, dictionaryItem);
+	}
+	catch (...)
+	{
+		free(msgBuf->data);
+		throw;
+	}
 
 	free(msgBuf->data);
 }
@@ -1626,8 +1640,16 @@ void DictionaryCallbackClient::sendInternalMsg( void* item )
 		if ( ( ret == RSSL_RET_SUCCESS ) || ( ret == RSSL_RET_DICT_PART_ENCODED ) )
 		{
 			dictItem->setCurrentFid( dictionaryFid );
-			dictItem->getImpl().getDictionaryCallbackClient().processRefreshMsg( &msgBuf,
-				RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION, dictItem, ret == RSSL_RET_SUCCESS ? true : false);
+			try
+			{
+				dictItem->getImpl().getDictionaryCallbackClient().processRefreshMsg( &msgBuf,
+					RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION, dictItem, ret == RSSL_RET_SUCCESS ? true : false);
+			}
+			catch (...)
+			{
+				free( msgBuf.data );
+				throw;
+			}
 			
 			free( msgBuf.data );
 		}

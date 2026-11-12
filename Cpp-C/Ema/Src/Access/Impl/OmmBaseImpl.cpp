@@ -3225,6 +3225,7 @@ void OmmBaseImpl::initialize( EmaConfigImpl* configImpl )
 		}
 		else
 		{
+			if ( timeOutLengthInMicroSeconds != 0 && !_eventTimedOut ) loginWatcher->cancel();
 			throwIueException( "Application or user initiated exit while waiting for login response.", OmmInvalidUsageException::InvalidOperationEnum );
 		}
 

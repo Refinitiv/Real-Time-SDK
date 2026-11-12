@@ -929,31 +929,31 @@ RsslReactorCallbackRet LoginCallbackClient::processCallback( RsslReactor* pRsslR
 
 		_refreshReceived = true;
 
-		_loginItemLock.lock();
-
-		if ( _loginItems.size() )
 		{
-			if (pChannel->getRoutingChannel() == NULL)
+			MutexLocker lock( _loginItemLock );
+
+			if ( _loginItems.size() )
 			{
-				processRefreshMsg( pEvent->baseMsgEvent.pRsslMsg, pRsslReactorChannel, pEvent );
-			}
-			else if(dispatchSessionLogin == true)
-			{
-				RsslRefreshMsg rsslRefreshMsg;
-				char tempBuffer[1000];
-				RsslBuffer temp;
-				temp.data = tempBuffer;
-				temp.length = 1000;
+				if (pChannel->getRoutingChannel() == NULL)
+				{
+					processRefreshMsg( pEvent->baseMsgEvent.pRsslMsg, pRsslReactorChannel, pEvent );
+				}
+				else if(dispatchSessionLogin == true)
+				{
+					RsslRefreshMsg rsslRefreshMsg;
+					char tempBuffer[1000];
+					RsslBuffer temp;
+					temp.data = tempBuffer;
+					temp.length = 1000;
 
-				_ommBaseImpl.getRoutingSession()->aggregatedLoginInfo.loginRefreshMsg.populate(rsslRefreshMsg, temp, pRsslReactorChannel->pRsslChannel->majorVersion, pRsslReactorChannel->pRsslChannel->minorVersion);
+					_ommBaseImpl.getRoutingSession()->aggregatedLoginInfo.loginRefreshMsg.populate(rsslRefreshMsg, temp, pRsslReactorChannel->pRsslChannel->majorVersion, pRsslReactorChannel->pRsslChannel->minorVersion);
 
 
-				processRefreshMsg((RsslMsg*)&rsslRefreshMsg, pRsslReactorChannel, pEvent);
-				_ommBaseImpl.getRoutingSession()->sentInitialLoginRefresh = true;
+					processRefreshMsg((RsslMsg*)&rsslRefreshMsg, pRsslReactorChannel, pEvent);
+					_ommBaseImpl.getRoutingSession()->sentInitialLoginRefresh = true;
+				}
 			}
 		}
-
-		_loginItemLock.unlock();
 
 		if (clearAuthInfo && !closeChannel)
 		{
@@ -1229,12 +1229,12 @@ RsslReactorCallbackRet LoginCallbackClient::processCallback( RsslReactor* pRsslR
 			}
 		}
 
-		_loginItemLock.lock();
+		{
+			MutexLocker lock( _loginItemLock );
 
-		if (dispatchMsgToUser && _loginItems.size() )
-			processStatusMsg( pEvent->baseMsgEvent.pRsslMsg, pRsslReactorChannel, pEvent );
-
-		_loginItemLock.unlock();
+			if (dispatchMsgToUser && _loginItems.size() )
+				processStatusMsg( pEvent->baseMsgEvent.pRsslMsg, pRsslReactorChannel, pEvent );
+		}
 
 		if (closeChannel)
 		{
@@ -1301,12 +1301,12 @@ RsslReactorCallbackRet LoginCallbackClient::processCallback( RsslReactor* pRsslR
 	}
 	case RDM_LG_MT_RTT:
 	{
-		_loginItemLock.lock();
+		{
+			MutexLocker lock( _loginItemLock );
 
-		if (_loginItems.size())
-			processGenericMsg(pEvent->baseMsgEvent.pRsslMsg, pRsslReactorChannel, pEvent);
-
-		_loginItemLock.unlock();
+			if (_loginItems.size())
+				processGenericMsg(pEvent->baseMsgEvent.pRsslMsg, pRsslReactorChannel, pEvent);
+		}
 
 		break;
 	}
@@ -1363,14 +1363,23 @@ RsslReactorCallbackRet LoginCallbackClient::processRefreshMsg( RsslMsg* pRsslMsg
 	}
 
 	// Fan out the refresh to all registered handles
-	for ( UInt32 idx = 0; idx < _loginItems.size(); ++idx )
+	try
 	{
-		_ommBaseImpl.msgDispatched();
-		Item* item = _loginItems[idx];
-		item->setEventChannel( pRsslReactorChannel );
+		for ( UInt32 idx = 0; idx < _loginItems.size(); ++idx )
+		{
+			_ommBaseImpl.msgDispatched();
+			Item* item = _loginItems[idx];
+			item->setEventChannel( pRsslReactorChannel );
 
-		item->onAllMsg( _refreshMsg );
-		item->onRefreshMsg( _refreshMsg );
+			item->onAllMsg( _refreshMsg );
+			item->onRefreshMsg( _refreshMsg );
+		}
+	}
+	catch (...)
+	{
+		if ( rsslMsgBuffer.data )
+			free( rsslMsgBuffer.data );
+		throw;
 	}
 
 	if ( _refreshMsg.getState().getStreamState() != OmmState::OpenEnum )
@@ -1424,13 +1433,22 @@ RsslReactorCallbackRet LoginCallbackClient::processStatusMsg( RsslMsg* pRsslMsg,
 	}
 
 	// Fan out the status msg to all registered handles
-	for ( UInt32 idx = 0; idx < _loginItems.size(); ++idx )
+	try
 	{
-		_ommBaseImpl.msgDispatched();
-		Item* item = _loginItems[idx];
-		item->setEventChannel((void*)pRsslReactorChannel);
-		item->onAllMsg( _statusMsg );
-		item->onStatusMsg( _statusMsg );
+		for ( UInt32 idx = 0; idx < _loginItems.size(); ++idx )
+		{
+			_ommBaseImpl.msgDispatched();
+			Item* item = _loginItems[idx];
+			item->setEventChannel((void*)pRsslReactorChannel);
+			item->onAllMsg( _statusMsg );
+			item->onStatusMsg( _statusMsg );
+		}
+	}
+	catch (...)
+	{
+		if ( rsslMsgBuffer.data )
+			free( rsslMsgBuffer.data );
+		throw;
 	}
 
 	if ( _statusMsg.hasState() &&
@@ -2422,7 +2440,15 @@ void LoginCallbackClient::handleLoginItemCallback( void* args )
 {
 	LoginItemCreationCallbackStruct* arguments = reinterpret_cast< LoginItemCreationCallbackStruct* >( args );
 
-	arguments->loginCallbackClient->sendInternalMsg( arguments->loginItem );
+	try
+	{
+		arguments->loginCallbackClient->sendInternalMsg( arguments->loginItem );
+	}
+	catch (...)
+	{
+		delete arguments;
+		throw;
+	}
 
 	delete arguments;
 }
