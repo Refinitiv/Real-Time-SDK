@@ -460,3 +460,91 @@ INSTANTIATE_TEST_SUITE_P(AckMsgTests, AckMsgMembersTestFixture, ::testing::Value
 
 ));
 
+/* Regression test: the msgKey.nameType member is only set by the decoder when RSSL_MKF_HAS_NAME_TYPE is present.
+ * The converters must not read nameType unless that flag is set, otherwise stale memory equal to
+ * RDM_LOGIN_USER_COOKIE (or RDM_LOGIN_USER_AUTHN_TOKEN for JSON2) causes the key Name to be dropped. */
+class AckMsgStaleNameTypeTestParams
+{
+public:
+	RsslJsonProtocolType protocolType;
+	unsigned char staleNameType;	/* Byte used to pre-fill the RsslMsg before decoding. */
+	RsslBuffer keyName;
+
+	AckMsgStaleNameTypeTestParams(RsslJsonProtocolType protocolType, unsigned char staleNameType, const RsslBuffer &keyName)
+	{
+		this->protocolType = protocolType;
+		this->staleNameType = staleNameType;
+		this->keyName = keyName;
+	}
+
+	friend ostream &operator<<(ostream &out, const AckMsgStaleNameTypeTestParams& params)
+	{
+		out << "["
+			"protocolType: " << jsonProtocolTypeToString(params.protocolType) << ","
+			"staleNameType:" << (int)params.staleNameType << ","
+			"keyNameLength:" << params.keyName.length
+			<< "]";
+		return out;
+	}
+};
+
+class AckMsgStaleNameTypeTestFixture : public MsgConversionTestBase, public ::testing::WithParamInterface<AckMsgStaleNameTypeTestParams>
+{
+};
+
+TEST_P(AckMsgStaleNameTypeTestFixture, KeyNameWithoutNameTypeTest)
+{
+	AckMsgStaleNameTypeTestParams const &params = GetParam();
+	RsslAckMsg ackMsg;
+
+	/* Encode an AckMsg whose key has a Name and ServiceId, but no NameType. */
+	rsslClearAckMsg(&ackMsg);
+	ackMsg.msgBase.streamId = 5;
+	ackMsg.msgBase.containerType = RSSL_DT_NO_DATA;
+	ackMsg.msgBase.domainType = RSSL_DMT_MARKET_PRICE;
+	ackMsg.ackId = 7;
+
+	rsslAckMsgApplyHasMsgKey(&ackMsg);
+	rsslMsgKeyApplyHasName(&ackMsg.msgBase.msgKey);
+	ackMsg.msgBase.msgKey.name = params.keyName;
+	rsslMsgKeyApplyHasServiceId(&ackMsg.msgBase.msgKey);
+	ackMsg.msgBase.msgKey.serviceId = MSGKEY_SVC_ID;
+
+	rsslClearEncodeIterator(&_eIter);
+	rsslSetEncodeIteratorBuffer(&_eIter, &_rsslEncodeBuffer);
+	rsslSetEncodeIteratorRWFVersion(&_eIter, RSSL_RWF_MAJOR_VERSION, RSSL_RWF_MINOR_VERSION);
+	ASSERT_EQ(RSSL_RET_SUCCESS, rsslEncodeMsg(&_eIter, (RsslMsg*)&ackMsg));
+
+	/* Decode into an RsslMsg filled with the stale value, so msgKey.nameType holds it. */
+	ASSERT_NO_FATAL_FAILURE(convertRsslToJson(params.protocolType, true, RSSL_RET_SUCCESS, params.staleNameType));
+
+	switch (params.protocolType)
+	{
+		case RSSL_JSON_JPT_JSON2:
+			ASSERT_TRUE(_jsonDocument.HasMember("Key"));
+			ASSERT_TRUE(_jsonDocument["Key"].IsObject());
+			EXPECT_FALSE(_jsonDocument["Key"].HasMember("NameType"));
+			ASSERT_TRUE(_jsonDocument["Key"].HasMember("Name"));
+			ASSERT_TRUE(_jsonDocument["Key"]["Name"].IsString());
+			EXPECT_STREQ(params.keyName.data, _jsonDocument["Key"]["Name"].GetString());
+			break;
+
+		case RSSL_JSON_JPT_JSON:
+			ASSERT_TRUE(_jsonDocument.HasMember("k"));
+			ASSERT_TRUE(_jsonDocument["k"].IsObject());
+			EXPECT_FALSE(_jsonDocument["k"].HasMember("t"));
+			EXPECT_TRUE(_jsonDocument["k"].HasMember("n"));
+			break;
+
+		default:
+			FAIL() << "Unknown protocol type" << params.protocolType;
+			break;
+	}
+}
+
+INSTANTIATE_TEST_SUITE_P(AckMsgTests, AckMsgStaleNameTypeTestFixture, ::testing::Values(
+	AckMsgStaleNameTypeTestParams(RSSL_JSON_JPT_JSON2, RDM_LOGIN_USER_COOKIE, MSG_KEY_NAME),
+	AckMsgStaleNameTypeTestParams(RSSL_JSON_JPT_JSON2, 5, MSG_KEY_NAME),
+	AckMsgStaleNameTypeTestParams(RSSL_JSON_JPT_JSON, RDM_LOGIN_USER_COOKIE, NUL_KEY_NAME)
+));
+

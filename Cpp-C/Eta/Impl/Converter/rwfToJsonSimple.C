@@ -1006,7 +1006,9 @@ int rwfToJsonSimple::processMsgKey(const RsslMsgKey *keyPtr, RsslDecodeIterator 
 	{
 		// workaround for RSSL requiring name if nametype is provided
 		// Skip the name if nameType is COOKIE and name is NULL,
-		if (!(keyPtr->nameType == RDM_LOGIN_USER_COOKIE || keyPtr->nameType == 5))
+		const bool skipName = rsslMsgKeyCheckHasNameType((RsslMsgKey*)keyPtr) &&
+			(keyPtr->nameType == RDM_LOGIN_USER_COOKIE || keyPtr->nameType == RDM_LOGIN_USER_AUTHN_TOKEN);
+		if (!skipName)
 		{
 			writeBufVar(&JSON_NAME, comma);
 			if (keyPtr->name.length == 0 ||	(keyPtr->name.length == 1 && *keyPtr->name.data == 0))

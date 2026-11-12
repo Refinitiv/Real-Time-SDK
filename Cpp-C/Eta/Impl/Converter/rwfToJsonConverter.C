@@ -773,11 +773,12 @@ int rwfToJsonConverter::processMsgKey(const RsslMsgKey *keyPtr, RsslDecodeIterat
 	}
 	if (rsslMsgKeyCheckHasName((RsslMsgKey*)keyPtr))
 	{
-	  	// workaround for RSSL requiring name if nametype is provided
+		// workaround for RSSL requiring name if nametype is provided
 		// Skip the name if nameType is COOKIE and name is NULL,
-		if (!(keyPtr->nameType == RDM_LOGIN_USER_COOKIE &&
-		      keyPtr->name.length == 1 &&
-		      *keyPtr->name.data == 0x0))
+		const bool skipName = keyPtr->name.length == 1 && *keyPtr->name.data == 0x0 &&
+			rsslMsgKeyCheckHasNameType((RsslMsgKey*)keyPtr) &&
+			keyPtr->nameType == RDM_LOGIN_USER_COOKIE;
+		if (!skipName)
 		{
 			writeVar('n', comma);
 			writeSafeString(keyPtr->name.data, keyPtr->name.length);

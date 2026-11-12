@@ -35,6 +35,7 @@ extern bool cmdlPrintRsslBuffer;	/** Print RWF buffers after conversion from JSO
 extern const RsslBuffer			MSG_KEY_NAME;			/** Msg.Key.Name */
 extern const RsslBuffer			MSG_KEY_NAME_ESC_CHAR;	/** Msg.Key.Name */
 extern const RsslBuffer			REQ_MSG_KEY_NAME;		/** Req.MsgKey.Name */
+extern const RsslBuffer			NUL_KEY_NAME;			/** Msg.Key.Name placeholder ("\0") */
 extern const RsslBuffer			STATE_TEXT;				/** State.Text */
 extern const RsslBuffer			EXTENDED_HEADER;		/** Msg.ExtHdr */
 extern const RsslBuffer			PERM_DATA;				/** Msg.PermData */
@@ -163,8 +164,8 @@ class MsgConversionTestBase : public ::testing::Test
 		static void cleanupTestData();
 
 		/** Convert the RWF in _rsslEncodeBuffer to JSON, point the _jsonBuffer to the JSON content,
-		 * and parse it into _jsonDocument. */
-		void convertRsslToJson(RsslJsonProtocolType protocolType = RSSL_JSON_JPT_JSON2, bool json1Solicited = true, RsslRet ret = RSSL_RET_SUCCESS);
+		 * and parse it into _jsonDocument. fillByte is used to pre-fill the RsslMsg before decoding. */
+		void convertRsslToJson(RsslJsonProtocolType protocolType = RSSL_JSON_JPT_JSON2, bool json1Solicited = true, RsslRet ret = RSSL_RET_SUCCESS, unsigned char fillByte = 5);
 
 		/** Set a JSON buffer for converting to RWF. */
 		void setJsonBufferToString(const char *jsonBuffer);

@@ -43,6 +43,7 @@ static char ENCODED_ANSI_DATA[200] = { 0 };
 const RsslBuffer		MSG_KEY_NAME			= {4, (char*)"TINY"};
 const RsslBuffer		MSG_KEY_NAME_ESC_CHAR   = {7, (char*)"\\GOOG.O"};
 const RsslBuffer		REQ_MSG_KEY_NAME		= {4, (char*)"ROLL"};
+const RsslBuffer		NUL_KEY_NAME			= { 1, (char*)"\0" };
 const RsslBuffer		STATE_TEXT				= {11, (char*)"All is well"};
 const RsslBuffer		EXTENDED_HEADER			= {14, (char*)"ExtendedHeader"};
 const RsslBuffer		PERM_DATA				= {10, (char*)"PerMission"};
@@ -562,12 +563,15 @@ void MsgConversionTestBase::TearDown()
 	delete[] _jsonInputBuffer.data;
 }
 
-void MsgConversionTestBase::convertRsslToJson(RsslJsonProtocolType protocolType, bool json1Solicited, RsslRet ret)
+void MsgConversionTestBase::convertRsslToJson(RsslJsonProtocolType protocolType, bool json1Solicited, RsslRet ret, unsigned char fillByte)
 {
 	RsslConvertRsslMsgToJsonOptions rsslToJsonOptions;
 	RsslGetJsonMsgOptions getJsonMsgOptions;
 	RsslJsonConverterError converterError;
 	RsslMsg rsslMsg;
+	
+	// Simulate stale memory in fields the decoder leaves unset when their flags are absent
+	memset(&rsslMsg, fillByte, sizeof(rsslMsg));
 
 	rsslClearDecodeIterator(&_dIter);
 	rsslSetDecodeIteratorBuffer(&_dIter, &_rsslEncodeBuffer);
