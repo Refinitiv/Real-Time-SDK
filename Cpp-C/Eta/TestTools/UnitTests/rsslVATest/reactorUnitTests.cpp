@@ -2843,7 +2843,7 @@ struct ReactorServiceDiscoveryEndpointResult
 struct ReactorServiceDiscoveryEndpointError
 {
 	RsslUInt32 HttpStatusCode;
-	char* expectedText;
+	const char* expectedText;
 
 	RsslBool ReceivedResponse;
 };
@@ -3144,7 +3144,7 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetAllServiceEndpoints)
 
 	multiUserSpec.pErrorResult = &expectedError;
 
-	expectedError.expectedText = (char*)"Failed to retrieve token information from the existing token session of the same user name.";
+	expectedError.expectedText = "Failed to retrieve token information from the existing token session of the same user name.";
 	expectedError.HttpStatusCode = 0;
 	expectedError.ReceivedResponse = RSSL_FALSE;
 
@@ -3418,7 +3418,7 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_tokenScope_Clie
 	expectedResult.HttpStatusCode = 200;
 
 	ReactorServiceDiscoveryEndpointError expectedError;
-	expectedError.expectedText = (char*)"Invalid client or client credentials";
+	expectedError.expectedText = "Invalid client or client credentials";
 	expectedError.HttpStatusCode = 401;
 	expectedError.ReceivedResponse = RSSL_FALSE;
 
@@ -3511,7 +3511,7 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_InvalidCombinat
 {
 	ReactorQueryServiceDiscoveryTestParameters parameters = GetParam();
 	ReactorServiceDiscoveryEndpointError expectedError;
-	expectedError.expectedText = (char*)"Operation found no data";
+	expectedError.expectedText = "Operation found no data";
 	expectedError.HttpStatusCode = 404;
 	expectedError.ReceivedResponse = RSSL_FALSE;
 
@@ -3549,7 +3549,7 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_InvalidCombinat
 {
 	ReactorQueryServiceDiscoveryTestParameters parameters = GetParam();
 	ReactorServiceDiscoveryEndpointError expectedError;
-	expectedError.expectedText = (char*)"Operation found no data";
+	expectedError.expectedText = "Operation found no data";
 	expectedError.HttpStatusCode = 404;
 	expectedError.ReceivedResponse = RSSL_FALSE;
 
@@ -3653,7 +3653,6 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_InvalidClientID
 {
 	ReactorQueryServiceDiscoveryTestParameters parameters = GetParam();
 	ReactorServiceDiscoveryEndpointError expectedError;
-	expectedError.expectedText = (char*)"Invalid client or client credentials";
 	expectedError.ReceivedResponse = RSSL_FALSE;
 	RsslBuffer clientId = { 17, (char*)"invalid_clientID" };
 
@@ -3666,16 +3665,20 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_InvalidClientID
 	AddProxyOptions();
 	_reactorServiceDiscoveryOpts.restBlocking = parameters.restBlocking;
 
+
+	// 401 = Unauthorized
+	expectedError.HttpStatusCode = 401;
+
 	if (parameters.oAuthVersion == 1)
 	{
-		expectedError.HttpStatusCode = 200;
+		expectedError.expectedText = "Invalid Application Credential";
 		_reactorServiceDiscoveryOpts.userName = g_userName;
 		_reactorServiceDiscoveryOpts.password = g_password;
 		_reactorServiceDiscoveryOpts.clientId = clientId;
 	}
 	else
 	{
-		expectedError.HttpStatusCode = 401;
+		expectedError.expectedText = "Invalid client or client credentials";
 		_reactorServiceDiscoveryOpts.clientId = clientId;
 		_reactorServiceDiscoveryOpts.clientSecret = g_clientSecret;
 	}
@@ -3688,13 +3691,22 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_InvalidClientID
 	DispatchServiceDiscoveryEvent(parameters, NULL, &expectedError);
 }
 
+// Without a proxy curl fails the DNS lookup (CURLE_COULDNT_RESOLVE_HOST).
+// With a proxy the proxy does the lookup and rejects the CONNECT, which curl reports as CURLE_COULDNT_CONNECT.
+static const char* UnknownHostErrorText()
+{
+	return (g_proxyHost.length != 0 && g_proxyPort.length != 0)
+		? "Curl failed to perform the request with text: Could not connect to server"
+		: "Curl failed to perform the request with text: Could not resolve hostname";
+}
+
 TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_InvalidTokenServiceUrl)
 {
 	ReactorQueryServiceDiscoveryTestParameters parameters = GetParam();
 	rsslClearCreateReactorOptions(&mOpts);
 
 	ReactorServiceDiscoveryEndpointError expectedError;
-	expectedError.expectedText = (char*)"Curl failed to perform the request with text: Couldn't resolve host name";
+	expectedError.expectedText = UnknownHostErrorText();
 	expectedError.HttpStatusCode = 0;
 	expectedError.ReceivedResponse = RSSL_FALSE;
 
@@ -3738,7 +3750,7 @@ TEST_P(ReactorQueryServiceDiscoveryTest, GetServiceEndpointsWith_InvalidServiceD
 	rsslClearCreateReactorOptions(&mOpts);
 
 	ReactorServiceDiscoveryEndpointError expectedError;
-	expectedError.expectedText = (char*)"Curl failed to perform the request with text: Couldn't resolve host name";
+	expectedError.expectedText = UnknownHostErrorText();
 	expectedError.HttpStatusCode = 0;
 	expectedError.ReceivedResponse = RSSL_FALSE;
 
@@ -4111,7 +4123,13 @@ RsslReactorCallbackRet serviceEndpointEventCallbackForError(RsslReactor *pReacto
 	if (pServiceEndpointEvent->pErrorInfo != NULL)
 	{
 		EXPECT_EQ(pServiceEndpointEvent->pErrorInfo->rsslError.rsslErrorId, RSSL_RET_FAILURE);
-		EXPECT_TRUE(strstr(pServiceEndpointEvent->pErrorInfo->rsslError.text, expectedError->expectedText) != NULL);
+		const bool success = strstr(pServiceEndpointEvent->pErrorInfo->rsslError.text, expectedError->expectedText) != NULL;
+		if (!success)
+		{
+			printf("ERROR: serviceEndpointEventCallbackForError: errorText:{%s} expected:{%s}\n",
+				pServiceEndpointEvent->pErrorInfo->rsslError.text, expectedError->expectedText);
+		}
+		EXPECT_TRUE(success);
 	}
 
 	return RSSL_RC_CRET_SUCCESS;
