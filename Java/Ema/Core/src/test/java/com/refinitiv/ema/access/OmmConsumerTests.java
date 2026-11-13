@@ -26,6 +26,10 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.*;
 import org.junit.runners.MethodSorters;
@@ -748,8 +752,8 @@ public class OmmConsumerTests extends TestCase
 		
 		try
 		{
-			/* The item request timeout is set to 3 seconds for Consumer_9 */
-			consumer  = EmaFactory.createOmmConsumer(EmaFactory.createOmmConsumerConfig(emaConfigFileLocation).consumerName("Consumer_9"));
+			/* Provider-rejection fallback requires enhanced recovery; Consumer_12 explicitly enables it. */
+			consumer  = EmaFactory.createOmmConsumer(EmaFactory.createOmmConsumerConfig(emaConfigFileLocation).consumerName("Consumer_12"));
 			
 			ReqMsg reqMsg = EmaFactory.createReqMsg();
 			
@@ -3014,6 +3018,533 @@ public class OmmConsumerTests extends TestCase
 		}
 	}
 	
+	/**
+	 * Provider rejection may migrate the item with flag 0. Subsequent connection loss must wait
+	 * on the selected session and recover the original subscription on its delayed backup.
+	 */
+	@Test
+	public void testServiceListDifferentInstrumentsDelayedBackupEnhancedRecoveryDisabled() throws InterruptedException
+	{
+		String configFile = "./src/test/resources/com/refinitiv/ema/unittest/OmmConsumerTests/EmaConfigTest.xml";
+		ServiceListFailoverProviderClient firstClient = new ServiceListFailoverProviderClient(true);
+		ServiceListFailoverProviderClient activeClient = new ServiceListFailoverProviderClient(false);
+		ServiceListFailoverProviderClient backupClient = new ServiceListFailoverProviderClient(false);
+		AtomicLong refreshHandle = new AtomicLong();
+		AtomicInteger refreshPort = new AtomicInteger();
+		ConsumerTestClient itemClient = new ConsumerTestClient()
+		{
+			@Override
+			public void onRefreshMsg(RefreshMsg refreshMsg, OmmConsumerEvent event)
+			{
+				// Publish callback metadata before the cloned message reaches the test thread.
+				refreshHandle.set(event.handle());
+				refreshPort.set(event.channelInformation().port());
+				super.onRefreshMsg(refreshMsg, event);
+			}
+		};
+		OmmProvider firstProvider = null;
+		OmmProvider activeProvider = null;
+		OmmProvider backupProvider = null;
+		OmmConsumer consumer = null;
+		try
+		{
+			firstProvider = EmaFactory.createOmmProvider(EmaFactory.createOmmIProviderConfig(configFile)
+					.providerName("Provider_1").port("19001"), firstClient);
+			activeProvider = EmaFactory.createOmmProvider(EmaFactory.createOmmIProviderConfig(configFile)
+					.providerName("Provider_3").port("19004"), activeClient);
+			ServiceList serviceList = EmaFactory.createServiceList("SVG1");
+			serviceList.concreteServiceList().add("DIRECT_FEED");
+			serviceList.concreteServiceList().add("DIRECT_FEED_2");
+			consumer = EmaFactory.createOmmConsumer(EmaFactory.createOmmConsumerConfig(configFile)
+					.consumerName("Consumer_ServiceListDelayedBackup_SameSession").addServiceList(serviceList));
+
+			ConsumerTestClient firstItemClient = new ConsumerTestClient();
+			consumer.registerClient(EmaFactory.createReqMsg().serviceName("DIRECT_FEED").name("PIM.W"), firstItemClient);
+			awaitServiceListOpenRefresh(firstItemClient, "PIM.W", "DIRECT_FEED");
+			// Different probe names must not create or repair the target's item-name entry.
+			ConsumerTestClient readyClient = new ConsumerTestClient();
+			long readyHandle = consumer.registerClient(EmaFactory.createReqMsg().serviceName("DIRECT_FEED_2")
+					.name("ACTIVE_READY"), readyClient);
+			awaitServiceListOpenRefresh(readyClient, "ACTIVE_READY", "DIRECT_FEED_2");
+			consumer.unregister(readyHandle);
+
+			// Register the target once: item rejection is not a connection-loss event.
+			long itemHandle = consumer.registerClient(EmaFactory.createReqMsg().serviceListName("SVG1")
+					.name("LSEG.L"), itemClient);
+			Msg message = itemClient.popMessage(15000);
+			assertTrue("Expected the initial service rejection: " + message, message instanceof StatusMsg);
+			StatusMsg initialStatus = (StatusMsg)message;
+			assertEquals("SVG1", initialStatus.serviceName());
+			assertEquals("LSEG.L", initialStatus.name());
+			assertEquals(OmmState.StreamState.OPEN, initialStatus.state().streamState());
+			assertEquals(OmmState.DataState.SUSPECT, initialStatus.state().dataState());
+			assertEquals(OmmState.StatusCode.NONE, initialStatus.state().statusCode());
+			assertEquals("*RIC NOT FOUND", initialStatus.state().statusText());
+			RefreshMsg initialRefresh = awaitServiceListOpenRefresh(itemClient, "LSEG.L", "SVG1");
+			int streamId = initialRefresh.streamId();
+			assertEquals(streamId, initialStatus.streamId());
+			assertEquals(itemHandle, refreshHandle.get());
+			assertEquals(19004, refreshPort.get());
+			awaitServiceListItemRequests(firstClient, 1, "DIRECT_FEED");
+			awaitServiceListItemRequests(activeClient, 1, "DIRECT_FEED_2");
+			assertServiceListItemOwnership(consumer, itemHandle, "DIRECT_FEED", "DIRECT_FEED_2");
+
+			activeProvider.uninitialize();
+			activeProvider = null;
+			message = itemClient.popMessage(15000);
+			assertTrue("Expected channel-down status: " + message, message instanceof StatusMsg);
+			StatusMsg downStatus = (StatusMsg)message;
+			assertEquals(streamId, downStatus.streamId());
+			assertEquals("SVG1", downStatus.serviceName());
+			assertEquals("LSEG.L", downStatus.name());
+			assertEquals(OmmState.StreamState.OPEN, downStatus.state().streamState());
+			assertEquals(OmmState.DataState.SUSPECT, downStatus.state().dataState());
+			assertEquals("channel down.", downStatus.state().statusText());
+
+			// Leave the backup unavailable across reconnect attempts. A must not be retried.
+			long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1500);
+			do
+			{
+				assertEquals("Connection loss must wait on the selected session", 1, firstClient.itemRequests.get());
+				message = itemClient.popMessage(100);
+				assertEquals("Connection loss must wait on the selected session", 1, firstClient.itemRequests.get());
+				if (message != null)
+				{
+					assertTrue("The pending subscription must not refresh or close: " + message, message instanceof StatusMsg);
+					StatusMsg status = (StatusMsg)message;
+					assertEquals(streamId, status.streamId());
+					assertEquals("SVG1", status.serviceName());
+					assertEquals("LSEG.L", status.name());
+					assertEquals(OmmState.StreamState.OPEN, status.state().streamState());
+					assertEquals(OmmState.DataState.SUSPECT, status.state().dataState());
+				}
+			} while (System.nanoTime() < deadline);
+
+			backupProvider = EmaFactory.createOmmProvider(EmaFactory.createOmmIProviderConfig(configFile)
+					.providerName("Provider_3").port("19005"), backupClient);
+			readyHandle = consumer.registerClient(EmaFactory.createReqMsg().serviceName("DIRECT_FEED_2")
+					.name("BACKUP_READY"), readyClient);
+			awaitServiceListOpenRefresh(readyClient, "BACKUP_READY", "DIRECT_FEED_2");
+			consumer.unregister(readyHandle);
+			RefreshMsg recoveredRefresh = awaitServiceListOpenRefresh(itemClient, "LSEG.L", "SVG1");
+			assertEquals(streamId, recoveredRefresh.streamId());
+			assertEquals(itemHandle, refreshHandle.get());
+			assertEquals(19005, refreshPort.get());
+			awaitServiceListItemRequests(backupClient, 1, "DIRECT_FEED_2");
+			assertEquals(1, firstClient.itemRequests.get());
+			assertEquals(1, activeClient.itemRequests.get());
+			assertServiceListItemOwnership(consumer, itemHandle, "DIRECT_FEED", "DIRECT_FEED_2");
+			assertNull("The unaffected service must remain Open/OK", firstItemClient.popMessage(100));
+		}
+		finally
+		{
+			if (consumer != null) consumer.uninitialize();
+			if (backupProvider != null) backupProvider.uninitialize();
+			if (activeProvider != null) activeProvider.uninitialize();
+			if (firstProvider != null) firstProvider.uninitialize();
+		}
+	}
+
+	@Test
+	public void testServiceListDifferentInstrumentsSessionExhaustionEnhancedRecoveryDisabled() throws InterruptedException
+	{
+		String configFile = "./src/test/resources/com/refinitiv/ema/unittest/OmmConsumerTests/EmaConfigTest.xml";
+		String secondSessionName = "Connection_ServiceListExhaustion_2";
+		ServiceListFailoverProviderClient firstClient = new ServiceListFailoverProviderClient(false);
+		ServiceListFailoverProviderClient activeClient = new ServiceListFailoverProviderClient(false);
+		CountDownLatch reconnecting = new CountDownLatch(1);
+		CountDownLatch sessionClosed = new CountDownLatch(1);
+		AtomicInteger requestsAtReconnecting = new AtomicInteger(-1);
+		AtomicInteger requestsAtSessionClose = new AtomicInteger(-1);
+		ConsumerTestClient loginClient = new ConsumerTestClient()
+		{
+			@Override
+			public void onStatusMsg(StatusMsg statusMsg, OmmConsumerEvent event)
+			{
+				// Capture callback-time counts: polling the session list alone could miss an early retry.
+				if (statusMsg.domainType() == EmaRdm.MMT_LOGIN && statusMsg.hasState()
+						&& secondSessionName.equals(event.channelInformation().sessionChannelName()))
+				{
+					if ("session channel down reconnecting".equals(statusMsg.state().statusText()))
+					{
+						requestsAtReconnecting.compareAndSet(-1, firstClient.itemRequests.get());
+						reconnecting.countDown();
+					}
+					else if ("session channel closed".equals(statusMsg.state().statusText()))
+					{
+						// The terminal notification precedes removal of the session and dispatch of its recovery items.
+						requestsAtSessionClose.compareAndSet(-1, firstClient.itemRequests.get());
+						sessionClosed.countDown();
+					}
+				}
+				super.onStatusMsg(statusMsg, event);
+			}
+		};
+		AtomicLong refreshHandle = new AtomicLong();
+		AtomicInteger refreshPort = new AtomicInteger();
+		ConsumerTestClient itemClient = new ConsumerTestClient()
+		{
+			@Override
+			public void onRefreshMsg(RefreshMsg refreshMsg, OmmConsumerEvent event)
+			{
+				// Copy callback metadata before queueing the refresh; the event object is reused by EMA.
+				refreshHandle.set(event.handle());
+				refreshPort.set(event.channelInformation().port());
+				super.onRefreshMsg(refreshMsg, event);
+			}
+		};
+		OmmProvider firstProvider = null;
+		OmmProvider activeProvider = null;
+		OmmConsumer consumer = null;
+		try
+		{
+			firstProvider = EmaFactory.createOmmProvider(EmaFactory.createOmmIProviderConfig(configFile)
+					.providerName("Provider_1").port("19001"), firstClient);
+			activeProvider = EmaFactory.createOmmProvider(EmaFactory.createOmmIProviderConfig(configFile)
+					.providerName("Provider_3").port("19004"), activeClient);
+			ServiceList serviceList = EmaFactory.createServiceList("SVG1");
+			serviceList.concreteServiceList().add("DIRECT_FEED_2");
+			serviceList.concreteServiceList().add("DIRECT_FEED");
+			consumer = EmaFactory.createOmmConsumer(EmaFactory.createOmmConsumerConfig(configFile)
+					.consumerName("Consumer_ServiceListExhaustion_SameSession").addServiceList(serviceList), loginClient);
+
+			// Establish both services using probe names distinct from the target subscription.
+			ConsumerTestClient firstItemClient = new ConsumerTestClient();
+			consumer.registerClient(EmaFactory.createReqMsg().serviceName("DIRECT_FEED").name("PIM.W"), firstItemClient);
+			awaitServiceListOpenRefresh(firstItemClient, "PIM.W", "DIRECT_FEED");
+			ConsumerTestClient readyClient = new ConsumerTestClient();
+			long readyHandle = consumer.registerClient(EmaFactory.createReqMsg().serviceName("DIRECT_FEED_2")
+					.name("ACTIVE_READY"), readyClient);
+			awaitServiceListOpenRefresh(readyClient, "ACTIVE_READY", "DIRECT_FEED_2");
+			consumer.unregister(readyHandle);
+
+			// Select B directly: flag 0 must not depend on provider-CLOSED migration to establish ownership.
+			long itemHandle = consumer.registerClient(EmaFactory.createReqMsg().serviceListName("SVG1").name("LSEG.L"), itemClient);
+			RefreshMsg initialRefresh = awaitServiceListOpenRefresh(itemClient, "LSEG.L", "SVG1");
+			int streamId = initialRefresh.streamId();
+			assertEquals(itemHandle, refreshHandle.get());
+			assertEquals(19004, refreshPort.get());
+			assertEquals(0, firstClient.itemRequests.get());
+			awaitServiceListItemRequests(activeClient, 1, "DIRECT_FEED_2");
+			assertServiceListItemOwnership(consumer, itemHandle, "DIRECT_FEED", "DIRECT_FEED_2");
+
+			// A can supply LSEG.L, but flag 0 must wait while B's session can still reconnect.
+			activeProvider.uninitialize();
+			activeProvider = null;
+			// Never start B's backup on port 19005: its finite reconnect limit must be exhausted.
+			Msg message = itemClient.popMessage(15000);
+			assertTrue("Expected channel-down status: " + message, message instanceof StatusMsg);
+			StatusMsg downStatus = (StatusMsg)message;
+			assertEquals(streamId, downStatus.streamId());
+			assertEquals("LSEG.L", downStatus.name());
+			assertEquals("SVG1", downStatus.serviceName());
+			assertEquals(OmmState.StreamState.OPEN, downStatus.state().streamState());
+			assertEquals(OmmState.DataState.SUSPECT, downStatus.state().dataState());
+			assertEquals("channel down.", downStatus.state().statusText());
+			assertTrue("The second session did not enter reconnecting", reconnecting.await(15, TimeUnit.SECONDS));
+			assertEquals("A must not receive an immediate retry", 0, requestsAtReconnecting.get());
+			assertTrue("The second session did not exhaust its reconnect attempts", sessionClosed.await(15, TimeUnit.SECONDS));
+			assertEquals("A must not receive a retry before the terminal session notification", 0, requestsAtSessionClose.get());
+
+			// The close callback runs before actual removal; wait for the public session snapshot to reflect removal.
+			List<ChannelInformation> channels = new ArrayList<>();
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+			do
+			{
+				consumer.sessionChannelInfo(channels);
+				if (channels.size() == 1)
+					break;
+				Thread.sleep(20);
+			} while (System.nanoTime() < deadline);
+			assertEquals("Only the first session should remain after reconnect exhaustion", 1, channels.size());
+			assertEquals("Connection_ServiceListDelayedBackup_1", channels.get(0).sessionChannelName());
+			assertEquals(ChannelState.ACTIVE, channels.get(0).channelState());
+			assertEquals(19001, channels.get(0).port());
+
+			// Terminal session closure should release the queued item for global ServiceList recovery onto A.
+			// Ownership must move from B to A without leaving stale membership behind.
+			awaitServiceListItemRequests(firstClient, 1, "DIRECT_FEED");
+			RefreshMsg recoveredRefresh = awaitServiceListOpenRefresh(itemClient, "LSEG.L", "SVG1");
+			assertEquals(streamId, recoveredRefresh.streamId());
+			assertEquals(itemHandle, refreshHandle.get());
+			assertEquals(19001, refreshPort.get());
+			assertServiceListItemOwnership(consumer, itemHandle, "DIRECT_FEED_2", "DIRECT_FEED");
+			assertEquals(1, activeClient.itemRequests.get());
+			assertNull("Recovery must not disrupt the first service's other subscription", firstItemClient.popMessage(100));
+		}
+		finally
+		{
+			if (consumer != null) consumer.uninitialize();
+			if (activeProvider != null) activeProvider.uninitialize();
+			if (firstProvider != null) firstProvider.uninitialize();
+		}
+	}
+
+	private static class ServiceListFailoverProviderClient extends ProviderTestClient
+	{
+		private volatile boolean rejectItem;
+		private final AtomicInteger itemRequests = new AtomicInteger();
+		private final CountDownLatch targetRejected = new CountDownLatch(1);
+		private volatile ReqMsg lastItemRequest;
+
+		ServiceListFailoverProviderClient(boolean rejectItem)
+		{
+			super(new ProviderTestOptions());
+			this.rejectItem = rejectItem;
+		}
+
+		void acceptTargetItem()
+		{
+			// Publish the changed item availability to the provider's dispatch thread without restarting its service.
+			rejectItem = false;
+		}
+
+		@Override
+		public void onReqMsg(ReqMsg reqMsg, OmmProviderEvent event)
+		{
+			// Count only target-item requests, excluding login, readiness probes, and close callbacks.
+			if (reqMsg.domainType() == EmaRdm.MMT_MARKET_PRICE && reqMsg.name().equals("LSEG.L"))
+			{
+				lastItemRequest = EmaFactory.createReqMsg(reqMsg);
+				itemRequests.incrementAndGet();
+				if (rejectItem)
+				{
+					// Model an instrument unavailable on the first service; this is CLOSED, not CLOSED_RECOVER.
+					event.provider().submit(EmaFactory.createStatusMsg().name(reqMsg.name())
+							.domainType(reqMsg.domainType()).state(OmmState.StreamState.CLOSED,
+							OmmState.DataState.SUSPECT, OmmState.StatusCode.NONE, "*RIC NOT FOUND"), event.handle());
+					targetRejected.countDown();
+					return;
+				}
+			}
+			super.onReqMsg(reqMsg, event);
+		}
+	}
+
+	private void assertServiceListItemPendingForOriginalService(OmmConsumer consumer, long itemHandle)
+	{
+		OmmConsumerImpl consumerImpl = (OmmConsumerImpl)consumer;
+		consumerImpl.userLock().lock();
+		try
+		{
+			ConsumerSession<OmmConsumerClient> session = consumerImpl.consumerSession();
+			LongObject key = new LongObject();
+			key.value(itemHandle);
+			SingleItem<OmmConsumerClient> item = (SingleItem<OmmConsumerClient>)session.watchlist().itemHandleMap().get(key);
+			assertNotNull("The pending subscription must remain registered", item);
+			assertSame(session.sessionDirectoryByName("DIRECT_FEED"), item.directory().sessionDirectory());
+			assertEquals(SingleItem.ItemStates.RECOVERING, item.state());
+			assertTrue(item._retrytosameChannel);
+			assertNull("The original directory must not be excluded from recovery", item._itemClosedDirHash);
+			assertFalse("Same-session recovery must not enter the global queue",
+					session.watchlist().recoverItemQueue().contains(item._requestMsg));
+			// Pending items leave the active index; successful end-to-end recovery checks their queue admission.
+			HashSet<SingleItem<OmmConsumerClient>> activeItems = item.directory().sessionDirectory().getDirectoryByItemName("LSEG.L");
+			assertFalse(activeItems != null && activeItems.contains(item));
+			HashSet<SingleItem<OmmConsumerClient>> alternateItems = session.sessionDirectoryByName("DIRECT_FEED_2").getDirectoryByItemName("LSEG.L");
+			assertFalse(alternateItems != null && alternateItems.contains(item));
+		}
+		finally
+		{
+			consumerImpl.userLock().unlock();
+		}
+	}
+
+	private void assertServiceListItemOwnership(OmmConsumer consumer, long itemHandle,
+			String previousServiceName, String currentServiceName)
+	{
+		OmmConsumerImpl consumerImpl = (OmmConsumerImpl)consumer;
+		// Inspect mutable directory indexes only while the consumer dispatch thread is excluded.
+		consumerImpl.userLock().lock();
+		try
+		{
+			ConsumerSession<OmmConsumerClient> session = consumerImpl.consumerSession();
+			LongObject key = new LongObject();
+			key.value(itemHandle);
+			SingleItem<OmmConsumerClient> item = (SingleItem<OmmConsumerClient>)session.watchlist().itemHandleMap().get(key);
+			assertNotNull("The original subscription must remain registered", item);
+			SessionDirectory<OmmConsumerClient> previous = session.sessionDirectoryByName(previousServiceName);
+			SessionDirectory<OmmConsumerClient> current = session.sessionDirectoryByName(currentServiceName);
+			assertNotNull(current);
+			assertSame(current, item.directory().sessionDirectory());
+			HashSet<SingleItem<OmmConsumerClient>> previousItems = previous != null ? previous.getDirectoryByItemName("LSEG.L") : null;
+			// Empty source sets may be retained; only stale membership of this subscription is forbidden.
+			assertFalse("The previous service must not retain the migrated item", previousItems != null && previousItems.contains(item));
+			HashSet<SingleItem<OmmConsumerClient>> currentItems = current.getDirectoryByItemName("LSEG.L");
+			assertNotNull("The destination service must index the migrated item", currentItems);
+			assertTrue(currentItems.contains(item));
+		}
+		finally
+		{
+			consumerImpl.userLock().unlock();
+		}
+	}
+
+	private void awaitServiceListItemRequests(ServiceListFailoverProviderClient client, int count,
+			String serviceName) throws InterruptedException
+	{
+		// Provider callbacks run asynchronously; wait for the expected count before inspecting the request.
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+		while (client.itemRequests.get() < count && System.nanoTime() < deadline)
+			Thread.sleep(20);
+		assertEquals("Unexpected LSEG.L request count on " + serviceName, count, client.itemRequests.get());
+		assertEquals(serviceName, client.lastItemRequest.serviceName());
+		assertEquals(1, client.lastItemRequest.serviceId());
+	}
+
+	private RefreshMsg awaitServiceListOpenRefresh(ConsumerTestClient client, String itemName, String serviceName)
+	{
+		// Allow intermediate Open/Suspect notifications, but use one overall deadline and reject terminal closure.
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+		while (System.nanoTime() < deadline)
+		{
+			Msg message = client.popMessage(Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
+			assertNotNull("Timed out waiting for an Open/OK refresh for " + itemName, message);
+			assertEquals(itemName, message.name());
+			if (message instanceof RefreshMsg)
+			{
+				RefreshMsg refresh = (RefreshMsg)message;
+				assertEquals(serviceName, refresh.serviceName());
+				assertEquals(OmmState.StreamState.OPEN, refresh.state().streamState());
+				assertEquals(OmmState.DataState.OK, refresh.state().dataState());
+				assertTrue(refresh.complete());
+				assertTrue(refresh.solicited());
+				return refresh;
+			}
+			assertTrue("Unexpected message while recovering " + itemName + ": " + message, message instanceof StatusMsg);
+			assertEquals(serviceName, ((StatusMsg)message).serviceName());
+			assertEquals("Recovery must not close the item", OmmState.StreamState.OPEN,
+					((StatusMsg)message).state().streamState());
+			assertEquals(OmmState.DataState.SUSPECT, ((StatusMsg)message).state().dataState());
+		}
+		fail("Timed out waiting for an Open/OK refresh for " + itemName);
+		return null;
+	}
+
+	/**
+	 * Route LSEG.L from a rejecting first service to a successful second service, then disconnect the
+	 * second service's active server before starting its ChannelSet backup. Enhanced recovery retries
+	 * the first service and closes the item after rejection. The disabled-recovery test allows the
+	 * same initial migration, then waits for the selected session's backup after connection loss.
+	 */
+	@Test
+	public void testServiceListDifferentInstrumentsDelayedBackupEnhancedRecoveryEnabled() throws InterruptedException
+	{
+		String configFile = "./src/test/resources/com/refinitiv/ema/unittest/OmmConsumerTests/EmaConfigTest.xml";
+		// DIRECT_FEED rejects LSEG.L; both DIRECT_FEED_2 endpoints accept it and use the same directory profile.
+		ServiceListFailoverProviderClient firstClient = new ServiceListFailoverProviderClient(true);
+		ServiceListFailoverProviderClient activeClient = new ServiceListFailoverProviderClient(false);
+		ServiceListFailoverProviderClient backupClient = new ServiceListFailoverProviderClient(false);
+		ConsumerTestClient itemClient = new ConsumerTestClient();
+		OmmProvider firstProvider = null;
+		OmmProvider activeProvider = null;
+		OmmProvider backupProvider = null;
+		OmmConsumer consumer = null;
+		try
+		{
+			// Start only the first service and the second service's active endpoint. Port 19005 remains unavailable.
+			firstProvider = EmaFactory.createOmmProvider(EmaFactory.createOmmIProviderConfig(configFile)
+					.providerName("Provider_1").port("19001"), firstClient);
+			activeProvider = EmaFactory.createOmmProvider(EmaFactory.createOmmIProviderConfig(configFile)
+					.providerName("Provider_3").port("19004"), activeClient);
+			// Ordering forces an initial rejection before successful routing to DIRECT_FEED_2.
+			ServiceList serviceList = EmaFactory.createServiceList("SVG1");
+			serviceList.concreteServiceList().add("DIRECT_FEED");
+			serviceList.concreteServiceList().add("DIRECT_FEED_2");
+			// Retry indefinitely at 1-second intervals, avoiding recovery caused by session exhaustion.
+			consumer = EmaFactory.createOmmConsumer(EmaFactory.createOmmConsumerConfig(configFile)
+					.consumerName("Consumer_ServiceListDelayedBackup_Enhanced").addServiceList(serviceList));
+
+			// Readiness refreshes prevent directory-startup races from changing which service is selected first.
+			// Keep PIM.W open as an unaffected subscription on the first service.
+			ConsumerTestClient firstItemClient = new ConsumerTestClient();
+			consumer.registerClient(EmaFactory.createReqMsg().serviceName("DIRECT_FEED").name("PIM.W"), firstItemClient);
+			awaitServiceListOpenRefresh(firstItemClient, "PIM.W", "DIRECT_FEED");
+			// Use a different probe name: a prior LSEG.L subscription could mask missing per-service item bookkeeping.
+			ConsumerTestClient readyClient = new ConsumerTestClient();
+			long readyHandle = consumer.registerClient(EmaFactory.createReqMsg().serviceName("DIRECT_FEED_2")
+					.name("ACTIVE_READY"), readyClient);
+			awaitServiceListOpenRefresh(readyClient, "ACTIVE_READY", "DIRECT_FEED_2");
+			consumer.unregister(readyHandle);
+
+			// EMA exposes the first provider's rejection as Open/Suspect while trying the next concrete service.
+			// Application callbacks retain the virtual service SVG1; provider requests use concrete service names.
+			long itemHandle = consumer.registerClient(EmaFactory.createReqMsg().serviceListName("SVG1").name("LSEG.L"), itemClient);
+			Msg message = itemClient.popMessage(15000);
+			assertTrue("Expected the initial service rejection as Open/Suspect: " + message, message instanceof StatusMsg);
+			StatusMsg initialStatus = (StatusMsg)message;
+			assertEquals("SVG1", initialStatus.serviceName());
+			assertEquals("LSEG.L", initialStatus.name());
+			assertEquals(OmmState.StreamState.OPEN, initialStatus.state().streamState());
+			assertEquals(OmmState.DataState.SUSPECT, initialStatus.state().dataState());
+			assertEquals("*RIC NOT FOUND", initialStatus.state().statusText());
+			// Do not fail the active server until the cross-service migration has completed with an Open/OK refresh.
+			RefreshMsg initialRefresh = awaitServiceListOpenRefresh(itemClient, "LSEG.L", "SVG1");
+			int streamId = initialRefresh.streamId();
+			assertEquals(streamId, initialStatus.streamId());
+			awaitServiceListItemRequests(firstClient, 1, "DIRECT_FEED");
+			awaitServiceListItemRequests(activeClient, 1, "DIRECT_FEED_2");
+			assertServiceListItemOwnership(consumer, itemHandle, "DIRECT_FEED", "DIRECT_FEED_2");
+
+			// Disconnect the server currently supplying LSEG.L while its backup is still unavailable.
+			activeProvider.uninitialize();
+			// Avoid uninitializing the stopped provider a second time in finally.
+			activeProvider = null;
+			message = itemClient.popMessage(15000);
+			assertTrue("Expected channel-down status: " + message, message instanceof StatusMsg);
+			StatusMsg downStatus = (StatusMsg)message;
+			assertEquals(streamId, downStatus.streamId());
+			assertEquals("SVG1", downStatus.serviceName());
+			assertEquals("LSEG.L", downStatus.name());
+			assertEquals(OmmState.StreamState.OPEN, downStatus.state().streamState());
+			assertEquals(OmmState.DataState.SUSPECT, downStatus.state().dataState());
+			assertEquals("channel down.", downStatus.state().statusText());
+
+			{
+				// B's successful refresh cleared earlier rejection history, so enhanced recovery can retry A.
+				// Keep the backup unavailable until A rejects again and EMA has no eligible destination to retry.
+				awaitServiceListItemRequests(firstClient, 2, "DIRECT_FEED");
+				message = itemClient.popMessage(15000);
+				assertTrue("Expected terminal provider rejection: " + message, message instanceof StatusMsg);
+				StatusMsg closedStatus = (StatusMsg)message;
+				assertEquals(streamId, closedStatus.streamId());
+				assertEquals("SVG1", closedStatus.serviceName());
+				assertEquals("LSEG.L", closedStatus.name());
+				assertEquals(OmmState.StreamState.CLOSED, closedStatus.state().streamState());
+				assertEquals(OmmState.DataState.SUSPECT, closedStatus.state().dataState());
+				assertEquals(OmmState.StatusCode.NONE, closedStatus.state().statusCode());
+				assertEquals("*RIC NOT FOUND", closedStatus.state().statusText());
+			}
+			// Provider_3 supplies an identical directory on the alternate ChannelSet endpoint.
+			backupProvider = EmaFactory.createOmmProvider(EmaFactory.createOmmIProviderConfig(configFile)
+					.providerName("Provider_3").port("19005"), backupClient);
+			// Prove the backup is connected and its service usable independently of the original item's recovery.
+			// Again use a different item name so the probe cannot repair or mask LSEG.L's item-name registration.
+			ConsumerTestClient backupReadyClient = new ConsumerTestClient();
+			long backupReadyHandle = consumer.registerClient(EmaFactory.createReqMsg().serviceName("DIRECT_FEED_2")
+					.name("BACKUP_READY"), backupReadyClient);
+			awaitServiceListOpenRefresh(backupReadyClient, "BACKUP_READY", "DIRECT_FEED_2");
+			consumer.unregister(backupReadyHandle);
+
+			{
+				// The subscription was removed before backup startup; reconnecting must not reopen a terminally closed item.
+				assertNull("A terminally closed subscription must not be revived", itemClient.popMessage(1500));
+				assertEquals(0, backupClient.itemRequests.get());
+				assertEquals(2, firstClient.itemRequests.get());
+			}
+			// Provider updates are disabled, so unexpected callbacks would indicate disruption of the unaffected item.
+			assertNull("The unaffected service must remain Open/OK", firstItemClient.popMessage(100));
+		}
+		finally
+		{
+			// Release endpoints even if setup or a recovery assertion fails, allowing subsequent fixed-port tests to run.
+			if (consumer != null) consumer.uninitialize();
+			if (backupProvider != null) backupProvider.uninitialize();
+			if (activeProvider != null) activeProvider.uninitialize();
+			if (firstProvider != null) firstProvider.uninitialize();
+		}
+	}
+
 	@Test
 	public void testRequestingSingleItemWithServiceListReceivedCloseSuspectFromProvider()
 	{
@@ -3054,7 +3585,8 @@ public class OmmConsumerTests extends TestCase
 			serviceList.concreteServiceList().add("DIRECT_FEED");
 			serviceList.concreteServiceList().add("DIRECT_FEED_2");
 			
-			consumer  = EmaFactory.createOmmConsumer(EmaFactory.createOmmConsumerConfig(emaConfigFileLocation).consumerName("Consumer_9").addServiceList(serviceList));
+			// This test verifies rejection fallback, which requires enhanced recovery.
+			consumer  = EmaFactory.createOmmConsumer(EmaFactory.createOmmConsumerConfig(emaConfigFileLocation).consumerName("Consumer_12").addServiceList(serviceList));
 			
 			ReqMsg reqMsg = EmaFactory.createReqMsg();
 			

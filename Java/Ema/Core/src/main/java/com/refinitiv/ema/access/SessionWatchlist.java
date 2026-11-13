@@ -183,6 +183,25 @@ class SessionWatchlist<T>
 		callbackClient.notifyOnStatusMsg();
 	}
 
+	private void updateRecoveryDirectory(SingleItem<T> item, Directory<T> directory)
+	{
+		boolean hasItemName = !item._itemName.isEmpty();
+		SessionDirectory<T> previousSessionDirectory = item.directory() != null ? item.directory().sessionDirectory() : null;
+
+		// Removal may use the old directory's session-channel key to find a recovering item.
+		// Do this before changing the directory, even when both directories advertise the same service.
+		if (hasItemName && previousSessionDirectory != null)
+			previousSessionDirectory.removeDirectoryByItemName(item._itemName, item);
+
+		item._directory = directory;
+		item._serviceName = directory.serviceName();
+
+		// Same-session recovery and unregister must find the item under its currently selected service.
+		// Unnamed aggregate requests do not need an item-name registration.
+		if (hasItemName && directory.sessionDirectory() != null)
+			directory.sessionDirectory().putDirectoryByItemName(item._itemName, item);
+	}
+
 	public void submitItemRecovery() 
 	{	
 		int count = _recoveryItemQueue.size();
@@ -296,8 +315,7 @@ class SessionWatchlist<T>
 										}
 									}
 									
-									item._directory = directory;
-									item._serviceName = directory.serviceName();
+									updateRecoveryDirectory(item, directory);
 									
 									if(item._itemClosedDirHash != null)
 									{
@@ -324,7 +342,7 @@ class SessionWatchlist<T>
 							
 							if(directory != null)
 							{
-								item._directory = directory;
+								updateRecoveryDirectory(item, directory);
 								
 								if(item._itemClosedDirHash != null)
 								{
@@ -672,7 +690,7 @@ class SessionWatchlist<T>
 						singleItem.state(SingleItem.ItemStates.RECOVERING);
 						
 						if(singleItem._itemClosedDirHash == null)
-							singleItem._itemClosedDirHash = new HashSet<Directory<T>>();
+							singleItem._itemClosedDirHash = new HashSet<>();
 						
 						singleItem._itemClosedDirHash.add(item.directory());
 						

@@ -10,6 +10,27 @@
 	<DefaultConsumer value="Consumer_1"/>
 	<ConsumerList>
 		<Consumer>
+			<Name value="Consumer_ServiceListDelayedBackup_Enhanced"/>
+			<SessionChannelSet value="Connection_ServiceListDelayedBackup_1, Connection_ServiceListDelayedBackup_2"/>
+			<Dictionary value="Dictionary_3"/>
+			<SessionEnhancedItemRecovery value="1"/>
+			<RequestTimeout value="15000"/>
+		</Consumer>
+		<Consumer>
+			<Name value="Consumer_ServiceListDelayedBackup_SameSession"/>
+			<SessionChannelSet value="Connection_ServiceListDelayedBackup_1, Connection_ServiceListDelayedBackup_2"/>
+			<Dictionary value="Dictionary_3"/>
+			<SessionEnhancedItemRecovery value="0"/>
+			<RequestTimeout value="15000"/>
+		</Consumer>
+		<Consumer>
+			<Name value="Consumer_ServiceListExhaustion_SameSession"/>
+			<SessionChannelSet value="Connection_ServiceListDelayedBackup_1, Connection_ServiceListExhaustion_2"/>
+			<Dictionary value="Dictionary_3"/>
+			<SessionEnhancedItemRecovery value="0"/>
+			<RequestTimeout value="15000"/>
+		</Consumer>
+		<Consumer>
 			<!-- Name is mandatory	-->
 			<Name value="Consumer_1"/>
 			<!-- Channel is optional: defaulted to "RSSL_SOCKET + localhost + 14002" -->
@@ -1240,6 +1261,28 @@
 
 <SessionChannelGroup>
         <SessionChannelList>
+		<SessionChannelInfo>
+			<Name value="Connection_ServiceListDelayedBackup_1"/>
+			<ChannelSet value="Channel_1,Channel_2"/>
+			<ReconnectAttemptLimit value="-1"/>
+			<ReconnectMinDelay value="1000"/>
+			<ReconnectMaxDelay value="1000"/>
+		</SessionChannelInfo>
+		<SessionChannelInfo>
+			<Name value="Connection_ServiceListDelayedBackup_2"/>
+			<ChannelSet value="Channel_4,Channel_5"/>
+			<ReconnectAttemptLimit value="-1"/>
+			<ReconnectMinDelay value="1000"/>
+			<ReconnectMaxDelay value="1000"/>
+		</SessionChannelInfo>
+		<SessionChannelInfo>
+			<Name value="Connection_ServiceListExhaustion_2"/>
+			<ChannelSet value="Channel_4,Channel_5"/>
+			<!-- Keep both endpoints unavailable after disconnect so this session eventually closes. -->
+			<ReconnectAttemptLimit value="2"/>
+			<ReconnectMinDelay value="1000"/>
+			<ReconnectMaxDelay value="1000"/>
+		</SessionChannelInfo>
                 <SessionChannelInfo>
                         <Name value="Connection_1"/>
                         <ChannelSet value="Channel_1,Channel_2"/>
