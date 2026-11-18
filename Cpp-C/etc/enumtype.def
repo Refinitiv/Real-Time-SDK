@@ -11,8 +11,8 @@
 !tag Desc        IDN Marketstream enumerated tables
 !tag RT_Version  4.20.74
 !tag Build_RDMD  4.20.74
-!tag DT_Version  26.71
-!tag Date        7-Sep-2026
+!tag DT_Version  26.81
+!tag Date        12-Oct-2026
 !tag DictionaryId 1
 !
 ! This file contains all the enumerated types used by the head-end
@@ -672,6 +672,7 @@ SETT_CCY   13620
    2048        "WPU"   FTSE World Parity Unit
    2049        "XAD"   Arab Accounting Dinar (deprecated  use enum 396)
    2050        "USG"   Argentinian Dollar Guaranteed
+   2051        "HAU"   Hong Kong Gold
 !
 ! ACRONYM    FID
 ! -------    ---
@@ -1929,6 +1930,7 @@ RATING_ID6 12894
      50        "IVR"   Infomerics Valuation and Rating Pvt. Ltd
      51        "SRL"   Smera Ratings Limited
      52        "CBI"   ChinaBond Market Implied Rating
+     53        "ICE"   ICE Composite Rating
 !
 ! ACRONYM    FID
 ! -------    ---
@@ -8097,7 +8099,7 @@ ODD_B_EXID 13647
     948        "TRX"   LSEG Indices
     949        "PRV"   PSEUDO PACIFIC STOCK EXCHANGE
     950        "BKL"   BAIKAL
-    951        "CHA"   Cboe Australia
+    951        "CHA"   TMX Australia Exchange
     952        "SNL"   SNL ENERGY
     953        "GCD"   Cboe EDGX Exchange - Nasdaq Global Select Market
     954        "LCD"   Cboe EDGX Exchange - Nasdaq Global Market
@@ -8991,6 +8993,7 @@ ODD_B_EXID 13647
    1842        "XPS"   Xpansiv Limited
    1843        "OBX"   OBX Oil Brokerage Limited
    1844        "KLH"   Kalshi Inc.
+   1845        "A5X"   A5X
 !
 ! ACRONYM    FID
 ! -------    ---
@@ -13613,6 +13616,9 @@ REFPRC_TP4 13491
      73   "PJ CLSPR"   Projected Closing Price
      74   "UTRDPRC "   Last traded price of the underlying asset.
      75   "IND CLPR"   Indicative Closing Price
+     76   "AUCTPRC "   Auction Price
+     77   "OFFCLS  "   Official Closing Price
+     78   "EXCHDEF "   Exchange-Defined Price
 !
 ! ACRONYM    FID
 ! -------    ---
