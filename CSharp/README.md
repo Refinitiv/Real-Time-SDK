@@ -53,6 +53,9 @@ On the following platforms .NET SDK 8.X and 10.X were used in test
     Amazon Linux 2023 64-bit
     Rocky Linux 8.X 64-bit
     Rocky Linux 9.X 64-bit
+or
+    Hygon c86
+
 
 ### Encryption Support
 
@@ -78,8 +81,8 @@ NOTE: Connectivity to RDF-Direct is supported for Level 1 and Level 2 data. Conn
 
 This release has been tested with the following:
 
-- ADS 3.9.2
-- ADH 3.9.2
+- ADS 3.10.0
+- ADH 3.10.0
 - DACS 8.1
 
 # Documentation
@@ -184,11 +187,11 @@ You can download RTSDK libraries and dependencies from NuGet. Choose the appropr
 
     <dependency>
             <ItemGroup>
-                <PackageReference Include="LSEG.Eta.Core" Version="3.5.2.0"/>
-                <PackageReference Include="LSEG.Eta.ValueAdd" Version="3.5.2.0"/>
-                <PackageReference Include="LSEG.Eta.Ansi" Version="3.5.2.0"/>
-                <PackageReference Include="LSEG.Eta.AnsiPage" Version="3.5.2.0"/>
-                <PackageReference Include="LSEG.Ema.Core" Version="3.5.2.0"/>
+                <PackageReference Include="LSEG.Eta.Core" Version="3.5.2.1"/>
+                <PackageReference Include="LSEG.Eta.ValueAdd" Version="3.5.2.1"/>
+                <PackageReference Include="LSEG.Eta.Ansi" Version="3.5.2.1"/>
+                <PackageReference Include="LSEG.Eta.AnsiPage" Version="3.5.2.1"/>
+                <PackageReference Include="LSEG.Ema.Core" Version="3.5.2.1"/>
             </ItemGroup/>
     </dependency>
 

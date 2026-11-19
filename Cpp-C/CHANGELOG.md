@@ -7,29 +7,57 @@ There are three types of RTSDK releases that append a letter directly followed b
 "E" releases (E-Loads) are emergency RTSDK releases that are uploaded to MyAccount and Developer Community but not to GitHub. Also note that emergency releases may only be partial (i.e., Java or C++/C only).
 
 ----------------------------------------------------------------------------------------
-CURRENT RELEASE HIGHLIGHTS - RTSDK C/CPP 2.4.1.L1 aka EMA/ETA 3.10.1.L1 aka 3.10.1.0
+CURRENT RELEASE HIGHLIGHTS - RTSDK C/CPP 2.4.1.L2 aka EMA/ETA 3.10.1.L2 aka 3.10.1.1
 ----------------------------------------------------------------------------------------
-This release introduces support for Visual Studio 2026. Qualifications were completed on Rocky Linux 8 and 9. In addition, this release also serves as a maintenance release with several fixes for customer issues and bolstered unit testing. 
+This maintenance release aligns the Warm Standby default with the recommended SERVICE_BASED mode. There are a number of enhancements to EMA and ETA libraries for memory-safety, reliability and input-validation. This release also adds WebSocket URL query-parameter support.
 
 Customer Issues Resolved
 ----------------------------------------------------------------------------------------
-- [Case Number: 15932040] - [RTSDK-10711] - Updated Cons210 examples to demonstrate Delete action handling 
-- [Case Number: 15975167] - [RTSDK-10752] - Fix to not receiving Directory domain stream for registered client with WarmStandby configuration 
-- [Case Number: 15984499] - [RTSDK-10766] - RSSL Trace Log does not contain date information 
-- [Case Number: 16069305] - [RTSDK-10804] - Fixed missing component version with server and client channels on the blocking mode
-- [GitHub #334] - [RTSDK-10598] - Fix for warnings due to recommended compiler options
-- [GitHub #338] - [RTSDK-10727] - Optimization to jsmn library usage: use jsmn_parse with no tokens to determine the required number of tokens 
+- [Case Number: 16102216] - [RTSDK-10830] - Set SERVICE_BASED as the default Warm Standby mode to match the recommended setup
+- [GitHub #349] - [RTSDK-11105] - Fixed use-after-free handling of item closures during Warm Standby recovery
 
 ----------------------------------------------------------------------------------------
 FULL CHANGELOG
 ----------------------------------------------------------------------------------------
 
 --------------------------------------------
+RTSDK C++/C Release 2.4.1.L2 (Nov 19, 2026)
+--------------------------------------------
+
+EMA C++ 3.10.1.L2 Issues Resolved
+---------------------------------
+- [RTSDK-10648] - Improved exception handling for application callbacks, including lock cleanup and regression tests
+
+ETA C 3.10.1.L2 Issues Resolved
+---------------------------------
+- [RTSDK-9363] - Enhanced RMTES-to-UTF8 conversion
+- [RTSDK-10888] - Added unit test cases for memory allocation failures in the transport library  
+- [RTSDK-11094] - Prevented buffer overruns when encoding pre-encoded variable-length array entries
+- [RTSDK-11101] - Validated caller buffer size in rsslCopyMsgInLine using rsslSizeOfMsg
+- [RTSDK-11112] - Enhanced ETA key-exchange handling and corrected ConnectNAK error-text handling
+- [RTSDK-11117] - Added server-side enforcement of matching connection and encrypted protocol types
+- [RTSDK-11124] - Added bounds checks for fragmented tunnel-stream messages against available buffer and negotiated fragment sizes
+- [RTSDK-11125] - Added handling for tunnel-stream status messages where the message-key name is optional
+- [RTSDK-11199] - Checked RSSL_MKF_HAS_NAME_TYPE before reading msgKey.nameType in RWF-to-JSON conversion
+
+Both ETA C and EMA C++ 3.10.1.L2 Issues Resolved
+------------------------------------------------
+- [RTSDK-359] - Fixed memory and resource issues found in Valgrind and sanitizer runs, including Reactor cleanup and pooled-decoder lifetime issues
+- [RTSDK-10359] - Addressed memory issues across ETA and EMA APIs and expanded unit-test coverage
+- [RTSDK-10581] - Added validated query parameters to WebSocket URLs, including support for UUID parameter
+- [RTSDK-10830] - Set SERVICE_BASED as the default Warm Standby mode to match the recommended setup [Case Number: 16102216]
+- [RTSDK-11070] - Updated generated EMA and ETA Doxygen pages
+- [RTSDK-11100] - Updated the C/C++ Curl dependency to version 8.23.0
+- [RTSDK-11105] - Fixed use-after-free handling of item closures during Warm Standby recovery [GitHub #349]
+
+--------------------------------------------
 RTSDK C++/C Release 2.4.1.L1 (Sep 16, 2026)
 --------------------------------------------
 
+This release introduces support for Visual Studio 2026. Qualifications were completed on Rocky Linux 8 and 9. In addition, this release also serves as a maintenance release with several fixes for customer issues and bolstered unit testing.
+
 EMA C++ 3.10.1.L1 Issues Resolved
---------------------------------
+---------------------------------
 - [RTSDK-402] - Fixes to memory leaks in the EMA unit test application
 - [RTSDK-2586] - EMAC++ NiProvider registers login on OmmProvider constructor and does not receive statusMsg event when connection is not UP
 - [RTSDK-10705] - Adds checks for data decoder pools
@@ -38,7 +66,7 @@ EMA C++ 3.10.1.L1 Issues Resolved
 - [RTSDK-10867] - Fix to EmaUnitTest to expect a status message: LoginBasedPreferredHostFallBackWithInCurrentWSBGroupAndAPIIsOnPreferredHost_DetectionTimeInterval
 
 ETA C 3.10.1.L1 Issues Resolved
---------------------------------
+---------------------------------
 - [RTSDK-34] - ProvPerf with reactor & multi-thread crashes when ConsPerf is terminated
 - [RTSDK-8183] - Consumer creates empty trace log files with RSSL_TRACE_TO_FILE_ENABLE and RSSL_TRACE_PING_ONLY
 - [RTSDK-9713] - Allow to use PCT mapping to occur despite a CPU core being used on 100%
@@ -51,7 +79,7 @@ ETA C 3.10.1.L1 Issues Resolved
 - [RTSDK-10804] - Fix for missing component version with server and client channels on the blocking mode [Case Number: 16069305]
 
 Both ETA C and EMA C++ 3.10.1.L1 Issues Resolved
------------------------------------------------
+------------------------------------------------
 - [RTSDK-4154] - Added Cmake option to enable verbose JSON Parse errors
 - [RTSDK-9943] - Qualify Rocky Linux 8 & 9
 - [RTSDK-10305] - Support Visual Studio 2026
@@ -90,7 +118,7 @@ EMA C++ 3.10.0.L2 Issues Resolved
 - [RTSDK-10554] - EmaConfig.xml: Dictionary associated with Consumer_6 used by Cons180 WebSocket is changed to Dictionary_2 (local dictionary)
 
 ETA C 3.10.0.L2 Issues Resolved
---------------------------------
+---------------------------------
 - [RTSDK-109] - ETAC Reactor: Fix rsslDeepCopyConnectOpts to properly cleanup on failure
 - [RTSDK-8413] - Fix Semgrep findings: "function `sprintf` does not impose any size limitation to what it writes to"
 - [RTSDK-10045] - Check Ticks field while decoding LoginRTT message
@@ -101,7 +129,7 @@ ETA C 3.10.0.L2 Issues Resolved
 - [RTSDK-10624] - Adds additional validations to handle invalid RIPC handshake
 
 Both ETA C and EMA C++ 3.10.0.L2 Issues Resolved
------------------------------------------------
+------------------------------------------------
 - [RTSDK-9546] - Qualification on Ubuntu 24.04 using GCC-13.2
 - [RTSDK-10208] - Fix for WatchListLoginStream memory leak and null pointer member access
 - [RTSDK-10241] - With host down and reconnecting, API is not attempting to connect to the preferred host first
@@ -140,7 +168,7 @@ EMA C++ 3.9.2.L1 Issues Resolved
 - [RTSDK-10318] - Fix Readme.txt files associated with PreferredHost EMA Examples [Case Number: 15438502] 
 
 ETA C 3.9.2.L1 Issues Resolved
---------------------------------
+---------------------------------
 - [RTSDK-8216] - Watchlist core dump in connection recovery with cutover from OAuthV2 Login (invalid endpoint) to regular login
 - [RTSDK-8961] - rsslReactorConnect function incorrectly checks for OAuth credential list contents
 - [RTSDK-10092] - Example added to demonstrate posting SYMBOL_LIST domain using ETA [Case Number: 14872123]
@@ -175,7 +203,7 @@ EMA C++ 3.9.1.L1 Issues Resolved
 - [RTSDK-10057] - EMA C++ | Missing OmmConsumerConfig CPU bind options in EMA Config Guide
 
 ETA C 3.9.1.L1 Issues Resolved
---------------------------------
+---------------------------------
 - [RTSDK-9886] - Invalid total length of packed buffer
 - [RTSDK-9969] - ETAC provider crashes when freeing channel with invalid structure type for keeping FD
 
@@ -199,7 +227,7 @@ EMA C++ 3.9.0.L3 Issues Resolved
 - [RTSDK-9955] - EMA C++ Consumer crashes when requesting an item with invalid serviceName and calling unregister(handle) [GitHub #314]
 
 ETA C 3.9.0.L3 Issues Resolved
---------------------------------
+---------------------------------
 - [RTSDK-9467] - ETAC: Watchlist crash when closing and re-requesting an item inside a callback during a provider close
 - [RTSDK-9931] - ETA C memory leak when calling rsslDeleteDataDictionary [Case Number: 14885950]
 

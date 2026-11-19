@@ -121,24 +121,24 @@ The distribution contains several JAR files and other non-Java libraries, intend
 
     Library Name                  Package Version   Description
     ------------                  ----------------  -----------
-    eta-3.10.1.0.jar               eta3.10.1.L1     The ETA - Java Edition library.  Includes
+    eta-3.10.1.1.jar               eta3.10.1.L2     The ETA - Java Edition library.  Includes
                                                     the ETA transport package and the RWF codec.
 
-    etaValueAdd-3.10.1.0.jar       eta3.10.1.L1     The Value Add library for ETA Java Edition.
+    etaValueAdd-3.10.1.1.jar       eta3.10.1.L2     The Value Add library for ETA Java Edition.
                                                     Includes the ETA Value Add Reactor and
                                                     Administration Domain Model Representations.
 
-    etaValueAddCache-3.10.1.0.jar  eta3.10.1.L1     The Value Add payload cache library for ETA
+    etaValueAddCache-3.10.1.1.jar  eta3.10.1.L2     The Value Add payload cache library for ETA
                                                     Java Edition.
 
-    etajConverter-3.10.1.0.jar     eta3.10.1.L1     The RWF/JSON Converter library.
+    etajConverter-3.10.1.1.jar     eta3.10.1.L2     The RWF/JSON Converter library.
 
     jDacsEtalib.jar                dacs8.10         The ETA Java DACS library.
 
-    ansipage-3.10.1.0.jar          eta3.10.1.L1     The ANSI decoders and encoders.
+    ansipage-3.10.1.1.jar          eta3.10.1.L2     The ANSI decoders and encoders.
                   
 
-    ETAC/ETA/RSSL JNI Libs         eta3.10.1.L1     The JNI libraries for Reliable Multicast
+    ETAC/ETA/RSSL JNI Libs         eta3.10.1.L2     The JNI libraries for Reliable Multicast
                                                     Transport, Shared Memory Transport and 
                                                     ValueAdd cache.  
 
@@ -178,23 +178,23 @@ The distribution contains several JAR files and other non-Java libraries, intend
     LSEG Item Number: N/A
     Product Name: Enterprise Transport API - Java Edition
     Release Number: 3.10.1
-    Load Number: 1
-    Load ID: etaj3.10.1.L1.all
-        Supersedes: etaj3.10.0.L2.all
+    Load Number: 2
+    Load ID: etaj3.10.1.L2.all
+        Supersedes: etaj3.10.1.L1.all
     Release Status: RRG
     Release Type: RRG
     US ECCN: EAR99
     EU ECCN: None
     Export Code: NL
     Security Compliance: LSEG Security Compliant
-    Template Version Supported: v4.20.74_RealTimeDistributionSystem_26.71 for RWF and Marketfeed Record Templates
+    Template Version Supported: v4.20.74_RealTimeDistributionSystem_26.81 for RWF and Marketfeed Record Templates
 
 # Security
 
     The components in this package have been scanned using the below software and security scanning products:
 
     Black Duck by Synopsis, 2026.3.0, https://www.blackducksoftware.com/
-    SemGrep 1.136.0, https://semgrep.dev/
+    SemGrep 1.184.0, https://semgrep.dev/
 
 # Notes:
 - This package contains APIs that are subject to proprietary and open source licenses. Please make sure to read the README.md files within each package for clarification.

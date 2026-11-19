@@ -24,9 +24,9 @@ External modules used by this version of RTSDK Java:
     commons-text              1.15.0
     conscrypt OpenJDK Uber    2.6.1
     jackson-annotations       2.22
-    jackson-core              2.22.2
-    jackson-databind          2.22.2
-    jose4j                    0.9.6
+    jackson-core              2.22.4
+    jackson-databind          2.22.4
+    jose4j                    0.9.7
     json                      20260719
     httpclient5               5.6.4
     httpclient5-cache         5.6.4
@@ -143,8 +143,8 @@ NOTE: Connectivity to Real-Time Direct is supported for Level 1 and Level 2 data
 
 This release has been tested with the following:
 
-- ADS 3.9.2
-- ADH 3.9.2
+- ADS 3.10.0
+- ADH 3.10.0
 - DACS 8.1 
 
 # Documentation
@@ -230,40 +230,40 @@ You can download RTSDK libraries and dependencies from Maven Central using sever
     <dependency>
         <groupId>com.refinitiv.ema</groupId>
         <artifactId>ema</artifactId>
-        <version>3.10.1.0</version>
+        <version>3.10.1.1</version>
     </dependency>
 
     <dependency>
         <groupId>com.refinitiv.eta</groupId>
         <artifactId>eta</artifactId>
-        <version>3.10.1.0</version>
+        <version>3.10.1.1</version>
     </dependency>
 
     <dependency>
         <groupId>com.refinitiv.eta.valueadd</groupId>
         <artifactId>etaValueAdd</artifactId>
-        <version>3.10.1.0</version>
+        <version>3.10.1.1</version>
     </dependency>
 
     <dependency>
         <groupId>com.refinitiv.eta.valueadd.cache</groupId>
         <artifactId>etaValueAddCache</artifactId>
-        <version>3.10.1.0</version>
+        <version>3.10.1.1</version>
     </dependency>
 
     <dependency>
         <groupId>com.refinitiv.eta.ansi</groupId>
         <artifactId>ansipage</artifactId>
-        <version>3.10.1.0</version>
+        <version>3.10.1.1</version>
     </dependency>
 
 Gradle uses the following syntax to specify RTSDK dependencies:
 
-    compile group: 'com.refinitiv.ema', name: 'ema', version: '3.10.1.0'
-    compile group: 'com.refinitiv.eta', name: 'eta', version: '3.10.1.0'
-    compile group: 'com.refinitiv.eta.valueadd', name: 'etaValueAdd', version: '3.10.1.0'
-    compile group: 'com.refinitiv.eta.valueadd.cache', name: 'etaValueAddCache', version: '3.10.1.0'
-    compile group: 'com.refinitiv.eta.ansi', name: 'ansipage', version: '3.10.1.0'
+    compile group: 'com.refinitiv.ema', name: 'ema', version: '3.10.1.1'
+    compile group: 'com.refinitiv.eta', name: 'eta', version: '3.10.1.1'
+    compile group: 'com.refinitiv.eta.valueadd', name: 'etaValueAdd', version: '3.10.1.1'
+    compile group: 'com.refinitiv.eta.valueadd.cache', name: 'etaValueAddCache', version: '3.10.1.1'
+    compile group: 'com.refinitiv.eta.ansi', name: 'ansipage', version: '3.10.1.1'
 
 # Developing 
 

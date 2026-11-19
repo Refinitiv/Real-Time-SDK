@@ -98,14 +98,14 @@ Shared library use is similar to static library use, however there are several k
 
     Library Name              Package Version
     ------------              ---------------
-    libema.lib                ema3.10.1.L1
+    libema.lib                ema3.10.1.L2
 
 ##### Shared Library Manifest
 
     Library Name              Package Version
     -------------             ---------------
-    libema.lib                ema3.10.1.L1
-    libema.dll                ema3.10.1.L1
+    libema.lib                ema3.10.1.L2
+    libema.dll                ema3.10.1.L2
 
 #### Linux
     
@@ -125,13 +125,13 @@ This will create all necessary soft links for example makefiles to link. It is s
 
     Library Name                Package Version  
     -------------               -------------- 
-    libema.a                    ema3.10.1.L1
+    libema.a                    ema3.10.1.L2
     
 ##### Shared Library Manifest
 
     Library Name                Binary Version       Package Version
     -------------               --------------       ----------------
-    libema.so.3.10.1.L1          libema.so.26          ema3.10.1.L1
+    libema.so.3.10.1.L2          libema.so.26          ema3.10.1.L2
     
   
 # EMA C++ Issues and Workarounds
@@ -156,25 +156,25 @@ This will create all necessary soft links for example makefiles to link. It is s
     LSEG Item Number: N/A
     Product Name: Enterprise Message API - C++ Edition
     Release Number: 3.10.1
-    Load Number: 1
-    Windows Load ID: ema3.10.1.L1.win
-        Supersedes: ema3.10.0.L2.win
-    Linux Load ID: ema3.10.1.L1.linux
-        Supersedes: ema3.10.0.L2.linux
+    Load Number: 2
+    Windows Load ID: ema3.10.1.L2.win
+        Supersedes: ema3.10.1.L1.win
+    Linux Load ID: ema3.10.1.L2.linux
+        Supersedes: ema3.10.1.L1.linux
     Release Status: RRG
     Release Type: RRG
     US ECCN: EAR99
     EU ECCN: None
     Export Code: NL
     Security Compliance: LSEG Security Compliant
-    Template Version Supported: v4.20.74_RealTimeDistributionSystem_26.71 for RWF and Marketfeed Record Templates
+    Template Version Supported: v4.20.74_RealTimeDistributionSystem_26.81 for RWF and Marketfeed Record Templates
 
 # Security
 
     The components in this package have been scanned using the below software and security scanning products:
 
     Black Duck by Synopsis, 2026.3.0, https://www.blackducksoftware.com/
-    Coverity, 2024.12.0, https://scan.coverity.com/
+    Coverity, 2025.12.0, https://scan.coverity.com/
 
 # Notes:
 - This package contains APIs that are subject to proprietary and open source licenses. Please make sure to read the top level README.md files for clarification.

@@ -10,18 +10,30 @@ There are three types of RTSDK releases that append a letter directly followed b
     Also note that emergency releases may only be partial (i.e., CSharp, Java or C++/C only).
 
 ----------------------------------------------------------------------------------------
-CURRENT RELEASE HIGHLIGHTS - RTSDK CSharp 2.4.1.L1 aka EMA/ETA 3.5.2.L1 aka 3.5.2.0
+CURRENT RELEASE HIGHLIGHTS - RTSDK CSharp 2.4.1.L2 aka EMA/ETA 3.5.1.L2 aka 3.5.2.1
 ----------------------------------------------------------------------------------------
-This release introduces Enhanced SymbolList in EMA. In addition, this release serves as a maintenance release with fixes.
+This maintenance release includes fixes for EMA view subscriptions, RefreshMsg ItemGroup handling, and programmatic DefaultDirectory configuration. 
 
 Customer Issues Resolved
 ------------------------
-- [Case Number: 15932040] - [RTSDK-10711] - Updated Cons210 examples to demonstrate Delete action handling
-- [Case Number: 16257007] - [RTSDK-10946] - Conflicting Operation model between EMA Java example 410 Horizontal Scaling example code and readme
+- [Case Number: 16452009] - [RTSDK-11095] - Fixed issue with setting ItemGroup on a RefreshMsg that corrupts the payload of subsequent messages
 
 ----------------------------------------------------------------------------------------
 FULL CHANGELOG
 ----------------------------------------------------------------------------------------
+
+---------------------------------------------
+RTSDK CSharp Release 2.4.1.L2 (Nov 19, 2026)
+---------------------------------------------
+
+EMA CSharp 3.5.1.L2 Issues Resolved
+-----------------------------------
+- [RTSDK-11095] - Fixed issue with setting ItemGroup on a RefreshMsg that corrupts the payload of subsequent messages [Case Number: 16452009]
+- [RTSDK-11173] - Fixed programmatic DefaultDirectory being ignored
+
+Both ETA and EMA CSharp 3.5.1.L2 Issues Resolved
+------------------------------------------------
+- [RTSDK-11064] - Fix to watchlist view request handling
 
 ---------------------------------------------
 RTSDK CSharp Release 2.4.1.L1 (Sep 16, 2026)

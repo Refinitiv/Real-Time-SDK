@@ -72,9 +72,9 @@ In addtion, HTML documentation is available in Java/Ema/Docs. For addtional docu
 
     Library Name            Package Version
     ------------            ----------------
-    ema-3.10.1.0.jar         ema3.10.1.L1
+    ema-3.10.1.1.jar         ema3.10.1.L2
 
-    NOTE: ema-3.10.1.0-test.jar containing test utilities is available and published to Maven Central. This may also be built using `gradlew packageTests`.
+    NOTE: ema-3.10.1.1-test.jar containing test utilities is available and published to Maven Central. This may also be built using `gradlew packageTests`.
 
 # EMA Java Issues and Workarounds
  
@@ -94,23 +94,23 @@ In addtion, HTML documentation is available in Java/Ema/Docs. For addtional docu
     LSEG Item Number: N/A
     Product Name: Enterprise Message API - Java Edition
     Release Number: 3.10.1
-    Load Number: 0
-    Load ID: ema3.10.1.L1.java
-        Supersedes: ema3.10.0.L2.java
+    Load Number: 2
+    Load ID: ema3.10.1.L2.java
+        Supersedes: ema3.10.1.L1.java
     Release Status: RRG
     Release Type: RRG
     US ECCN: EAR99
     EU ECCN: None
     Export Code: NL
     Security Compliance: LSEG Security Compliant
-    Template Version Supported: v4.20.74_RealTimeDistributionSystem_26.71 for RWF and Marketfeed Record Templates
+    Template Version Supported: v4.20.74_RealTimeDistributionSystem_26.81 for RWF and Marketfeed Record Templates
 
 # Security
 
     The components in this package have been scanned using the below software and security scanning products:
 
     Black Duck by Synopsis, 2026.3.0, https://www.blackducksoftware.com/
-    SemGrep 1.136.0, https://semgrep.dev/
+    SemGrep 1.184.0, https://semgrep.dev/
 
 # Notes
 - This package contains APIs that are subject to proprietary and open source licenses. Please make sure to read the top level README.md files for clarification.

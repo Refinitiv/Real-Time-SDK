@@ -17,12 +17,12 @@ External modules used by this version of RTSDK C/C++:
 
      Dependency          Version
      ----------          -------
-     openSSL               1.1.1a
+     openSSL               1.1.1
      openSSL               3.0.X  * 
      openSSL               3.1.X  ** 
      ccron                 2.1.0
      cJSON                 1.7.19
-     curl                  8.17.0 (for older than or Linux8) and 8.22.0 
+     curl                  8.17.0 (for older than or Linux8) and 8.23.0 
      googletest            1.21.1 
      l8w8jwt               2.7.0
      libxml2               2.15.4
@@ -154,12 +154,6 @@ This release has been tested with the following 64-bit x64 based operating syste
 
      n/a = This is not a tested combination
 
-This release has been tested with the following 64-bit Hygon (c86) based operating systems on supported platform/OS combinations. Please note that the list of tested platforms and compiler combination below reflects this use cases: using pre-built libraries to build applications. 
-
-     OS                                           GCC Version     Use-Prebuilt Library     Use-Natively Build Library
-     --------------------------------             ------------    --------------------     ----------------------------          
-     Galaxy Kylin 10                              GCC 8.4.0       RHEL8_64_GCC831          KYL10_64_GCC840
-
 #### Proxy Authentication Support
 
 Proxies:
@@ -195,8 +189,8 @@ NOTE: Connectivity to Data Feed Direct (LDFD) is supported for Level 1 and Level
 
 This release has been tested with the following:
 
-- ADS 3.9.2 
-- ADH 3.9.2
+- ADS 3.10.0 
+- ADH 3.10.0
 - DACS 8.1
 
 # Documentation
@@ -251,6 +245,7 @@ At the same directory level as the resulting RTSDK directory, issue the followin
      # buildDir is the directory where all build output is placed. This directory is automatically created
      # "VisualStudioVersion" is the visual studio version to use for build on windows.
      # Valid values for VisualStudioVersion are 
+          # "Visual Studio 18 2026" -A x64
           # "Visual Studio 17 2022" -A x64
           # "Visual Studio 16 2019" -A x64 
           # "Visual Studio 15 2017 Win64"
@@ -275,7 +270,7 @@ Windows: Do not add "Win64" or "-A x64" to the "VisualStudioVersion".  Example, 
 
 NOTE: 
 - Starting with SDK version 1.3.1, DACS libraries are available for 32-bits in the BinaryPack.
-- DACS libraries provided in BinaryPack for VS2019 is copied from VS 2017 as these build is not currently available.
+- DACS libraries provided in BinaryPack for all Visual Studio version are copied from VS 2017 as these builds are not currently available.
 
 **unsupported linux platforms:**
 

@@ -9,26 +9,37 @@ There are three types of RTSDK releases that append a letter directly followed b
 "E" releases (E-Loads) are emergency RTSDK releases that are uploaded to MyAccount and Developer Community but not to GitHub. Also note that emergency releases may only be partial (i.e., Java or C++/C only).
 
 ----------------------------------------------------------------------------------------
-CURRENT RELEASE HIGHLIGHTS - RTSDK Java 2.4.1.L1 aka EMA/ETA 3.10.1.L1 aka 3.10.1.0
+CURRENT RELEASE HIGHLIGHTS - RTSDK Java 2.4.1.L2 aka EMA/ETA 3.10.1.L2 aka 3.10.1.1
 ----------------------------------------------------------------------------------------
-This release introduces an enhancement to the WarmStandby feature to obtain state of active and standby channels either by calling GetChannelInfo or by subscribing to Change-Events. EMA Source Directory message classes helpers are implemented with this release. Also introduced in this release is support for Enhanced SymbolList in EMA. In addition, a number of customer issues have been addressed.
+This maintenance release adds WebSocket URL query-parameter support, aligns the Warm Standby default with the recommended SERVICE_BASED mode, and includes fixes for consumer recovery and pending-refresh handling. Java dependencies are updated, with additional fixes for empty-symbol requests.
 
 Customer Issues Resolved
 ------------------------
-- [Case Number: 15932040] - [RTSDK-10711] - Updated Cons210 examples to demonstrate Delete action handling
-- [Case Number: 16097419] - [RTSDK-10835] - EMA Java: Subscribing and unsubscribing quickly with view leads to not always receive the latest view image 
-- [Case Number: 16129587] - [RTSDK-10843] - Fix for EMAJ Programmatic Configuration processing improperly overriding ChannelSet configuration when setting method-based Configuration options for OmmConsumer and OmmNiProviders 
-- [Case Number: 16151792] - [RTSDK-10861] - EMA Java: NullPointerException inside the library when using views 
-- [Case Number: 16222691] - [RTSDK-10895] - Fix OmmJsonConverterExceptionImpl when using USER thread model on RTO websocket connection 
-- [Case Number: 16257007] - [RTSDK-10946] - Conflicting Operation model between EMA Java example 410 Horizontal Scaling example code and readme 
-- [Case Number: 16373299] - [RTSDK-11037] - ETA ValueAdd Java is pulling in Mockito as a compile-time dependency 
-- [GitHub #338] - [RTSDK-10728] - ETA/EMAJ Websocket JSON fails to parse MultiPart Dictionary Response 
-- [GitHub #343] - [RTSDK-10941] - Remove JavaFX dependency from general EMAJ Examples and apply only to RTViewer 
-- [GitHub #348] - [RTSDK-11058] - EMAJ ChannelDown warning is incorrectly logged at error level 
+- [Case Number: 16102216] - [RTSDK-10830] - Set SERVICE_BASED as the default Warm Standby mode to match the recommended setup
+- [Case Number: 16468726] - [RTSDK-11106] - Prevented an IndexOutOfBoundsException when submitting a request with an empty symbol
 
 ----------------------------------------------------------------------------------------
 FULL CHANGELOG
 ----------------------------------------------------------------------------------------
+
+--------------------------------------------
+RTSDK Java Release 2.4.1.L2 (Nov 19, 2026)
+--------------------------------------------
+
+EMA Java 3.10.1.L2 Issues Resolved
+----------------------------------
+- [RTSDK-10830] - Set SERVICE_BASED as the default Warm Standby mode to match the recommended setup
+- [RTSDK-11127] - Updated item tracking after ServiceList migration so recovery works with SessionEnhancedItemRecovery=0
+
+ETA Java 3.10.1.L2 Issues Resolved
+----------------------------------
+- [RTSDK-11106] - Prevented an IndexOutOfBoundsException when submitting a request with an empty symbol [Case Number: 16468726]
+
+Both ETA Java and EMA Java 3.10.1.L2 Issues Resolved
+---------------------------------------------------
+- [RTSDK-10570] - Added WebSocket URL query-parameter support to EMA Java configuration and ETA Java examples
+- [RTSDK-11100] - Updated Java dependencies across EMA and ETA modules, including Jackson 2.22.4 and jose4j 0.9.7
+- [RTSDK-11116] - Fixed watchlist handling of item requests with pending refresh post item request timeout
 
 --------------------------------------------
 RTSDK Java Release 2.4.1.L1 (Sep 16, 2026)
