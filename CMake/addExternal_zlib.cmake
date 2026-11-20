@@ -13,13 +13,13 @@ if(UNIX)
 endif()
 
 if(NOT zlib_url)
-	set(zlib_url "https://www.zlib.net/fossils/zlib-1.3.2.tar.gz")
+	set(zlib_url "https://www.zlib.net/fossils/zlib-1.4.tar.gz")
 endif()
 if(NOT zlib_hash)
-	set(zlib_hash "SHA256=bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16")
+	set(zlib_hash "SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584")
 endif()
 if(NOT zlib_version)
-	set(zlib_version "1.3.2")
+	set(zlib_version "1.4")
 endif()
 	
 # If the option for using the system installed 
@@ -159,7 +159,11 @@ if( (NOT zlib_USE_INSTALLED) AND
 	# If ZLIB_LIBRARY is not set here, then only the shared version will be assigned to the
 	#   ZLIB:: tatger library interface
 	if(WIN32)
-		set(ZLIB_STATIC_NAME "${zlib_install}/lib/zs")
+		if(zlib_version VERSION_GREATER_EQUAL "1.4")
+			set(ZLIB_STATIC_NAME "${zlib_install}/lib/libzs")
+		else()
+			set(ZLIB_STATIC_NAME "${zlib_install}/lib/zs")
+		endif()
 	else()
 		set(ZLIB_STATIC_NAME "${zlib_install}/${_libdir}/libz")
 	endif()
