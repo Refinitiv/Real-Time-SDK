@@ -8,15 +8,15 @@
 include(rcdevExternalUtils)
 
 if(NOT rtsdk-binarypack_url)
-	set(rtsdk-binarypack_url "https://github.com/Refinitiv/Real-Time-SDK/releases/download/Real-Time-SDK-2.4.1.L1/RTSDK-BinaryPack-2.4.1.L1.tar.xz")
+	set(rtsdk-binarypack_url "https://github.com/Refinitiv/Real-Time-SDK/releases/download/Real-Time-SDK-2.4.1.L2/RTSDK-BinaryPack-2.4.1.L2.tar.xz")
 endif()
 if(NOT rtsdk-binarypack_hash)
 	# .xz MD5 hash
 	# .tar.xz 
-	set(rtsdk-binarypack_hash "SHA256=55894a7ed9f4c06c58c31bf25c7660ee091b554b61e560fe8c50373d08f6336f")
+	set(rtsdk-binarypack_hash "SHA256=cec4207681089334f8efb465b0f4be7409d0df507a7052a3a55a52b0e1359f28")
 endif()
 if(NOT rtsdk-binarypack_version)
-	set(rtsdk-binarypack_version "2.4.2.0")
+	set(rtsdk-binarypack_version "2.4.1.1")
 endif()
 	
 # If the option for using the system installed 
