@@ -21,7 +21,7 @@ FULL CHANGELOG
 ----------------------------------------------------------------------------------------
 
 --------------------------------------------
-RTSDK C++/C Release 2.4.1.L2 (Nov 20, 2026)
+RTSDK C++/C Release 2.4.1.L2 (Dec 1, 2026)
 --------------------------------------------
 
 EMA C++ 3.10.1.L2 Issues Resolved
@@ -49,6 +49,7 @@ Both ETA C and EMA C++ 3.10.1.L2 Issues Resolved
 - [RTSDK-11070] - Updated generated EMA and ETA Doxygen pages
 - [RTSDK-11100] - Updated the C/C++ Curl dependency to version 8.23.0
 - [RTSDK-11105] - Fixed use-after-free handling of item closures during Warm Standby recovery [GitHub #349]
+- [RTSDK-11250] - Updated the zlib dependency to version 1.4 
 
 --------------------------------------------
 RTSDK C++/C Release 2.4.1.L1 (Sep 16, 2026)

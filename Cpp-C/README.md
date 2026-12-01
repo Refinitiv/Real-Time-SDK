@@ -27,7 +27,7 @@ External modules used by this version of RTSDK C/C++:
      l8w8jwt               2.7.0
      libxml2               2.15.4
      lz4                   1.10.0
-     zlib                  1.3.2
+     zlib                  1.4
      jsmn                  1.1.0
 
 \* Tested on supported Linux and Windows platforms; \*\* Tested on supported Windows platform 
