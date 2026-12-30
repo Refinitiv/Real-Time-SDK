@@ -7,6 +7,7 @@
  *   -PprojectVersion=1.0.0        Maven version and jar file names (default: upstream SpecificationVersion)
  *                                 The manifest keeps the upstream version, the SDK reports that one at runtime.
  *   MAVEN_GROUP_ID                environment, replaces com.refinitiv in the groupIds, required to publish
+ *                                 The artifactIds and jar file names become lowercase, for example etavalueadd.
  *   MAVEN_REPOSITORY_URL          environment, enables the publish...ToLuxonitRepository tasks
  *   GITHUB_ACTOR, GITHUB_TOKEN    environment, credentials for MAVEN_REPOSITORY_URL
  *   -PtestRetries=2               run a failed test again, some network tests are timing-sensitive (default: 0)
@@ -74,6 +75,10 @@ subprojects { module ->
 					throw new GradleException("Unexpected upstream groupId ${publication.groupId} in ${module.path}")
 				}
 				publication.groupId = mavenGroupId + publication.groupId.substring(upstreamGroupId.length())
+
+				// GitHub Packages rejects an artifactId with uppercase letters: "422 Unprocessable Entity".
+				publication.artifactId = publication.artifactId.toLowerCase(Locale.ROOT)
+				module.base.archivesName = publication.artifactId
 			}
 
 			if (projectVersion) {

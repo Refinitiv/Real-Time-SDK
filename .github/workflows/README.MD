@@ -35,6 +35,9 @@ The names are the same as in our fastutil fork.
 `com.luxonit.refinitiv.ema:ema`. The Java packages do not change. Maven and Gradle do not see the two as the same
 library, so exclude `com.refinitiv.*` in a project that also gets the upstream jars through another dependency.
 
+GitHub Packages accepts only lowercase artifact ids, so three of them differ from upstream: `etavalueadd`,
+`etavalueaddcache` and `etajconverter`.
+
 The workflows log in to the repository with the `GITHUB_TOKEN` of the run. That token can only publish to the
 GitHub Packages of this repository, so the URLs must not point to the packages of another one.
 
