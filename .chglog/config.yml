@@ -1,0 +1,17 @@
+style: github
+template: CHANGELOG.tpl.md
+info:
+  title: CHANGELOG
+  repository_url: https://github.com/Luxonit-GmbH/Real-Time-SDK
+options:
+  # Fork releases only, the upstream tags are named Real-Time-SDK-*.
+  tag_filter_pattern: '^v'
+  # Not semver: that crashes on tags with more than three numbers, such as v1.0.0.1.
+  sort: date
+  header:
+    pattern: "^(.*)$"
+    pattern_maps:
+      - Subject
+  notes:
+    keywords:
+      - BREAKING CHANGE

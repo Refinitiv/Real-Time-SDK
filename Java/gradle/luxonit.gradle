@@ -1,0 +1,132 @@
+/*
+ * Luxonit fork: release version, Maven coordinates and publishing.
+ *
+ * Kept apart from the upstream build files so that merging a new RTSDK release stays easy.
+ * With none of the settings below the version and coordinates are the upstream ones.
+ *
+ *   -PprojectVersion=1.0.0        Maven version and jar file names (default: upstream SpecificationVersion)
+ *                                 The manifest keeps the upstream version, the SDK reports that one at runtime.
+ *   MAVEN_GROUP_ID                environment, replaces com.refinitiv in the groupIds, required to publish
+ *   MAVEN_REPOSITORY_URL          environment, enables the publish...ToLuxonitRepository tasks
+ *   GITHUB_ACTOR, GITHUB_TOKEN    environment, credentials for MAVEN_REPOSITORY_URL
+ *   -PtestRetries=2               run a failed test again, some network tests are timing-sensitive (default: 0)
+ *   -PtestsOnly, -PtestsExcept    comma-separated test class patterns, to split a suite between CI jobs
+ */
+
+buildscript {
+	repositories {
+		gradlePluginPortal()
+	}
+	dependencies {
+		classpath 'org.gradle:test-retry-gradle-plugin:1.6.6'
+	}
+}
+
+def forkUrl = 'https://github.com/Luxonit-GmbH/Real-Time-SDK'
+def upstreamGroupId = 'com.refinitiv'
+def mavenGroupId = System.getenv('MAVEN_GROUP_ID')
+def mavenRepositoryUrl = System.getenv('MAVEN_REPOSITORY_URL')
+def projectVersion = findProperty('projectVersion')
+def testRetries = (findProperty('testRetries') ?: '0').toInteger()
+def testsOnly = (findProperty('testsOnly') ?: '').tokenize(',')
+def testsExcept = (findProperty('testsExcept') ?: '').tokenize(',')
+
+// A Luxonit 1.0.0 under the upstream groupIds would look like a very old upstream release.
+if (mavenRepositoryUrl && !mavenGroupId) {
+	throw new GradleException('MAVEN_REPOSITORY_URL is set without MAVEN_GROUP_ID, for example com.luxonit.refinitiv')
+}
+
+def luxonitDist = tasks.register('luxonitDist', Sync) {
+	group = 'Distribution'
+	description = 'Collects the jars and POMs of all published modules in build/luxonit-dist.'
+	into(layout.buildDirectory.dir('luxonit-dist'))
+}
+
+subprojects { module ->
+	if (testRetries > 0) {
+		module.apply plugin: org.gradle.testretry.TestRetryPlugin
+	}
+
+	module.tasks.withType(Test).configureEach {
+		filter {
+			testsOnly.each { includeTestsMatching(it) }
+			testsExcept.each { excludeTestsMatching(it) }
+		}
+
+		if (testRetries > 0) {
+			retry {
+				maxRetries = testRetries
+				// More failures than this are a real problem, do not hide it behind retries.
+				maxFailures = 5
+			}
+			reports.junitXml.mergeReruns = true
+		}
+	}
+
+	module.pluginManager.withPlugin('maven-publish') {
+		// The upstream build files configure their publication after this point, override it when they are done.
+		module.afterEvaluate {
+			def publication = module.publishing.publications.getByName('mavenJava')
+
+			if (mavenGroupId) {
+				if (!publication.groupId.startsWith("${upstreamGroupId}.")) {
+					throw new GradleException("Unexpected upstream groupId ${publication.groupId} in ${module.path}")
+				}
+				publication.groupId = mavenGroupId + publication.groupId.substring(upstreamGroupId.length())
+			}
+
+			if (projectVersion) {
+				module.version = projectVersion
+				publication.version = projectVersion
+			}
+
+			module.tasks.withType(Jar).configureEach {
+				if (projectVersion) {
+					archiveVersion.set(projectVersion.toString())
+				}
+				from(rootProject.files('../LICENSE.md', '../NOTICE')) {
+					into('META-INF')
+				}
+			}
+
+			publication.pom {
+				name = "${publication.artifactId} (Luxonit fork)"
+				description = "${description.get()} (Luxonit fork of the LSEG Real-Time SDK)"
+				url = forkUrl
+				scm {
+					connection = "scm:git:${forkUrl}.git"
+					developerConnection = "scm:git:${forkUrl}.git"
+					url = forkUrl
+				}
+				developers {
+					developer {
+						id = 'luxonit'
+						name = 'Luxonit GmbH'
+						organization = 'Luxonit GmbH'
+					}
+				}
+			}
+
+			if (mavenRepositoryUrl) {
+				module.publishing.repositories.maven {
+					name = 'Luxonit'
+					url = module.uri(mavenRepositoryUrl)
+					if (!mavenRepositoryUrl.startsWith('file:')) {
+						credentials {
+							username = System.getenv('GITHUB_ACTOR')
+							password = System.getenv('GITHUB_TOKEN')
+						}
+					}
+				}
+			}
+
+			luxonitDist.configure {
+				dependsOn(publication.artifacts)
+				from(publication.artifacts.collect { it.file })
+				from(module.tasks.named('generatePomFileForMavenJavaPublication')) {
+					rename { "${publication.artifactId}-${publication.version}.pom" }
+				}
+			}
+		}
+	}
+}

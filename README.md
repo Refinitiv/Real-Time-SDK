@@ -1,5 +1,15 @@
 # LSEG Real-Time SDK
 
+## About this fork
+
+This repository is a fork of [Refinitiv/Real-Time-SDK](https://github.com/Refinitiv/Real-Time-SDK).
+It is maintained by Luxonit GmbH, which publishes its own builds of the Java edition, see [the workflows](.github/workflows/README.MD).
+
+This repository is an independent fork and is not affiliated with, endorsed by, or officially associated with LSEG or the upstream project.
+It continues to be distributed under the Apache License 2.0. See [LICENSE.md](LICENSE.md) and [NOTICE](NOTICE) for license and attribution details.
+
+## About the SDK
+
 This is the Real-Time SDK (RTSDK). This SDK encompasses these open source Real-Time APIs: Enterprise Message API (EMA) and Enterprise Transport API (ETA).
 
 The **Enterprise Message API (EMA)** is an ease of use, open source, OMM API. EMA is designed to provide clients rapid development of applications, minimizing lines of code and providing a broad range of flexibility. It provides flexible configuration with default values to simplify use and deployment.  EMA is written on top of the Enterprise Transport API (ETA) utilizing the Value Added Reactor and Watchlist. 

@@ -1,0 +1,106 @@
+name: Java Release
+
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag, for example v1.0.0
+        required: true
+        type: string
+
+concurrency:
+  group: java-release-${{ github.event.release.tag_name || inputs.tag }}
+  # Never stop halfway: a published version cannot be published again.
+  cancel-in-progress: false
+
+permissions:
+  checks: write
+  contents: write
+  packages: write
+
+defaults:
+  run:
+    shell: bash
+    working-directory: Java
+
+jobs:
+  tests:
+    name: Tests
+    uses: ./.github/workflows/java-test.yml
+    with:
+      ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
+
+  build:
+    name: Java Release Build
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      MAVEN_GROUP_ID: ${{ secrets.MAVEN_GROUP_ID }}
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'corretto'
+
+      - name: Compute release version
+        run: |
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+(\.[0-9]+){2}([.-][0-9A-Za-z]+)*$ ]]; then
+            echo "Release tag must look like v1.0.0 or v1.0.0-rc1. Got: ${RELEASE_TAG}" >&2
+            exit 1
+          fi
+
+          PROJECT_VERSION="${RELEASE_TAG#v}"
+
+          echo "PROJECT_VERSION=${PROJECT_VERSION}" >> "$GITHUB_ENV"
+          echo "Using PROJECT_VERSION=${PROJECT_VERSION} from tag ${RELEASE_TAG}"
+
+      - name: Compile all modules
+        run: ./gradlew assemble -PprojectVersion="${PROJECT_VERSION}" --console=plain
+
+      - name: Collect jars and POMs
+        run: ./gradlew luxonitDist -PprojectVersion="${PROJECT_VERSION}" --console=plain
+
+      - name: Deploy release packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAVEN_REPOSITORY_URL: ${{ secrets.MAVEN_STAGING_REPOSITORY_URL || format('https://maven.pkg.github.com/{0}', github.repository) }}
+        run: ./gradlew publishAllPublicationsToLuxonitRepository -PprojectVersion="${PROJECT_VERSION}" --console=plain
+
+      - name: Download Test Reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: junit-*
+          merge-multiple: true
+          path: Java/build/test-results
+
+      - name: Attach assets to GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p build/release-assets
+          cp build/luxonit-dist/* ../LICENSE.md build/release-assets/
+          tar -czf "build/release-assets/rtsdk-java-${PROJECT_VERSION}-test-results.tar.gz" -C build test-results
+
+          gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}"
+          gh release upload "${RELEASE_TAG}" build/release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
+
+      - name: Upload JAR Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtsdk-java-release-${{ env.RELEASE_TAG }}-jar-artifacts
+          path: |
+            Java/build/luxonit-dist/
+            LICENSE.md

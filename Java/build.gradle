@@ -61,6 +61,9 @@ ext.BINARY_PACK_VERSION_TO_DOWNLOAD = '2.4.1.L1'
 //
 //=========================================================================================
 
+// Luxonit fork: version override, Maven coordinates and publishing
+apply from: 'gradle/luxonit.gradle'
+
 
 ext.vendor = 'LSEG'
 ext.javadoc_footer = '<a href="https://developers.lseg.com/" target=_top>LSEG</a>'

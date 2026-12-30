@@ -1,0 +1,88 @@
+name: Update Changelog
+
+on:
+  pull_request_target:
+    branches:
+      - master
+    types:
+      - closed
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing release tag or version, for example v1.0.0 or 1.0.0. Leave empty to regenerate Unreleased.
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-changelog
+  cancel-in-progress: true
+
+jobs:
+  updateChangelog:
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      (
+        github.event.pull_request.merged == true &&
+        !startsWith(github.event.pull_request.head.ref, 'update-changelog')
+      )
+    runs-on: ubuntu-latest
+    name: Update Changelog
+    timeout-minutes: 15
+    env:
+      TAG_VERSION: ${{ github.event.release.tag_name || inputs.version }}
+
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: master
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Download git-chglog
+        uses: craicoverflow/install-git-chglog@v1.0.0
+
+      - name: Update Changelog
+        shell: bash
+        run: |
+          if [[ -n "${TAG_VERSION}" ]] &&
+             ! git rev-parse -q --verify "refs/tags/${TAG_VERSION}" >/dev/null &&
+             ! git rev-parse -q --verify "refs/tags/v${TAG_VERSION}" >/dev/null; then
+            echo "Tag '${TAG_VERSION}' was not found. Available fork tags:" >&2
+            git tag --list 'v*' >&2
+            exit 1
+          fi
+
+          if ! git tag --list 'v*' | grep -q .; then
+            echo "No fork release tags were found." >&2
+            echo "Create the baseline tag v0.0.0 on the upstream commit the fork starts from." >&2
+            exit 1
+          fi
+
+          if [[ -n "${TAG_VERSION}" ]]; then
+            git-chglog --config .chglog/config.yml -o CHANGELOG.md
+          else
+            git-chglog --config .chglog/config.yml --next-tag unreleased -o CHANGELOG.md
+          fi
+
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@v8.1.0
+        with:
+          commit-message: update changelog
+          title: Update CHANGELOG
+          body: |
+            Update CHANGELOG.md after a merge to master or a published release.
+
+            This keeps the fork changelog current and preserves a repository-level
+            modification notice for this Apache 2.0 distribution.
+          branch: update-changelog
+          base: master
+          delete-branch: true
+          add-paths: |
+            CHANGELOG.md

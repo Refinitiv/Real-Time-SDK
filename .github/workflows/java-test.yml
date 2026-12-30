@@ -1,0 +1,102 @@
+name: Java Tests
+
+# Called by gradle.yml and release.yml.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to test, empty for the ref of the calling workflow
+        required: false
+        type: string
+        default: ''
+
+defaults:
+  run:
+    shell: bash
+    working-directory: Java
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    # The suites take about two hours in a row and share fixed TCP ports, so each part gets its own runner.
+    # A class listed in "only" of one part has to be in "except" of the part that runs the rest of the module.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: eta-core
+            module: Eta:Core
+          - name: eta-converter
+            module: Eta:Converter
+          - name: eta-valueadd-watchlist
+            module: Eta:ValueAdd
+            only: '*.ReactorWatchlistJUnitNew'
+          - name: eta-valueadd-rest
+            module: Eta:ValueAdd
+            except: '*.ReactorWatchlistJUnitNew'
+          - name: ema-consumer
+            module: Ema:Core
+            only: '*.OmmConsumerTests'
+          - name: ema-multi-connections
+            module: Ema:Core
+            only: '*.MultiConnectionsTests'
+          - name: ema-rest
+            module: Ema:Core
+            except: '*.OmmConsumerTests,*.MultiConnectionsTests'
+
+    steps:
+      - name: Checkout git
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'corretto'
+          cache: gradle
+          cache-dependency-path: |
+            Java/**/*.gradle
+            Java/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Run tests
+        env:
+          MODULE: ${{ matrix.module }}
+          TESTS_ONLY: ${{ matrix.only }}
+          TESTS_EXCEPT: ${{ matrix.except }}
+        run: >
+          ./gradlew ":${MODULE}:test" --console=plain
+          -PtestRetries=2 -PtestsOnly="${TESTS_ONLY}" -PtestsExcept="${TESTS_EXCEPT}"
+
+      - name: Upload Test Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-${{ matrix.name }}
+          path: Java/**/build/test-results/test/TEST-*.xml
+          retention-days: 14
+
+  report:
+    name: Test Report
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Test Reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: junit-*
+          merge-multiple: true
+          path: Java/test-results
+
+      - name: Publish Test Report
+        uses: mikepenz/action-junit-report@v6
+        with:
+          report_paths: 'Java/test-results/**/TEST-*.xml'
+          comment: ${{ github.event_name == 'pull_request' }}
