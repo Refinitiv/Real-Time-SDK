@@ -56,8 +56,9 @@ subprojects { module ->
 		if (testRetries > 0) {
 			retry {
 				maxRetries = testRetries
-				// More failures than this are a real problem, do not hide it behind retries.
-				maxFailures = 5
+				// One failed EMA test can leave its server open and block the ports for the rest of the class.
+				// A retry runs in a new JVM, where they are free again, so allow for a whole class.
+				maxFailures = 30
 			}
 			reports.junitXml.mergeReruns = true
 		}

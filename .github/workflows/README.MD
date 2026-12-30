@@ -42,7 +42,9 @@ GitHub Packages of this repository, so the URLs must not point to the packages o
 
 The suites take about two hours in a row and share fixed TCP ports. `java-test.yml` therefore splits them into parts
 with a runner each, the longest takes about half an hour. Some network tests are timing-sensitive, so a failed test runs
-up to two more times. More than five failures in a part are not retried.
+up to two more times. A failed EMA test can leave its server open, and then the rest of its class fails with
+`Address already in use`. The retry runs in a new JVM, where the ports are free again. More than 30 failures in a part
+are not retried.
 
 `JsonRealConverterTest` fails on a machine with a decimal comma. Add `"-PvmArgs=-Duser.language=en"` there.
 
