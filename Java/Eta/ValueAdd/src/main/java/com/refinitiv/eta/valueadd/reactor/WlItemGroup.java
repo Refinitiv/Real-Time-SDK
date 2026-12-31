@@ -9,7 +9,7 @@
 package com.refinitiv.eta.valueadd.reactor;
 
 import java.util.HashMap;
-import java.util.LinkedList;
+import java.util.LinkedHashSet;
 
 import com.refinitiv.eta.codec.Buffer;
 import com.refinitiv.eta.valueadd.common.VaNode;
@@ -19,14 +19,14 @@ class WlItemGroup extends VaNode
 {
 	WlService _wlService;
 	Buffer _groupId;
-	LinkedList<WlStream> _openStreamList;
+	LinkedHashSet<WlStream> _openStreamList;
 	
     /* Table of watchlist streams, by watchlist stream id. Improves lookup when adding WlStreams to existing group. */
     HashMap<WlInteger,WlStream> _streamIdToItemGroupTable;
 	
 	WlItemGroup()
 	{
-		_openStreamList = new LinkedList<WlStream>();
+		_openStreamList = new LinkedHashSet<WlStream>();
 		_streamIdToItemGroupTable = new HashMap<WlInteger, WlStream>();
 	}
 	
@@ -50,7 +50,7 @@ class WlItemGroup extends VaNode
 		return _groupId;
 	}
 	
-	LinkedList<WlStream> openStreamList()
+	LinkedHashSet<WlStream> openStreamList()
 	{
 		return _openStreamList;
 	}

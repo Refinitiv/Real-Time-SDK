@@ -114,7 +114,7 @@ class WlItemHandler implements WlHandler
     Set<WlStream> _pendingSendMsgSet = new HashSet<>();
     
     // List of user requests to re-submit upon dispatch that had request timeout
-    LinkedList<WlRequest> _requestTimeoutList = new LinkedList<>();
+    LinkedHashSet<WlRequest> _requestTimeoutList = new LinkedHashSet<>();
     
     // RDM dictionary message for callback
     DictionaryMsg _rdmDictionaryMsg = DictionaryMsgFactory.createMsg();
@@ -166,8 +166,9 @@ class WlItemHandler implements WlHandler
     // Set to null if recovery is not needed.
     com.refinitiv.eta.codec.State _msgState;
     
-    // This is used to keep a list of streamId to remove from _statusMsgDispatchList
-    LinkedList<WlInteger> _removeStatusMsgList = new LinkedList<WlInteger>();
+    // User requests closed in the callback for a message. They stay in the user request list of the stream
+    // until the message was provided to all other requests.
+    private final List<WlRequest> _requestsClosedInCallback = new ArrayList<>();
 		
     WlItemHandler(Watchlist watchlist)
     {
@@ -298,6 +299,8 @@ class WlItemHandler implements WlHandler
                 // Request may carry decoded view metadata before a WlView is created
                 // Clear installed view state while it's in the waiting Request List
                 wlRequest.view(null);
+                // The request may have had a stream before a request timeout
+                wlRequest.stream(null);
                 wlService.waitingRequestList().add(wlRequest);
             }
         }
@@ -424,7 +427,7 @@ class WlItemHandler implements WlHandler
                 // increment number of outstanding requests if not dictionary domain and a request isn't currently pending
                 if (requestMsg.domainType() != DomainTypes.DICTIONARY && !wlStream.requestPending() && !requestMsg.checkNoRefresh())
                 {
-                    wlService.numOutstandingRequests(wlService.numOutstandingRequests() + 1);
+                    wlService.requestSent(wlStream);
                 }
 
                 ret = wlStream.sendMsgOutOfLoop(streamRequestMsg, submitOptions, errorInfo);
@@ -439,7 +442,7 @@ class WlItemHandler implements WlHandler
                     // increment number of outstanding requests if not dictionary domain and a request isn't currently pending
                     if (requestMsg.domainType() != DomainTypes.DICTIONARY && !wlStream.requestPending() && !requestMsg.checkNoRefresh())
                     {
-                        wlService.numOutstandingRequests(wlService.numOutstandingRequests() + 1);
+                        wlService.requestSent(wlStream);
                     }
                 }
                 else // stream is pending, if this request has no pause flag set while the pending stream has it set, remove pause flag from pending stream
@@ -597,15 +600,15 @@ class WlItemHandler implements WlHandler
             ret = wlStream.requestMsg(_tempItemAggregationRequest);
         }
 
-        // increment number of outstanding requests if not dictionary domain
-        if (requestMsg.domainType() != DomainTypes.DICTIONARY && !requestMsg.checkNoRefresh())
-        {
-            wlService.numOutstandingRequests(wlService.numOutstandingRequests() + 1);
-        }
-
         // update tables and lists if send successful
         if (ret >= ReactorReturnCodes.SUCCESS)
         {
+            // increment number of outstanding requests if not dictionary domain
+            if (requestMsg.domainType() != DomainTypes.DICTIONARY && !requestMsg.checkNoRefresh())
+            {
+                wlService.requestSent(wlStream);
+            }
+
             // save stream info
             wlRequest.streamInfo().serviceName(submitOptions.serviceName());
             wlRequest.streamInfo().userSpecObject(submitOptions.requestMsgOptions().userSpecObj());
@@ -1613,14 +1616,63 @@ class WlItemHandler implements WlHandler
             wlService.rdmService().checkHasLoad() && wlService.rdmService().load().checkHasOpenWindow())
         {
             long openWindow = wlService.rdmService().load().openWindow();
-            if (openWindow == 0 || // open window of 0 means window is not open
-                wlService.numOutstandingRequests() == openWindow)
+            // open window of 0 means window is not open
+            // more requests than the window allows can be outstanding if the provider has reduced it
+            if (wlService.numOutstandingRequests() >= openWindow)
             {
                 ret = false;
             }
         }
 
         return ret;
+    }
+
+    /* Sends the requests in the service's waiting request list, in their order, while the service's window is open. */
+    int sendWaitingRequests(WlService wlService, ReactorErrorInfo errorInfo)
+    {
+        while (!wlService.waitingRequestList().isEmpty() && isWindowOpen(wlService))
+        {
+            WlRequest waitingRequest = WlRequest.pollFirst(wlService.waitingRequestList());
+            _submitOptions.serviceName(waitingRequest.streamInfo().serviceName());
+            _submitOptions.requestMsgOptions().userSpecObj(waitingRequest.streamInfo().userSpecObject());
+
+            int ret = handleRequest(waitingRequest, waitingRequest.requestMsg(), _submitOptions, true, errorInfo);
+            if (ret < ReactorReturnCodes.SUCCESS)
+                return ret;
+        }
+
+        return ReactorReturnCodes.SUCCESS;
+    }
+
+    /* Sends the requests in the stream's waiting request list which do not have to wait for a refresh anymore. */
+    int sendWaitingRequests(WlStream wlStream, ReactorErrorInfo errorInfo)
+    {
+        WlRequest waitingRequest;
+        while (wlStream.refreshState() < WlStream.RefreshStates.REFRESH_PENDING &&
+                (waitingRequest = wlStream.waitingRequestList().peek()) != null)
+        {
+            /* A refresh does not tell for which view it was sent. So a new view must not be requested before all previous requests are
+             * answered, otherwise the refresh for an old view would be taken as the one for the new view.
+             * But a provider may answer several requests with a single refresh, so do not wait longer than the request timeout. */
+            if (wlStream.numRequestVsRefreshCount() > 0 && _watchlist.watchlistOptions().requestTimeout() > 0 &&
+                    (wlStream._requestsWithViewCount > 0 || waitingRequest.requestMsg().checkHasView()))
+                return wlStream.startMissingRefreshTimer(errorInfo);
+
+            wlStream.waitingRequestList().poll();
+            _submitOptions.serviceName(waitingRequest.streamInfo().serviceName());
+            _submitOptions.requestMsgOptions().userSpecObj(waitingRequest.streamInfo().userSpecObject());
+
+            int ret;
+            if (waitingRequest._reissue_hasViewChange)
+                ret = handleReissue(waitingRequest, waitingRequest.requestMsg(), _submitOptions, errorInfo);
+            else
+                ret = handleRequest(waitingRequest, waitingRequest.requestMsg(), _submitOptions, true, errorInfo);
+            if (ret < ReactorReturnCodes.SUCCESS)
+                return ret;
+        }
+
+        wlStream.stopMissingRefreshTimer();
+        return ReactorReturnCodes.SUCCESS;
     }
 
     @Override
@@ -1744,7 +1796,9 @@ class WlItemHandler implements WlHandler
         int ret = ReactorReturnCodes.SUCCESS;
         boolean sendProviderAction = !(deferProviderActionForWaitingRequests && !wlStream.waitingRequestList().isEmpty());
 
-        wlStream.refreshState(RefreshStates.REFRESH_NOT_REQUIRED);
+        // Other requests may still receive the parts of a multi-part refresh. New requests have to wait for the end of it.
+        if (!isReceivingMultiPartRefresh(wlStream))
+            wlStream.refreshState(RefreshStates.REFRESH_NOT_REQUIRED);
 
         if (wlRequest.requestMsg().checkPause())
         {
@@ -1765,11 +1819,9 @@ class WlItemHandler implements WlHandler
         {
             if (wlStream.userRequestList().isEmpty())
             {
-                if (sendProviderAction)
+                // Keep the stream for the waiting requests, they are sent after the next refresh or after a timeout.
+                if (wlStream.waitingRequestList().isEmpty())
                 {
-                    if (wlStream.requestPending() && wlStream.wlService() != null)
-                        wlStream.wlService().numOutstandingRequests(wlStream.wlService().numOutstandingRequests() - 1);
-
                     // Last user request was removed so we have to treat any waiting request as canceled
                     // before issuing stream close to avoid stale pending-refresh. Set requestPending to false.
                     wlStream.responseReceived();
@@ -1807,9 +1859,6 @@ class WlItemHandler implements WlHandler
 
                 if (sendProviderAction)
                 {
-                    if (wlStream.requestPending() && wlStream.wlService() != null)
-                        wlStream.wlService().numOutstandingRequests(wlStream.wlService().numOutstandingRequests() - 1);
-
                     // resend and preserve solicited refresh's behaviorr for any remaining pending requests
                     boolean needsSolicitedRefresh = false;
                     for (WlRequest remainingRequest : wlStream.userRequestList())
@@ -1842,6 +1891,20 @@ class WlItemHandler implements WlHandler
         repoolWlRequest(wlRequest);
 
         return ret;
+    }
+
+    private boolean isReceivingMultiPartRefresh(WlStream wlStream)
+    {
+        if (wlStream.refreshState() == RefreshStates.REFRESH_COMPLETE_PENDING)
+        {
+            for (WlRequest wlRequest : wlStream.userRequestList())
+            {
+                if (wlRequest.state() == WlRequest.State.PENDING_COMPLETE_REFRESH || wlRequest.state() == WlRequest.State.CANCELED)
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     private int removeUserRequestFromOpenStream(WlRequest wlRequest, Msg msg, WlStream wlStream, ReactorSubmitOptions submitOptions, ReactorErrorInfo errorInfo)
@@ -1884,11 +1947,23 @@ class WlItemHandler implements WlHandler
         {
         	WlRequest wlRequestInList = wlRequestIter.next();
 
-            if (wlRequestInList.requestMsg().streamId() == wlRequest.requestMsg().streamId()) {
+            if (wlRequestInList == wlRequest) {
               /* Set the request to the cancelled state when waiting for a refresh or closing in the callback method. */	
-              if (requestWaitingForRefresh(wlRequestInList) || wlStream.isInCallback())
+              boolean isWaitingForRefresh = requestWaitingForRefresh(wlRequest);
+              if (isWaitingForRefresh || wlStream.isInCallback())
               {
-                wlRequestInList.state(WlRequest.State.CANCELED);
+                if (!isWaitingForRefresh)
+                    _requestsClosedInCallback.add(wlRequest);
+
+                /* The user may use the stream id for another request from now on. */
+                closeWlRequest(wlRequest);
+                wlRequest.state(WlRequest.State.CANCELED);
+
+                // Close the stream now if this was its last request. A new request for the item opens another stream then,
+                // also in the same callback.
+                if (!isWaitingForRefresh && wlStream.waitingRequestList().isEmpty() &&
+                        _requestsClosedInCallback.containsAll(wlStream.userRequestList()))
+                    ret = removeCanceledUserRequests(wlStream, false, errorInfo);
                 break;
               }
 
@@ -1909,6 +1984,12 @@ class WlItemHandler implements WlHandler
         // remove from _userStreamIdListToRecover list
         _tempWlInteger.value(wlRequest.requestMsg().streamId());
         _userStreamIdListToRecover.remove(_tempWlInteger);
+
+        // remove from the lists of requests to send later
+        _requestTimeoutList.remove(wlRequest);
+        WlService wlService = wlRequest.hasServiceId() ? _watchlist.directoryHandler().service((int)wlRequest.serviceId()) : null;
+        if (wlService != null)
+            wlService.waitingRequestList().remove(wlRequest);
 
         // remove from _statusMsgDispatchList list
         _tempWlInteger.value(wlRequest.requestMsg().streamId());
@@ -2118,6 +2199,7 @@ class WlItemHandler implements WlHandler
     void removeWlStreamFromService(WlStream wlStream)
     {
         removeStreamFromItemGroup(wlStream);
+        wlStream.wlService().requestDone(wlStream);
         wlStream.wlService().streamList().remove(wlStream);
         wlStream.wlService(null);
     }
@@ -2269,35 +2351,62 @@ class WlItemHandler implements WlHandler
             wlStream.returnToPool();
 
             if (wlService != null)
-            	serviceAdded(wlService);
+            {
+                // The requests which are already waiting come before those which have to be recovered now.
+                sendWaitingRequests(wlService, errorInfo);
+                serviceAdded(wlService);
+            }
         }
     
-        /* send next request in service's waiting request list */
-        if (wlService != null && !wlService.waitingRequestList().isEmpty() && msg.msgClass() != MsgClasses.REFRESH)
+        /* send next requests in service's waiting request list */
+        if (wlService != null)
         {
-            WlRequest waitingRequest = wlService.waitingRequestList().poll();
-            _submitOptions.serviceName(waitingRequest.streamInfo().serviceName());
-            _submitOptions.requestMsgOptions().userSpecObj(waitingRequest.streamInfo().userSpecObject());
-            ret = handleRequest(waitingRequest, waitingRequest.requestMsg(), _submitOptions, true, errorInfo);
+            int sendRet = sendWaitingRequests(wlService, errorInfo);
+            if (sendRet < ReactorReturnCodes.SUCCESS)
+                ret = sendRet;
         }
 
         _currentFanoutStream = null;
         return ret;
     }
 	
-	private int removeCanceledUserRequests(List<WlRequest> canceledRequests, WlStream wlStream,ReactorErrorInfo errorInfo)
+    /* Removes the requests which were closed in the callback for a message, after the message was provided to all requests of the stream.
+     * Requests which were waiting for a refresh when they were closed stay until the refresh is complete. */
+    private int removeCanceledUserRequests(WlStream wlStream, boolean isRefreshComplete, ReactorErrorInfo errorInfo)
 	{
 		int ret = ReactorReturnCodes.SUCCESS;
-		for (WlRequest canceledRequest : canceledRequests)
+
+        if (isRefreshComplete)
         {
+            _requestsClosedInCallback.clear();
+            for (WlRequest wlRequest : wlStream.userRequestList())
+            {
+                if (wlRequest.state() == WlRequest.State.CANCELED)
+                    _requestsClosedInCallback.add(wlRequest);
+            }
+        }
+
+        for (int i = 0; i < _requestsClosedInCallback.size() && ret >= ReactorReturnCodes.SUCCESS; i++)
+        {
+            WlRequest canceledRequest = _requestsClosedInCallback.get(i);
             if (wlStream.userRequestList().remove(canceledRequest))
             {
             	canceledRequest.removedFromUserReqList();
                 ret = finalizeRemovedUserRequest(canceledRequest, wlStream, _submitOptions, errorInfo, true);
-                if (ret < ReactorReturnCodes.SUCCESS)
-                    return ret;
             }
         }
+        _requestsClosedInCallback.clear();
+        
+        return ret;
+    }
+
+    /* Provides a message to one of the user requests of a stream. If the user closes requests of this stream in the callback, they are only
+     * marked, so that the other requests still receive the message. Call removeCanceledUserRequests() afterwards. */
+    private int callbackUserInFanout(String location, Msg msg, WlRequest wlRequest, WlStream wlStream, ReactorErrorInfo errorInfo)
+    {
+        wlStream.isInCallback(true);
+        int ret = callbackUser(location, msg, null, wlRequest, errorInfo);
+        wlStream.isInCallback(false);
 		
 		return ret;
 	}
@@ -2337,12 +2446,17 @@ class WlItemHandler implements WlHandler
             return ReactorReturnCodes.SUCCESS;
 
         int listSize = wlStream.userRequestList().size();
-        ArrayList<WlRequest> canceledRequests = null;
 
-        // decrement number of outstanding requests on service when the request has not been removed by the user
-        if (isRefreshComplete && (listSize != 0) )
+        // The request is not outstanding anymore, unless this refresh was sent without a request
+        if (isRefreshComplete && msg.checkSolicited())
         {
-            wlService.numOutstandingRequests(wlService.numOutstandingRequests() - 1);   
+            wlService.requestDone(wlStream);
+        }
+        
+        // Start another request timer for each part of a multi-part refresh
+        if (!isRefreshComplete && msg.checkSolicited() && wlStream.refreshState() != WlStream.RefreshStates.REFRESH_NOT_REQUIRED)
+        {
+            wlStream.startRequestTimer(errorInfo);
         }
         
         /* Reduces the number of requests waiting for the solicited refresh message */
@@ -2365,16 +2479,7 @@ class WlItemHandler implements WlHandler
             wlRequest.handlePendingViewFanout(fanoutViewPendingRefresh);
 
             if (wlRequest.state() == WlRequest.State.CANCELED)
-            {
-                if (isRefreshComplete)
-                {
-                    if (canceledRequests == null)
-                        canceledRequests = new ArrayList<>();
-
-                    canceledRequests.add(wlRequest);
-                }
                 continue;
-            }
 
             // only fanout if refresh is desired and refresh is unsolicited or to those whose state is awaiting refresh
             if (!wlRequest.requestMsg().checkNoRefresh() &&
@@ -2438,9 +2543,6 @@ class WlItemHandler implements WlHandler
                 	
                     // set multi-part refresh pending flag
                     wlStream.refreshState(WlStream.RefreshStates.REFRESH_COMPLETE_PENDING);
-
-                    // start another request timer for each part of multi-part refresh
-                    wlStream.startRequestTimer(errorInfo);
                 }
 
                 // update stream id in message to that of user request
@@ -2478,7 +2580,7 @@ class WlItemHandler implements WlHandler
                     if (allRequestsClosed)
                         closeWlStream(wlStream);
                     
-                    ret = callbackUser("WlItemHandler.readRefreshMsg", msg, null, wlRequest, errorInfo);
+                    ret = callbackUserInFanout("WlItemHandler.readRefreshMsg", msg, wlRequest, wlStream, errorInfo);
                     
                     wlRequest.returnToPool();
 
@@ -2497,64 +2599,27 @@ class WlItemHandler implements WlHandler
                 }
                 else 
                 {
-                    _tempWlInteger.value(msg.streamId());
-                    WlRequest callbackWlRequest = _watchlist.streamIdtoWlRequestTable().get(_tempWlInteger);
-                    
-                    wlStream.isInCallback(true);
-                    if ((ret = callbackUser("WlItemHandler.readRefreshMsg", msg, null, callbackWlRequest, errorInfo)) < ReactorCallbackReturnCodes.SUCCESS)
+                    if ((ret = callbackUserInFanout("WlItemHandler.readRefreshMsg", msg, wlRequest, wlStream, errorInfo)) < ReactorCallbackReturnCodes.SUCCESS)
                     {
-                    	 wlStream.isInCallback(false);
-                    	
                         // break out of loop for error
                         break;
                     }
-                    
-                    wlStream.isInCallback(false);
-                    
-                    /* Checks whether the WlRequest is cancelled in the callback method. */
-                    if(callbackWlRequest.state() == WlRequest.State.CANCELED)
-                    {
-                    	if(canceledRequests == null)
-                    	{
-                    		canceledRequests = new ArrayList<>();
-                    	}
-                    	
-                    	canceledRequests.add(callbackWlRequest);
-                    }
-                    
                 }
                 
                 msg.state().streamState(tmpStreamState);
             }
         }
 
-        if (canceledRequests != null)
-        {
-            ret = removeCanceledUserRequests(canceledRequests, wlStream, errorInfo);
-            if (ret < ReactorReturnCodes.SUCCESS)
-                return ret;
-        }
+        int removeRet = removeCanceledUserRequests(wlStream, isRefreshComplete, errorInfo);
+        if (removeRet < ReactorReturnCodes.SUCCESS)
+            return removeRet;
 
         if (_currentFanoutStream != null)
         {
             /* if no longer waiting for snapshot, send requests in waiting request list */
-            if (!wlStream.waitingRequestList().isEmpty() &&
-                    (wlStream.refreshState() != WlStream.RefreshStates.REFRESH_COMPLETE_PENDING) && wlStream.numRequestVsRefreshCount() == 0)
-            {
-                WlRequest waitingRequest;
-
-                while( (wlStream.refreshState() < WlStream.RefreshStates.REFRESH_PENDING) && (waitingRequest = wlStream.waitingRequestList().poll()) != null) 
-                {
-                    _submitOptions.serviceName(waitingRequest.streamInfo().serviceName());
-                    _submitOptions.requestMsgOptions().userSpecObj(waitingRequest.streamInfo().userSpecObject());
-
-                    if (waitingRequest._reissue_hasViewChange)
-                    	ret = handleReissue(waitingRequest, waitingRequest.requestMsg(), _submitOptions, errorInfo); 
-                    else
-                    	ret = handleRequest(waitingRequest, waitingRequest.requestMsg(), _submitOptions, true, errorInfo);                    
-           			if (ret < ReactorReturnCodes.SUCCESS) return ret;
-                }
-            }
+            int sendRet = sendWaitingRequests(wlStream, errorInfo);
+            if (sendRet < ReactorReturnCodes.SUCCESS)
+                return sendRet;
 
             if (wlStream.userRequestList().isEmpty() && wlStream.waitingRequestList().isEmpty())
             {
@@ -2593,17 +2658,6 @@ class WlItemHandler implements WlHandler
             }           
         }
 
-        /* send next request in service's waiting request list */
-        if (wlService != null && !wlService.waitingRequestList().isEmpty() && isRefreshComplete)
-        {
-            WlRequest waitingRequest = wlService.waitingRequestList().poll();
-            _submitOptions.serviceName(waitingRequest.streamInfo().serviceName());
-            _submitOptions.requestMsgOptions().userSpecObj(waitingRequest.streamInfo().userSpecObject());
-
-            ret = handleRequest(waitingRequest, waitingRequest.requestMsg(), _submitOptions, true, errorInfo);
-            if (ret < ReactorReturnCodes.SUCCESS) return ret;
-        }
-        
         // No recovery needed, so set _msgState to null.
         _msgState = null;
         
@@ -2632,9 +2686,7 @@ class WlItemHandler implements WlHandler
                 msg.streamId(wlRequest.requestMsg().streamId());
                 
                 // callback user
-                _tempWlInteger.value(msg.streamId());
-                
-                if ((ret = callbackUser("WlItemHandler.readUpdateMsg", msg, null, _watchlist.streamIdtoWlRequestTable().get(_tempWlInteger), errorInfo)) < ReactorCallbackReturnCodes.SUCCESS)
+                if ((ret = callbackUserInFanout("WlItemHandler.readUpdateMsg", msg, wlRequest, wlStream, errorInfo)) < ReactorCallbackReturnCodes.SUCCESS)
                 {
                     // break out of loop for error
                     break;
@@ -2642,7 +2694,9 @@ class WlItemHandler implements WlHandler
             }
         }
 
-        return ret;
+        int removeRet = removeCanceledUserRequests(wlStream, false, errorInfo);
+
+        return removeRet < ReactorReturnCodes.SUCCESS ? removeRet : ret;
     }
 
     /* Reads a status message. */
@@ -2651,7 +2705,7 @@ class WlItemHandler implements WlHandler
     	if (wlStream.requestPending())
     	{
     		if(wlStream.wlService() != null)
-    			wlStream.wlService().numOutstandingRequests(wlStream.wlService().numOutstandingRequests() - 1);
+                wlStream.wlService().requestDone(wlStream);
 
     		wlStream.numRequestVsRefreshCount(Math.max(0, wlStream.numRequestVsRefreshCount() - 1));
     	}
@@ -2678,14 +2732,14 @@ class WlItemHandler implements WlHandler
                 msg.streamId(wlRequest.requestMsg().streamId());
 
                 // callback user
-                _tempWlInteger.value(msg.streamId());
-
-                if (callbackUser("WlItemHandler.readStatusMsg", msg, null, _watchlist.streamIdtoWlRequestTable().get(_tempWlInteger), errorInfo) < ReactorCallbackReturnCodes.SUCCESS)
+                if (callbackUserInFanout("WlItemHandler.readStatusMsg", msg, wlRequest, wlStream, errorInfo) < ReactorCallbackReturnCodes.SUCCESS)
                 {
                     // break out of loop for error
                     break;
                 }
             }
+
+            removeCanceledUserRequests(wlStream, false, errorInfo);
 
             // No recovery needed, so set _msgState to null.
             _msgState = null;
@@ -2713,8 +2767,7 @@ class WlItemHandler implements WlHandler
                 msg.streamId(wlRequest.requestMsg().streamId());
                 
                 // callback user
-                _tempWlInteger.value(msg.streamId());
-                if ((ret = callbackUser("WlItemHandler.readGenericMsg", msg, null, _watchlist.streamIdtoWlRequestTable().get(_tempWlInteger), errorInfo)) < ReactorCallbackReturnCodes.SUCCESS)
+                if ((ret = callbackUserInFanout("WlItemHandler.readGenericMsg", msg, wlRequest, wlStream, errorInfo)) < ReactorCallbackReturnCodes.SUCCESS)
                 {
                     // break out of loop for error
                     break;
@@ -2722,7 +2775,9 @@ class WlItemHandler implements WlHandler
             }
         }
 
-        return ret;
+        int removeRet = removeCanceledUserRequests(wlStream, false, errorInfo);
+
+        return removeRet < ReactorReturnCodes.SUCCESS ? removeRet : ret;
     }
 
     /* Reads an Ack message. */
@@ -2749,13 +2804,16 @@ class WlItemHandler implements WlHandler
         // dispatch streams
         
         // send any queued status messages to the user
+        // the user may close requests or open new ones in the callback, so take every message out of the list before that
         StatusMsg statusMsg;
-        Iterator<Map.Entry<WlInteger, StatusMsg>> statusMsgIter = _statusMsgDispatchList.entrySet().iterator();
-        _removeStatusMsgList.clear();
-        while (statusMsgIter.hasNext())
+        for (int statusMsgCount = _statusMsgDispatchList.size(); statusMsgCount > 0 && !_statusMsgDispatchList.isEmpty(); statusMsgCount--)
         {
+            Iterator<Map.Entry<WlInteger, StatusMsg>> statusMsgIter = _statusMsgDispatchList.entrySet().iterator();
             Map.Entry<WlInteger, StatusMsg> entry = statusMsgIter.next(); // Get an entry and use it to access both key and value
+            WlInteger statusMsgKey = entry.getKey();
             statusMsg = entry.getValue();
+            statusMsgIter.remove();
+            statusMsgKey.returnToPool();
             _tempWlInteger.value(statusMsg.streamId());
             WlRequest wlRequest = _watchlist.streamIdtoWlRequestTable().get(_tempWlInteger);
             boolean requestClosed = (statusMsg.checkHasState() && statusMsg.state().streamState() != StreamStates.OPEN);
@@ -2771,32 +2829,17 @@ class WlItemHandler implements WlHandler
             // return StatusMsg to pool
             _statusMsgPool.add(statusMsg);
 
-            // return WlInteger to pool
-            entry.getKey().returnToPool();
-            
-            _removeStatusMsgList.add(entry.getKey());
-            
             if (ret < ReactorReturnCodes.SUCCESS)
-            {
-            	/* Removes every element in the removeList.*/
-            	Iterator<WlInteger> it = _removeStatusMsgList.iterator();
-            	while(it.hasNext())
-            	{
-            		WlInteger key = it.next();
-            		_statusMsgDispatchList.remove(key);
-            	}
-            	
                 return ret;
-            }
         }
         
-        _removeStatusMsgList.clear();
-        /* Clears all status message after the while loop */
-        _statusMsgDispatchList.clear();
+        // status messages which were added in a callback are sent with the next dispatch
+        if (!_statusMsgDispatchList.isEmpty())
+            _watchlist.reactor().sendWatchlistDispatchNowEvent(_watchlist.reactorChannel());
         
         // re-submit user requests that had request timeout
         WlRequest wlRequest;
-        while ((wlRequest = _requestTimeoutList.poll()) != null)
+        while ((wlRequest = WlRequest.pollFirst(_requestTimeoutList)) != null)
         {
             _submitOptions.serviceName(wlRequest.streamInfo().serviceName());
             _submitOptions.requestMsgOptions().userSpecObj(wlRequest.streamInfo().userSpecObject());
@@ -3101,9 +3144,9 @@ class WlItemHandler implements WlHandler
     	else
 		{
     		boolean userRequestExists = false;
-			for (int streamCount = 0; streamCount < wlService.streamList().size(); streamCount++)
+			for (WlStream wlStream : wlService.streamList())
 			{
-				if (!wlService.streamList().get(streamCount).userRequestList().isEmpty())
+				if (!wlStream.userRequestList().isEmpty())
 				{
 					userRequestExists = true;
 					break;
@@ -3129,36 +3172,12 @@ class WlItemHandler implements WlHandler
     	if (containsServiceStateUpdate && wlService.rdmService().checkHasState() && wlService.rdmService().state().checkHasStatus())
     	{
     		/* Fanout Status */
-    		for (int streamCount = 0; streamCount < wlService.streamList().size(); streamCount++)
-    		{
-    			int streamListSizeBefore = wlService.streamList().size();
-    			StatusMsg statusMsg = _statusMsgPool.poll();
-    			if (statusMsg == null)
-    			{
-    				statusMsg = (StatusMsg)CodecFactory.createMsg();
-    			}
-	            
-    			statusMsg.clear();
-    			statusMsg.domainType(wlService.streamList().get(streamCount).requestMsg().domainType());
-    			statusMsg.msgClass(MsgClasses.STATUS);
-    			statusMsg.streamId(wlService.streamList().get(streamCount).requestMsg().streamId());
-        		statusMsg.applyHasState();
-        		wlService.rdmService().state().status().copy(statusMsg.state());
-    			
-        		ret = readMsg(wlService.streamList().get(streamCount), null, statusMsg, false, _errorInfo);
-	            
-    			int streamListSizeAfter = wlService.streamList().size();
-    			streamCount = streamCount - (streamListSizeBefore - streamListSizeAfter);
-    			
-    			// return StatusMsg to pool
-    			_statusMsgPool.add(statusMsg);
-	            
-    			if (ret < ReactorReturnCodes.SUCCESS)
-    			{
-    				return ret;
-    			}
-    		}
-    	}
+            ret = fanoutStatus(wlService.streamList(), wlService.rdmService().state().status(), null);
+            if (ret < ReactorReturnCodes.SUCCESS)
+            {
+                return ret;
+            }
+        }
     	
     	
 		// Check if group states are available for processing
@@ -3171,35 +3190,13 @@ class WlItemHandler implements WlHandler
 				WlItemGroup wlItemGroup = wlService.itemGroupTableGet(serviceGroup.group());
 				if (wlItemGroup != null)
 				{
-					for (int i = 0; i < wlItemGroup.openStreamList().size(); i++)
-					{
-						StatusMsg statusMsg = _statusMsgPool.poll();
-						if (statusMsg == null)
-						{
-							statusMsg = (StatusMsg)CodecFactory.createMsg();
-						}
-    	            
-						statusMsg.clear();
-						statusMsg.domainType(wlService.itemGroupTableGet(serviceGroup.group()).openStreamList().get(i).domainType());
-						statusMsg.msgClass(MsgClasses.STATUS);
-						statusMsg.streamId(wlService.itemGroupTableGet(serviceGroup.group()).openStreamList().get(i).streamId());
-						statusMsg.applyHasState(); 
-						statusMsg.applyHasGroupId();
-						statusMsg.groupId(wlItemGroup.groupId());
-						serviceGroup.status().copy(statusMsg.state());
-						
-						ret = readMsg(wlService.itemGroupTableGet(serviceGroup.group()).openStreamList().get(i), null, statusMsg, false, _errorInfo);
-    	            
-						// return StatusMsg to pool
-						_statusMsgPool.add(statusMsg);
-    	            
-						if (ret < ReactorReturnCodes.SUCCESS)
-						{
-							return ret;
-						}
-					}
-				}	
-			}
+                    ret = fanoutStatus(wlItemGroup.openStreamList(), serviceGroup.status(), wlItemGroup.groupId());
+                    if (ret < ReactorReturnCodes.SUCCESS)
+                    {
+                        return ret;
+                    }
+                }
+            }
 			if (serviceGroup.checkHasMergedToGroup())
 			{
 				WlItemGroup wlItemGroup = wlService.itemGroupTableRemove(serviceGroup.group());
@@ -3228,6 +3225,53 @@ class WlItemHandler implements WlHandler
         return ret;
     }
         
+    /* Provides the status of a service or an item group to its streams. */
+    private int fanoutStatus(Collection<WlStream> wlStreams, com.refinitiv.eta.codec.State status, Buffer groupId)
+    {
+        // A status can close the streams, and new streams are added when their items are requested again.
+        // So remember the ids of the streams which have to receive it.
+        int[] streamIds = new int[wlStreams.size()];
+        int streamCount = 0;
+        for (WlStream wlStream : wlStreams)
+            streamIds[streamCount++] = wlStream.streamId();
+
+        for (int streamId : streamIds)
+        {
+            _tempWlInteger.value(streamId);
+            WlStream wlStream = _watchlist.streamIdtoWlStreamTable().get(_tempWlInteger);
+            if (wlStream == null)
+                continue; // closed by the user in a callback
+
+            StatusMsg statusMsg = _statusMsgPool.poll();
+            if (statusMsg == null)
+            {
+                statusMsg = (StatusMsg)CodecFactory.createMsg();
+            }
+
+            statusMsg.clear();
+            statusMsg.domainType(wlStream.domainType());
+            statusMsg.msgClass(MsgClasses.STATUS);
+            statusMsg.streamId(streamId);
+            statusMsg.applyHasState();
+            status.copy(statusMsg.state());
+            if (groupId != null)
+            {
+                statusMsg.applyHasGroupId();
+                statusMsg.groupId(groupId);
+            }
+
+            int ret = readMsg(wlStream, null, statusMsg, false, _errorInfo);
+
+            // return StatusMsg to pool
+            _statusMsgPool.add(statusMsg);
+
+            if (ret < ReactorReturnCodes.SUCCESS)
+                return ret;
+        }
+
+        return ReactorReturnCodes.SUCCESS;
+    }
+
     /* Handles service deleted event. */
     int serviceDeleted(WlService wlService, boolean channelIsDown)
     {
@@ -3319,8 +3363,9 @@ class WlItemHandler implements WlHandler
             stateText = "Service for this item was lost.";
 
         WlStream wlStream;
-        while ((wlStream = wlService.streamList().peek()) != null)
+        while (!wlService.streamList().isEmpty())
         {
+            wlStream = wlService.streamList().iterator().next();
             _statusMsg.clear();
             _statusMsg.msgClass(MsgClasses.STATUS);
             _statusMsg.applyHasState();
@@ -3336,7 +3381,7 @@ class WlItemHandler implements WlHandler
                 return ret;
         }  
         
-        for (WlRequest wlRequest = wlService.waitingRequestList().poll(); wlRequest != null; wlRequest = wlService.waitingRequestList().poll())
+        for (WlRequest wlRequest = WlRequest.pollFirst(wlService.waitingRequestList()); wlRequest != null; wlRequest = WlRequest.pollFirst(wlService.waitingRequestList()))
         {
             int ret;
             boolean isRecoverable = _watchlist.isRequestRecoverable(wlRequest, StreamStates.CLOSED_RECOVER) && !forceClose;
@@ -3567,6 +3612,7 @@ class WlItemHandler implements WlHandler
     @Override
     public int requestTimeout(WlStream wlStream, ReactorErrorInfo errorInfo)
     {
+        WlService wlService = wlStream.wlService();
         closeWlStream(wlStream);
 
         // fanout status to user and add requests to request timeout list for both User Request List and Waiting Request List
@@ -3585,6 +3631,7 @@ class WlItemHandler implements WlHandler
             }
 
             usrRequest.state(State.PENDING_REQUEST);
+            usrRequest.stream(null);
 
             boolean addedToTimeoutList = false;
             // Check if the request can be added to timeout list
@@ -3615,6 +3662,7 @@ class WlItemHandler implements WlHandler
             }
 
             usrRequest.state(State.PENDING_REQUEST);
+            usrRequest.stream(null);
 
             boolean addedToTimeoutList = false;
             // Check if the request can be added to timeout list
@@ -3639,7 +3687,8 @@ class WlItemHandler implements WlHandler
         // trigger dispatch
         _watchlist.reactor().sendWatchlistDispatchNowEvent(_watchlist.reactorChannel());
         
-        return ReactorReturnCodes.SUCCESS;
+        // the timeout may have opened the service's window
+        return wlService != null ? sendWaitingRequests(wlService, errorInfo) : ReactorReturnCodes.SUCCESS;
     }
 
     /* Remove a WlStream from its item group, if any. */
@@ -4382,6 +4431,10 @@ class WlItemHandler implements WlHandler
 	
     void closeWlRequest(WlRequest wlRequest)
     {
+        // a canceled request was already closed when the user has canceled it
+        if (wlRequest.state() == WlRequest.State.CANCELED)
+            return;
+
         if (wlRequest.providerDriven() && wlRequest._providerDrivenTableAggregationKey != null)
         {
             _providerRequestTable.remove(wlRequest._providerDrivenTableAggregationKey);

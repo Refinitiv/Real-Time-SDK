@@ -1477,8 +1477,8 @@ public class ReactorWatchlistJUnitNew
             assertFalse(receivedUpdateMsg.serviceList().get(0).checkHasLoad());
             assertTrue(receivedUpdateMsg.serviceList().get(0).groupStateList().size() == 1);
 
-            assertEquals(DataStates.SUSPECT, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupId).openStreamList().get(0).state().dataState());
-            assertEquals(StreamStates.OPEN, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupId).openStreamList().get(0).state().streamState());
+            assertEquals(DataStates.SUSPECT, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupId).openStreamList().iterator().next().state().dataState());
+            assertEquals(StreamStates.OPEN, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupId).openStreamList().iterator().next().state().streamState());
 
             /* Provider sends group update with mergeToGroup.*/
             directoryUpdateMsg = (DirectoryUpdate)DirectoryMsgFactory.createMsg();
@@ -1545,8 +1545,8 @@ public class ReactorWatchlistJUnitNew
             assertFalse(receivedUpdateMsg.serviceList().get(0).checkHasLoad());
             assertTrue(receivedUpdateMsg.serviceList().get(0).groupStateList().size() == 1);
 
-            assertEquals(DataStates.OK, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().get(0).state().dataState());
-            assertEquals(StreamStates.OPEN, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().get(0).state().streamState());
+            assertEquals(DataStates.OK, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().iterator().next().state().dataState());
+            assertEquals(StreamStates.OPEN, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().iterator().next().state().streamState());
 
             /* Provider sends group update on a group we don't have, shouldn't make any changes.*/
             directoryUpdateMsg = (DirectoryUpdate)DirectoryMsgFactory.createMsg();
@@ -1595,8 +1595,8 @@ public class ReactorWatchlistJUnitNew
             assertTrue(receivedUpdateMsg.serviceList().get(0).groupStateList().size() == 1);
 
             /* Current item group state should be unchanged. */
-            assertEquals(DataStates.OK, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().get(0).state().dataState());
-            assertEquals(StreamStates.OPEN, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().get(0).state().streamState());
+            assertEquals(DataStates.OK, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().iterator().next().state().dataState());
+            assertEquals(StreamStates.OPEN, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().iterator().next().state().streamState());
 
             /* Provider sends group update on a groupToMerge we don't have, shouldn't make any changes.*/
             directoryUpdateMsg = (DirectoryUpdate)DirectoryMsgFactory.createMsg();
@@ -1647,8 +1647,8 @@ public class ReactorWatchlistJUnitNew
             assertTrue(receivedUpdateMsg.serviceList().get(0).groupStateList().size() == 1);
 
             /* Current item group state should be unchanged. */
-            assertEquals(DataStates.OK, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().get(0).state().dataState());
-            assertEquals(StreamStates.OPEN, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().get(0).state().streamState());
+            assertEquals(DataStates.OK, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().iterator().next().state().dataState());
+            assertEquals(StreamStates.OPEN, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().iterator().next().state().streamState());
 
             /* Provider sends group update to groupToMerge of the same group Id */
             directoryUpdateMsg = (DirectoryUpdate)DirectoryMsgFactory.createMsg();
@@ -1713,8 +1713,8 @@ public class ReactorWatchlistJUnitNew
             assertFalse(receivedUpdateMsg.serviceList().get(0).checkHasLoad());
             assertTrue(receivedUpdateMsg.serviceList().get(0).groupStateList().size() == 1);
 
-            assertEquals(DataStates.SUSPECT, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().get(0).state().dataState());
-            assertEquals(StreamStates.OPEN, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().get(0).state().streamState());
+            assertEquals(DataStates.SUSPECT, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().iterator().next().state().dataState());
+            assertEquals(StreamStates.OPEN, consumerReactor._componentList.get(0).reactorChannel().watchlist().directoryHandler().service(1).itemGroupTableGet(groupToMerge).openStreamList().iterator().next().state().streamState());
 
             /* Provider sends group update that also has status update. Group update takes precedence as it happens second */
             directoryUpdateMsg = (DirectoryUpdate)DirectoryMsgFactory.createMsg();
