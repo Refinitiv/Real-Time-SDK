@@ -91,6 +91,9 @@ class WlServiceCache
                         }
                         // notify item handler service updated
                         ret = _watchlist.itemHandler().serviceUpdated(wlService, service.checkHasState());
+                        // the update may have opened the service's window
+                        if (ret >= ReactorReturnCodes.SUCCESS)
+                            ret = _watchlist.itemHandler().sendWaitingRequests(wlService, errorInfo);
                     }
                     else // service not in tables, this is the same as an add
                     {

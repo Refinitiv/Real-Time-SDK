@@ -12,7 +12,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.LinkedList;
+import java.util.PriorityQueue;
 import java.util.stream.Collectors;
 
 import com.refinitiv.eta.codec.*;
@@ -39,8 +39,8 @@ class Watchlist extends VaNode
     HashMap<WlInteger,WlStream> _streamIdtoWlStreamTable;
     EncodeIterator _eIter = CodecFactory.createEncodeIterator();
     DecodeIterator _dIter = CodecFactory.createDecodeIterator();
-    // list to track stream timeouts
-    LinkedList<WlStream> _streamTimeoutInfoList = new LinkedList<WlStream>();
+    // queue to track stream timeouts, the next one to expire comes first
+    PriorityQueue<StreamTimeout> _streamTimeoutQueue = new PriorityQueue<>();
     // encode iterator instance for use in WlStreams
     EncodeIterator _streamEncodeIterator = CodecFactory.createEncodeIterator();
 
@@ -384,16 +384,46 @@ class Watchlist extends VaNode
     {
         int ret = ReactorReturnCodes.SUCCESS;
         
-        // handle any stream timeouts
-        WlStream wlStream = _streamTimeoutInfoList.poll();
-        
-        if  (wlStream != null)
+        // Handle all stream timeouts which have expired. This does not depend on the stream for which the timer event
+        // was started, that one may already be closed.
+        long currentTime = System.nanoTime();
+        StreamTimeout streamTimeout;
+        while (ret == ReactorReturnCodes.SUCCESS &&
+                (streamTimeout = _streamTimeoutQueue.peek()) != null && streamTimeout._expireTime - currentTime <= 0)
         {
-            wlStream._addedToTimeOutList = false;
-            ret = wlStream.timeout(errorInfo);
+            _streamTimeoutQueue.poll();
+            if (streamTimeout.isStreamInUse())
+                ret = streamTimeout._wlStream.timeout(errorInfo);
         }
         
         return ret;
+    }
+
+    /* A point in time at which a stream has to check its timeouts. */
+    static class StreamTimeout implements Comparable<StreamTimeout>
+    {
+        final long _expireTime;
+        final WlStream _wlStream;
+        final int _streamUseCount;
+        
+        StreamTimeout(long expireTime, WlStream wlStream)
+        {
+            _expireTime = expireTime;
+            _wlStream = wlStream;
+            _streamUseCount = wlStream._useCount;
+        }
+        
+        /* Returns false if the stream was closed, the pool may have provided it for another item since then. */
+        boolean isStreamInUse()
+        {
+            return _streamUseCount == _wlStream._useCount;
+        }
+
+        @Override
+        public int compareTo(StreamTimeout other)
+        {
+            return Long.compare(_expireTime - other._expireTime, 0);
+        }
     }
 
     /* Sets the reactor channel associated with the watchlist. */
@@ -536,8 +566,7 @@ class Watchlist extends VaNode
                               "_reactor.sendWorkerEvent() failed");
         }
         
-        _streamTimeoutInfoList.add(wlStream);
-        wlStream._addedToTimeOutList = true;
+        _streamTimeoutQueue.add(new StreamTimeout(expireTime, wlStream));
     
         return ReactorReturnCodes.SUCCESS;
     }
@@ -724,7 +753,7 @@ class Watchlist extends VaNode
         _dIter.clear();
         _tempMsg.clear();
         _tempWlInteger.clear();
-        _streamTimeoutInfoList.clear();
+        _streamTimeoutQueue.clear();
         _streamIdtoWlRequestTable.clear();
         _streamIdtoWlStreamTable.clear();
         _reactorChannelInfo.clear();

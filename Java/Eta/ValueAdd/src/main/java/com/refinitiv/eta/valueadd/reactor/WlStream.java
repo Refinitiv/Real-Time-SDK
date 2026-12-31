@@ -122,12 +122,16 @@ class WlStream extends VaNode
     Buffer _viewBuffer = CodecFactory.createBuffer();
     ByteBuffer _viewByteBuffer = ByteBuffer.allocateDirect(2048);
         
-    /* This is used to keep track whether this object has been added the watchlist's timeout list
-     * in oder to remove it from the list before returning back to its pool.
-     */
-    boolean _addedToTimeOutList;
+    // changes when the stream returns to its pool, so that the remaining timers of a closed stream can be ignored
+    int _useCount;
+    
+    // is the request of this stream counted in the number of outstanding requests of its service
+    boolean _isRequestOutstanding;
     
     private int _requestVsRefreshCount = 0;
+    
+    // when to stop waiting for the refreshes counted in _requestVsRefreshCount, 0 if no request waits for them
+    private long _missingRefreshExpireTime;
     
     private boolean _isInCallback = false;
 
@@ -137,7 +141,6 @@ class WlStream extends VaNode
         _ackMsg.msgClass(MsgClasses.ACK);
         _closeMsg = (CloseMsg)CodecFactory.createMsg();
         _closeMsg.msgClass(MsgClasses.CLOSE);
-        _addedToTimeOutList = false;
     }
     
     /* Returns the state of the watchlist stream. */
@@ -299,6 +302,7 @@ class WlStream extends VaNode
         }
         
         long currentTime = System.nanoTime();
+        ReactorChannel reactorChannel = _reactorChannel; // the handler may return this stream to its pool
 
         // handle request timeout
         // if request pending, resend request
@@ -321,6 +325,17 @@ class WlStream extends VaNode
                 }
             }
         }
+        // handle requests waiting for a refresh which the provider does not send
+        else if (_missingRefreshExpireTime != 0 && _missingRefreshExpireTime <= currentTime)
+        {
+            _missingRefreshExpireTime = 0;
+            // if a request is pending, its refresh or its timeout handles the waiting requests
+            if (!_requestPending)
+            {
+                _requestVsRefreshCount = 0;
+                ret = _watchlist.itemHandler().sendWaitingRequests(this, errorInfo);
+            }
+        }
         
         // change WRITE_FLUSH_FAILED and NO_BUFFERS to SUCCESS
         if (ret == TransportReturnCodes.WRITE_FLUSH_FAILED ||
@@ -331,7 +346,7 @@ class WlStream extends VaNode
         
         // change FAILURE when channel state is not ACTIVE to SUCCESS
         if (ret == TransportReturnCodes.FAILURE && 
-        	_reactorChannel.channel().state() != ChannelState.ACTIVE)
+            reactorChannel.channel().state() != ChannelState.ACTIVE)
         {
             ret = ReactorReturnCodes.SUCCESS;
         }
@@ -1033,6 +1048,23 @@ class WlStream extends VaNode
     	_requestVsRefreshCount = numRequestVsRefreshCount;
     }
     
+    /* Lets the watchlist send the waiting requests of this stream after the request timeout, unless the refreshes which they
+     * are waiting for arrive before that. */
+    int startMissingRefreshTimer(ReactorErrorInfo errorInfo)
+    {
+        if (_missingRefreshExpireTime != 0)
+            return ReactorReturnCodes.SUCCESS;
+
+        _missingRefreshExpireTime = (_watchlist.watchlistOptions().requestTimeout() * 1000000L) + System.nanoTime();
+
+        return _watchlist.startWatchlistTimer(_missingRefreshExpireTime, this, errorInfo);
+    }
+    
+    void stopMissingRefreshTimer()
+    {
+        _missingRefreshExpireTime = 0;
+    }
+    
     boolean isInCallback()
     {
     	return _isInCallback;
@@ -1095,8 +1127,9 @@ class WlStream extends VaNode
         _requestsWithViewCount = 0;
         _reactorChannel = null;
         _reactor = null;
-        _addedToTimeOutList = false;
+        _isRequestOutstanding = false;
         _requestVsRefreshCount = 0;
+        _missingRefreshExpireTime = 0;
         _isInCallback = false;
     }
     
@@ -1130,11 +1163,7 @@ class WlStream extends VaNode
         		_aggregateView = null;
         }
 
-		if(_addedToTimeOutList)
-		{
-			_addedToTimeOutList = false;
-			_watchlist._streamTimeoutInfoList.remove(this);
-		}
+        _useCount++;
         
 		_handler  = null;
 		_requestMsg = null;

@@ -9,6 +9,8 @@
 package com.refinitiv.eta.valueadd.reactor;
 
 import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 
 import com.refinitiv.eta.codec.CodecFactory;
 import com.refinitiv.eta.codec.MsgClasses;
@@ -403,6 +405,18 @@ class WlRequest extends VaNode
         _fanoutSolicitedAfterView = false;
         _isAddedToUserReqList = false;
         view(null);
+    }
+
+    /* Removes the first request from the list and returns it, or returns null if the list is empty. */
+    static WlRequest pollFirst(LinkedHashSet<WlRequest> wlRequestList)
+    {
+        Iterator<WlRequest> iterator = wlRequestList.iterator();
+        if (!iterator.hasNext())
+            return null;
+
+        WlRequest wlRequest = iterator.next();
+        iterator.remove();
+        return wlRequest;
     }
     
     @Override

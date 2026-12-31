@@ -9,6 +9,7 @@
 package com.refinitiv.eta.valueadd.reactor;
 
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 
 import com.refinitiv.eta.codec.Buffer;
@@ -25,10 +26,10 @@ class WlService extends VaNode
     
     /* waiting request list to handle cases where request could not be submitted with
      * directory stream up but the open window wasn't open */
-    LinkedList<WlRequest> _waitingRequestList = new LinkedList<WlRequest>();
+    LinkedHashSet<WlRequest> _waitingRequestList = new LinkedHashSet<WlRequest>();
     
     /* watchlist streams associated with this service */
-    LinkedList<WlStream> _streamList = new LinkedList<WlStream>(); 
+    LinkedHashSet<WlStream> _streamList = new LinkedHashSet<WlStream>(); 
     
     /* Table of item groups, by ID.  */
     HashMap<Buffer, WlItemGroup> _itemGroupTable = new HashMap<Buffer, WlItemGroup>();
@@ -50,21 +51,35 @@ class WlService extends VaNode
         return _numOutstandingRequests;
     }
 
-    /* Sets the number of outstanding requests. */
-    void numOutstandingRequests(long numOutstandingRequests)
+    /* Counts the request of a stream as outstanding, until requestDone() is called for the stream. */
+    void requestSent(WlStream wlStream)
     {
-        _numOutstandingRequests = numOutstandingRequests;
+        if (!wlStream._isRequestOutstanding)
+        {
+            wlStream._isRequestOutstanding = true;
+            _numOutstandingRequests++;
+        }
+    }
+
+    /* The request of a stream is not outstanding anymore. Does nothing if it was not counted. */
+    void requestDone(WlStream wlStream)
+    {
+        if (wlStream._isRequestOutstanding)
+        {
+            wlStream._isRequestOutstanding = false;
+            _numOutstandingRequests--;
+        }
     }
     
     /* Returns the waiting request list. Handle cases where request could not be
      * submitted with directory stream up but the open window wasn't open. */
-    LinkedList<WlRequest> waitingRequestList()
+    LinkedHashSet<WlRequest> waitingRequestList()
     {
         return _waitingRequestList;
     }
     
     /* Returns the list of streams associated with this service. */
-    LinkedList<WlStream> streamList()
+    LinkedHashSet<WlStream> streamList()
     {
         return _streamList;
     }
@@ -125,7 +140,7 @@ class WlService extends VaNode
     public void returnToPool()
     {
     	 WlRequest wlRequest = null;
-         while ((wlRequest = _waitingRequestList.poll()) != null)
+         while ((wlRequest = WlRequest.pollFirst(_waitingRequestList)) != null)
          {
          	wlRequest.state(State.RETURN_TO_POOL);
                 wlRequest.returnToPool();
